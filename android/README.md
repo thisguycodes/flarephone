@@ -256,5 +256,6 @@ Details, diagrams and sources: [`../docs/backend-api.md`](../docs/backend-api.md
 - [`../docs/backend-api.md`](../docs/backend-api.md): flows, Cloudflare mapping, timing budget,
   security notes, known limits.
 - [`docs/DEVICE_TEST.md`](docs/DEVICE_TEST.md): what to verify on physical devices.
+- [`docs/PUBLISHING.md`](docs/PUBLISHING.md): how the app reaches phones, and the one-time setup.
 - [`docs/PLAN.md`](docs/PLAN.md): original plan and research notes. Where it differs, this file
   and the YAML win.

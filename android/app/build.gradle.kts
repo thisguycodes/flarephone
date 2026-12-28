@@ -14,6 +14,9 @@ googleServices {
     missingGoogleServicesStrategy = GoogleServicesPlugin.MissingGoogleServicesStrategy.WARN
 }
 
+// GitHub Actions passes its run number, so every published build is newer than the last.
+val buildNumber = (project.findProperty("buildNumber") as String?)?.toInt() ?: 1
+
 android {
     namespace = "codes.thisguy.apps.flarephone"
     compileSdk {
@@ -26,8 +29,8 @@ android {
         // a different path.
         minSdk = 34
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = buildNumber
+        versionName = "0.1.$buildNumber"
     }
 
     flavorDimensions += "backend"
@@ -46,9 +49,25 @@ android {
         }
     }
 
+    // The upload key exists only as a GitHub secret (docs/PUBLISHING.md); Google holds the key that
+    // signs what phones install.
+    val uploadKey = signingConfigs.create("upload") {
+        storeFile = System.getenv("UPLOAD_KEYSTORE_FILE")?.let(::file)
+        storePassword = System.getenv("UPLOAD_KEYSTORE_PASSWORD")
+        keyAlias = "upload"
+        keyPassword = storePassword
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+        }
+        // The private app of the Workspace. Google Play never lets a private app become public, so
+        // it has its own id and leaves the main one free.
+        create("internal") {
+            initWith(getByName("release"))
+            signingConfig = uploadKey
+            matchingFallbacks += "release"
         }
     }
     compileOptions {
@@ -62,6 +81,13 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+androidComponents {
+    // One id whatever the flavor: moving from mock to prod is then an ordinary update.
+    onVariants(selector().withBuildType("internal")) {
+        it.applicationId.set("codes.thisguy.apps.flarephone.internal")
     }
 }
 
