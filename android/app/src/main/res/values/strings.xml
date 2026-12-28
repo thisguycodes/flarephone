@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Flarephone</string>
+
+    <!-- Common -->
+    <string name="action_back">Back</string>
+    <string name="action_call">Call</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_continue">Continue</string>
+    <string name="action_message_to">Message %1$s</string>
+    <string name="action_pick_contact">Choose from contacts</string>
+    <string name="unknown_caller">Unknown caller</string>
+    <string name="error_emergency_number">This app can\'t make emergency calls. Use the phone\'s own Phone app.</string>
+    <string name="error_generic">Something went wrong. Try again.</string>
+    <string name="error_invalid_number">That isn\'t a valid phone number.</string>
+    <string name="error_no_contacts_app">This phone has no contacts app.</string>
+    <string name="error_no_text_line">None of your lines can send messages.</string>
+    <string name="error_no_voice_line">None of your lines can make calls.</string>
+    <string name="error_sync">Couldn\'t refresh. Check your connection.</string>
+
+    <!-- Tabs -->
+    <string name="tab_keypad">Keypad</string>
+    <string name="tab_recents">Recents</string>
+    <string name="tab_messages">Messages</string>
+    <string name="tab_settings">Settings</string>
+
+    <!-- Login -->
+    <string name="login_title">Sign in</string>
+    <string name="login_mock_hint">Demo build: any username and password work.</string>
+    <string name="login_username">Username</string>
+    <string name="login_password">Password</string>
+    <string name="login_show_password">Show password</string>
+    <string name="login_hide_password">Hide password</string>
+    <string name="login_sign_in">Sign in</string>
+    <string name="login_error_credentials">Wrong username or password.</string>
+    <string name="login_error_network">Can\'t reach the server. Check your connection.</string>
+
+    <!-- Setup checklist -->
+    <string name="setup_title">Calling setup</string>
+    <string name="setup_intro">Finish these steps to make and receive calls. Until then, incoming calls are declined and shown as missed.</string>
+    <string name="setup_granted">Allowed</string>
+    <string name="setup_missing">Not allowed</string>
+    <string name="setup_notifications_title">Notifications</string>
+    <string name="setup_notifications_reason">Shows incoming calls, calls in progress, calls you missed and new messages.</string>
+    <string name="setup_notifications_allow">Allow notifications</string>
+    <string name="setup_microphone_title">Microphone</string>
+    <string name="setup_microphone_reason">Lets the other person hear you.</string>
+    <string name="setup_microphone_allow">Allow microphone</string>
+    <string name="setup_done">Done</string>
+    <string name="setup_later">Not now</string>
+
+    <!-- Keypad -->
+    <string name="dialpad_star">Star</string>
+    <string name="dialpad_pound">Pound</string>
+    <string name="dialpad_plus_hint">Enter plus</string>
+    <string name="keypad_backspace">Backspace</string>
+    <string name="keypad_clear">Clear number</string>
+    <string name="keypad_paste">Paste number</string>
+    <string name="keypad_number_empty">No number entered</string>
+    <string name="keypad_calling_from">%1$s · %2$s</string>
+
+    <!-- Recents -->
+    <string name="recents_empty">No recent calls</string>
+    <string name="recents_missed">Missed</string>
+    <string name="recents_incoming">Incoming</string>
+    <string name="recents_outgoing">Outgoing</string>
+
+    <!-- Contacts -->
+    <string name="contacts_prompt">Show names from your contacts instead of numbers</string>
+    <string name="contacts_prompt_allow">Allow</string>
+
+    <!-- Messages -->
+    <string name="messages_empty">No conversations yet</string>
+    <string name="messages_new">New message</string>
+    <string name="messages_recipient">To</string>
+    <string name="messages_recipient_hint">Phone number. Separate several with commas.</string>
+    <plurals name="messages_unread">
+        <item quantity="one">%1$d unread message</item>
+        <item quantity="other">%1$d unread messages</item>
+    </plurals>
+    <string name="thread_empty">No messages yet</string>
+    <string name="thread_message_hint">Text message</string>
+    <string name="thread_send">Send</string>
+    <string name="thread_attach">Attach photo</string>
+    <string name="thread_remove_attachment">Remove attachment</string>
+    <string name="thread_image">Image</string>
+    <string name="thread_failed">Not sent. Tap the message to retry.</string>
+    <string name="thread_retry">Retry sending</string>
+    <string name="thread_queue_failed">Couldn\'t queue the message. Try again.</string>
+    <string name="status_sending">Sending</string>
+    <string name="status_sent">Sent</string>
+    <string name="status_delivered">Delivered</string>
+
+    <!-- Settings -->
+    <string name="settings_account">Account</string>
+    <string name="settings_lines">Lines</string>
+    <string name="settings_no_lines">No lines on this account</string>
+    <string name="settings_default_line_hint">The selected line is used for new calls and messages.</string>
+    <string name="capability_voice">Voice</string>
+    <string name="capability_sms">SMS</string>
+    <string name="capability_mms">MMS</string>
+    <string name="capability_none">No capabilities</string>
+    <string name="settings_calls">Calls</string>
+    <string name="settings_calls_ready">Ready to make and receive calls</string>
+    <string name="settings_calls_missing">Not finished: %1$s</string>
+    <string name="settings_developer">Developer</string>
+    <string name="settings_simulate_call">Simulate incoming call</string>
+    <string name="settings_logout">Sign out</string>
+    <string name="settings_logout_confirm">You won\'t receive calls or messages on this device until you sign in again.</string>
+    <string name="settings_version">Version %1$s</string>
+
+    <!-- Call -->
+    <string name="call_incoming">Incoming call</string>
+    <string name="call_dialing">Calling…</string>
+    <string name="call_connecting">Connecting…</string>
+    <string name="call_active">Connected</string>
+    <string name="call_on_hold">On hold</string>
+    <string name="call_ended">Call ended</string>
+    <string name="call_ended_busy">Busy</string>
+    <string name="call_ended_declined">Call declined</string>
+    <string name="call_ended_no_answer">No answer</string>
+    <string name="call_ended_missed">Missed call</string>
+    <string name="call_ended_elsewhere">Answered on another device</string>
+    <string name="call_ended_failed">Call failed</string>
+    <string name="call_answer">Answer</string>
+    <string name="call_decline">Decline</string>
+    <string name="call_hang_up">Hang up</string>
+    <string name="call_mute">Mute</string>
+    <string name="call_unmute">Unmute</string>
+    <string name="call_keypad">Keypad</string>
+    <string name="call_audio">Audio</string>
+    <string name="call_audio_change">Change audio output</string>
+    <string name="call_route_selected">Selected</string>
+    <string name="call_hold">Hold</string>
+    <string name="call_resume">Resume</string>
+    <string name="call_return">Return to call</string>
+    <string name="call_return_banner">Ongoing call with %1$s · tap to return</string>
+</resources>

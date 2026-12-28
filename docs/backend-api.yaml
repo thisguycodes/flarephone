@@ -1,0 +1,1375 @@
+openapi: 3.1.0
+info:
+  title: Flarephone app-facing backend API
+  version: 1.0.0
+  summary: Contract between the Android softphone and its backend.
+  description: |
+    Normative definition of the API the Android app (`com.example.flarephone`) calls. The server is
+    not part of the app repository. The Kotlin mirror is `backend/Models.kt` (one data class per
+    schema of the same name) and `backend/BackendApi.kt` (one method per operation; the
+    `operationId` is the method name).
+
+    Conventions
+    - Base URL `https://{host}/v1`. JSON (`application/json; charset=utf-8`) unless stated.
+    - `Authorization: Bearer <token>` on every operation except `login`.
+    - Phone numbers are E.164 strings (`+12025550123`). The one exception is a short code: 3 to 6
+      digits without a `+`, sent as bare digits (`24273`). The app converts what the user enters
+      before it sends it, in the country of the line (`Line.countryIso`); the backend uses numbers
+      as received and does not reformat them. Schemas: `PhoneNumber`, `Participant`.
+    - Timestamps are Unix epoch **milliseconds** as JSON integers.
+    - Optional properties may be omitted. Properties typed `[..., "null"]` may also be sent as
+      `null`; every other optional property must be omitted rather than sent as `null`.
+      Clients ignore unknown properties.
+    - Operations documented with `204` have no response body. Clients accept any `2xx` and
+      ignore the body.
+    - Every non-2xx response carries an `ApiError` body `{code, message}`. The codes:
+
+      | Status | `code` | Meaning |
+      |---|---|---|
+      | 400 | `invalid_request` | The request can never succeed as sent |
+      | 401 | `unauthorized` | On `login`: wrong credentials. Anywhere else: the token is not valid (any more) |
+      | 404 | `not_found` | The addressed resource does not exist for this user |
+      | 409 | `call_gone` | The call ended, or no longer allows this |
+      | 409 | `line_busy` | The line already has a call |
+      | 409 | `already_sent` | `sendMessage`: the message to replace was sent after all |
+      | 409 | `replaced` | `sendMessage`: this message has been replaced by another one |
+      | 410 | `cursor_expired` | `getChanges`: start again without `since` |
+      | 413 | `too_large` | The attachment is too large |
+      | 429 | `rate_limited` | Try again later |
+      | 501 | `not_supported` | The backend or its provider cannot do this |
+
+      Clients treat other codes as a generic failure of that HTTP status. A transport failure,
+      `408`, `429` and every `5xx` except `501` are temporary: the request may or may not have
+      been applied. Every other failure is definite: nothing was applied.
+    - Client-chosen ids: the app names an outbound call or message with a new random UUID (version
+      4, lower case, with hyphens) and creates it with `PUT`. Repeating the `PUT` is always safe:
+      the first request that arrives decides, later ones with the same id create nothing and their
+      body is ignored. Ids the backend chooses (inbound calls and messages, media) are 1 to 64
+      characters of `A-Z a-z 0-9 . _ ~ -` and never collide with others of the same user. An id
+      that already exists for another user is answered `400 invalid_request`.
+    - Everything is scoped to the user of the token.
+
+    Push: the backend also sends FCM data messages to registered devices; they are defined under
+    the `x-fcm-messages` extension and the `PushPayload` schemas.
+
+    Sequences, timing budgets and the Cloudflare Realtime SFU calls the backend is expected to
+    make are described in `backend-api.md` (informative).
+  license:
+    name: Proprietary
+    url: https://phone.example.com/license
+servers:
+  - url: https://{host}/v1
+    description: Production backend (the `prod` flavor; set with `-PbackendBaseUrl`).
+    variables:
+      host:
+        default: phone.example.com
+tags:
+  - name: auth
+    description: The device token.
+  - name: account
+    description: Account, lines and device (push) registration.
+  - name: rtc
+    description: WebRTC helpers.
+  - name: calls
+    description: Call control, call media signalling and call history.
+  - name: messaging
+    description: Backend-relayed SMS/MMS.
+  - name: sync
+    description: The change feed for messages, conversations and call history.
+  - name: media
+    description: MMS attachment upload and download.
+security:
+  - bearerAuth: []
+
+paths:
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Exchange user credentials for a device token.
+      description: |
+        Each login issues a new opaque token for this device. There is no refresh: the token stays
+        valid until `logout` or until the backend revokes it (password change, lost device, long
+        inactivity). `401 unauthorized` here means wrong credentials.
+
+        On every other operation `401` means that the token is not valid any more. The app then
+        signs the user out and deletes that user's local data, so the backend must not use `401`
+        for anything else, in particular not for a temporary failure or a missing right.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Token issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: Revoke this device's token and its push registration.
+      description: |
+        No request body. Other devices of the user stay signed in. The app calls it once and signs
+        out locally whatever the answer is.
+      responses:
+        '204':
+          description: Token revoked; no more pushes go to the device registered with it.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /account:
+    get:
+      tags: [account]
+      operationId: getAccount
+      summary: The signed-in user and their phone lines.
+      responses:
+        '200':
+          description: The account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /devices/{installationId}:
+    parameters:
+      - $ref: '#/components/parameters/InstallationId'
+    put:
+      tags: [account]
+      operationId: registerDevice
+      summary: Register this device for push.
+      description: |
+        Idempotent upsert. `installationId` is the Firebase installation id that the FCM SDK
+        reported to `onRegistered`; the backend addresses the device with it (field `fid` of the
+        FCM HTTP v1 message). The app calls this whenever the SDK reports an id while signed in,
+        also when the id is unchanged.
+
+        The registration belongs to the token of the request:
+        - An installation id has one owner, the last token that registered it. An earlier
+          registration of the same id, also by another user, is replaced.
+        - A token has one installation id; registering another one replaces it.
+        - It ends with the token (`logout` or revocation), and when FCM answers a send with
+          `UNREGISTERED`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceRegistration'
+      responses:
+        '204':
+          description: Registered.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /rtc/ice-servers:
+    get:
+      tags: [rtc]
+      operationId: getIceServers
+      summary: Short-lived STUN/TURN servers for the call's PeerConnections.
+      description: |
+        The app fetches these once per call, when it starts ringing or dialing, and uses them until the call ends, also after a
+        change of network. It does not refresh them after `ttlSeconds`, so credentials should outlive a
+        long call.
+      responses:
+        '200':
+          description: ICE servers.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IceServersResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /calls/{callId}:
+    parameters:
+      - $ref: '#/components/parameters/CallId'
+    put:
+      tags: [calls]
+      operationId: placeCall
+      summary: Start an outbound call under an id chosen by the app.
+      description: |
+        `callId` is a new UUID. The first request creates the call in state `dialing` and has the
+        provider dial. A repeat returns the call as it is now, also when it has ended, and dials
+        nothing. The app then publishes its microphone with `offerMedia` and opens the
+        `callEvents` stream; the call is active once a `state` event with `connected` arrives.
+
+        The app repeats the request after a temporary failure (up to three attempts). When it
+        gives up, or the user does, or the answer is any other failure than `line_busy`, it sends
+        `hangupCall` for the same id. The two can overtake each other: if `hangupCall` for an id arrives first, a later `placeCall` with that id is
+        answered `409 call_gone`, dials nothing and creates no call.
+
+        Emergency numbers are answered `400 invalid_request`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlaceCallRequest'
+      responses:
+        '200':
+          description: The call; new ones have `direction` `outbound` and `state` `dialing`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallInfo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: |
+            `line_busy`: the line already has a call in progress; no call was created.
+            `call_gone`: `hangupCall` for this id arrived first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+              example:
+                code: line_busy
+                message: The line already has an active call.
+        default:
+          $ref: '#/components/responses/Error'
+    get:
+      tags: [calls]
+      operationId: getCall
+      summary: Current state of one call.
+      description: |
+        The app reads it for the `endReason` after `offerMedia`, `renegotiateMedia` or `answerCall`
+        was answered `409 call_gone`. If the call has not ended, another device answered it.
+        Everything else about a live call comes from the event stream. Ended calls stay readable
+        for at least one hour.
+      responses:
+        '200':
+          description: The call.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallInfo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /calls/{callId}/media:
+    parameters:
+      - $ref: '#/components/parameters/CallId'
+    post:
+      tags: [calls]
+      operationId: offerMedia
+      summary: Offer one WebRTC session of the call.
+      description: |
+        `session` is an opaque key naming one PeerConnection of this call on this device. The
+        app publishes its microphone on session `publish`: one audio transceiver, send-only,
+        Opus. The backend creates (or reuses) the media session behind that key, applies the
+        offer and returns the SDP answer for the same `session`.
+
+        The app calls this only when the user has answered (inbound) or right after `placeCall`
+        (outbound), because a published track that carries no media is discarded by the media
+        server after 30 s.
+
+        The offer need not contain ICE candidates and the app does not signal any later: the media
+        server learns the device's address from its connectivity checks, including after a change
+        of network during the call. Candidates that do appear in the offer may be used, but there can
+        be none. Each session is offered once; there is no renegotiation. The app ends the call as
+        `failed` when media stays unconnected for 20 s.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MediaOfferRequest'
+      responses:
+        '200':
+          description: SDP answer for the offered session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MediaAnswerResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CallGone'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /calls/{callId}/media/renegotiate:
+    parameters:
+      - $ref: '#/components/parameters/CallId'
+    post:
+      tags: [calls]
+      operationId: renegotiateMedia
+      summary: Send the app's SDP answer to a `media_offer` event.
+      description: |
+        Reply to a `CallEventMediaOffer` received on the event stream, for the same `session`.
+        The offered remote audio (the phone caller) is G.711 PCMA or PCMU.
+
+        A session is answered once. The app repeats the request once after a temporary failure, and
+        again if the event stream repeats the offer. A repeat with the identical `sdpAnswer` is
+        answered `204` and changes nothing: the backend must absorb it and not pass it on, because
+        the SFU can refuse a second answer. A different answer for a session that has been answered
+        is `400 invalid_request`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenegotiateRequest'
+      responses:
+        '204':
+          description: Answer applied.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CallGone'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /calls/{callId}/answer:
+    parameters:
+      - $ref: '#/components/parameters/CallId'
+    post:
+      tags: [calls]
+      operationId: answerCall
+      summary: Answer a ringing inbound call.
+      description: |
+        The app calls this after `offerMedia` for session `publish` succeeded, so the backend
+        can connect the caller to the app's microphone track. No request body. On success the
+        call is `connecting` or `connected`; a `media_offer` event for the caller's audio
+        follows on the event stream.
+
+        Idempotent per device: a repeat with the token that answered the call returns the call as
+        it is now while the call is not over. The app repeats the request once after a temporary
+        failure; if that fails too, it sends `hangupCall`.
+
+        `409 call_gone`: the call no longer rings (caller cancelled, the answer window passed,
+        or another device answered). The app ends the call on this device and reads `getCall` for
+        the reason. It does the same when `offerMedia` or `renegotiateMedia` is answered
+        `call_gone`, and never sends `hangupCall` then: the call may be live on another device.
+      responses:
+        '200':
+          description: The call after the answer was accepted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallInfo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CallGone'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /calls/{callId}/decline:
+    parameters:
+      - $ref: '#/components/parameters/CallId'
+    post:
+      tags: [calls]
+      operationId: declineCall
+      summary: Decline a ringing inbound call.
+      description: |
+        `declined`: the user rejected the call. `busy`: the app already has a call. `failed`: the
+        phone could not present the call (setup is incomplete, or Android refused the call or its
+        foreground service). The call ends with the `endReason` of the same name; the app shows
+        `busy` and `failed` as missed.
+        Declining a call that already ended is not an error for the user; the server may
+        answer `204` or `409 call_gone` and the app ignores the latter.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeclineRequest'
+      responses:
+        '204':
+          description: Declined.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CallGone'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /calls/{callId}/hangup:
+    parameters:
+      - $ref: '#/components/parameters/CallId'
+    post:
+      tags: [calls]
+      operationId: hangupCall
+      summary: End a call in any state.
+      description: |
+        No request body. Ends an answered call or cancels an outbound call that is still
+        `dialing`. Idempotent: hanging up a call that already ended returns `204`.
+
+        A `callId` the backend does not know is also answered `204`, and remembered for this user
+        for at least one hour: the `placeCall` for it may still be on its way and must then not
+        dial.
+
+        An inbound call that is still pending (`ringing`, or `connecting` before the backend
+        accepted it) is rejected, exactly as `declineCall` with reason `declined` would, and
+        ends with `endReason` `declined`. The app relies on this: when the user answers and
+        then hangs up, or setting up media fails, before `answerCall` has reached the backend,
+        it sends `hangupCall` and expects the caller to stop hearing ringback. The backend also
+        releases whatever media session `offerMedia` created for the call. For an untouched
+        ringing call the app uses `declineCall`.
+      responses:
+        '204':
+          description: The call is ended or ending.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /calls/{callId}/dtmf:
+    parameters:
+      - $ref: '#/components/parameters/CallId'
+    post:
+      tags: [calls]
+      operationId: sendDtmf
+      summary: Send DTMF digits to the remote party.
+      description: |
+        The digits are played on the telephone leg by the backend's telephony provider. A
+        backend or provider that cannot do that answers `501 not_supported`; the app then
+        disables the in-call keypad for the call. The app sends one request per key press, in
+        order. After any other failure that digit is lost and the call continues.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DtmfRequest'
+      responses:
+        '204':
+          description: Digits accepted.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CallGone'
+        '501':
+          $ref: '#/components/responses/NotSupported'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /calls/{callId}/events:
+    parameters:
+      - $ref: '#/components/parameters/CallId'
+    get:
+      tags: [calls]
+      operationId: callEvents
+      summary: Live events of one call (WebSocket).
+      description: |
+        WebSocket upgrade (`wss://{host}/v1/calls/{callId}/events`). Authentication is the
+        same `Authorization: Bearer` header, sent on the upgrade request; a failed handshake
+        answers with a normal HTTP error and `ApiError` body.
+
+        Server to client: JSON text frames, each one `CallEvent` object. The `type` property
+        selects the variant (`state` or `media_offer`); clients ignore frames with an unknown
+        `type`. The client sends no application frames.
+
+        - The first frame after every connect is a `state` event with the current state, whatever
+          it is, also `ended` (with `endReason`). Every later change follows as another `state`
+          event. The client needs no other request to learn the state, at the start or after a
+          reconnect.
+        - After a `state` event with `ended` the server closes the socket (1000). A connect for a
+          call that has already ended gets that one frame and the close, for at least one hour
+          after the end; only an unknown call is refused with `404`.
+        - Each media session is offered once. A `media_offer` that `renegotiateMedia` has not
+          answered yet is sent again after a reconnect, after the first frame, with the same
+          `session` and the identical `sdpOffer`. An answered one is not sent again.
+        - The app opens the stream as soon as an inbound call starts ringing (and right after
+          `placeCall` for an outbound call), so the server must accept it for a call in state
+          `ringing`. A `state` event with `ended` is what stops the ringing; there is no push for
+          it. A device that cannot open the stream rings until `ttlMs` has passed.
+        - `answered_elsewhere` is sent to the devices that did not answer.
+        - If the socket breaks, the client reconnects. An answered call is given up (`hangupCall`)
+          when that has not worked for 15 s.
+        - The backend ends a call whose app is gone, because `hangupCall` is sent once and is lost
+          when the phone has no network or the app was stopped. The client sends a WebSocket ping
+          every 20 s. When the backend has had neither a ping nor a connect for 90 s on a call that
+          is `dialing`, `connecting` or `connected` (counted from `placeCall` or `answerCall` if
+          there was none since), it ends the call with `failed`, releases the telephone leg and the
+          media sessions, and frees the line. For an answered inbound call only the device that
+          answered counts.
+      x-websocket:
+        direction: server-to-client
+        frame: text
+        message:
+          $ref: '#/components/schemas/CallEvent'
+      responses:
+        '101':
+          description: |
+            Switching protocols. The schema below is not an HTTP body: it describes each
+            WebSocket text frame the server sends after the upgrade.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallEvent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /changes:
+    get:
+      tags: [sync]
+      operationId: getChanges
+      summary: Messages, conversations and ended calls that changed since a cursor.
+      description: |
+        The only way the app reads messages, conversations and call history. The app applies each
+        page as upserts by id, in one database transaction together with the new `cursor`, and asks
+        again with that cursor while `hasMore` is true. It runs at sign-in, at app start, on a
+        `message` push, after `sendMessage` and `markRead`, when FCM reports deleted messages, and when the user
+        refreshes.
+
+        Sequence: the backend keeps one increasing change sequence per user. Creating or changing a
+        message, a conversation or an ended call gives that row the next number; a row has only its
+        latest number, so it appears once, in its current state, and not once per change. A deleted
+        message leaves an entry in the same sequence (`deletedMessageIds`). What counts as a change:
+        - Message: created (in either direction), `status` or `errorCode` changed.
+        - Conversation: created, `unreadCount` changed.
+        - Call: ended. Calls in progress are not in the feed.
+
+        A page holds the entries with the lowest numbers above `since`, at most 200 of them, and its
+        `cursor` stands for the highest one included. A row that changes while the app is paging
+        gets a higher number and simply comes (again) later. Numbers must become visible in order:
+        if a transaction with a lower number is still open, the page ends before it, otherwise the
+        app would skip that change for good.
+
+        Within each list the order is that of the sequence, lowest first. Every page also contains
+        the current row of every conversation that a message in the page belongs to, whether or not
+        the conversation itself changed; these rows do not count towards the 200.
+
+        First sync: without `since` the feed starts at the beginning and returns everything the
+        backend keeps for the user. The app posts no notifications for these messages.
+
+        Cursor: opaque, and valid for any device of the user. The backend keeps entries for deleted
+        messages for at least 30 days. A cursor older than that, or one the backend cannot read any
+        more, is answered `410 cursor_expired`; the app then forgets it and starts again without
+        `since`, keeping the rows it has (they are overwritten by id). A page without entries
+        returns `hasMore` false and a cursor that is still usable.
+      parameters:
+        - name: since
+          in: query
+          required: false
+          description: The `cursor` of the last page applied; omit for the first sync.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: One page of changes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangesPage'
+              example:
+                messages:
+                  - id: 0b8f6c1e-6a5d-4a52-9d0e-6f1f4f3b2a10
+                    conversationId: line_1:+12025550123
+                    direction: inbound
+                    from: '+12025550123'
+                    to: ['+12025550100']
+                    text: On my way
+                    media: []
+                    status: received
+                    sentAt: 1798000000000
+                conversations:
+                  - id: line_1:+12025550123
+                    lineId: line_1
+                    participants: ['+12025550123']
+                    unreadCount: 1
+                calls: []
+                deletedMessageIds: []
+                cursor: c2VxOjQy
+                hasMore: false
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '410':
+          description: "`cursor_expired`: repeat the request without `since`."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+              example:
+                code: cursor_expired
+                message: This cursor is no longer available.
+        default:
+          $ref: '#/components/responses/Error'
+
+  /messages/{messageId}:
+    parameters:
+      - $ref: '#/components/parameters/MessageId'
+    put:
+      tags: [messaging]
+      operationId: sendMessage
+      summary: Send an SMS or MMS under an id chosen by the app.
+      description: |
+        `messageId` is a new UUID. The first request stores the message with `status` `queued` and
+        has the provider send it. A repeat is answered `204` and sends nothing, whatever became of
+        the message. The message, its server time and every later status reach the app through
+        `getChanges`.
+
+        At least one of `text` and `mediaIds` must be non-empty. More than one recipient or any
+        `mediaIds` makes it an MMS and needs a line with `capabilities.mms` (`501 not_supported`
+        otherwise). The message belongs to the conversation of `lineId` and `to`; see
+        `ConversationKey`.
+
+        The app repeats the request after a temporary failure. After a definite failure nothing
+        was stored, and the app shows the message as failed.
+
+        Resending: when the user sends a failed message again, the app creates a new message with a
+        new id and names the failed one in `replaces`. The backend decides by what it knows about
+        the replaced id:
+        - A message with `status` `failed`: it is deleted (and reported in `deletedMessageIds`) and
+          the new one is sent.
+        - Unknown: the new one is sent. The replaced id is remembered for at least one hour; a
+          `sendMessage` for it that arrives later is answered `409 replaced` and sends nothing.
+        - Any other status, so the message was sent after all: `409 already_sent`, and the new one
+          is not sent. The app drops the new message and reads the changes.
+
+        The app uploads the attachments of the new message again, unless it has no file of them;
+        then it uses the ids of the failed message, so these stay usable when it is replaced.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendMessageRequest'
+      responses:
+        '204':
+          description: Message accepted, now or by an earlier request with this id.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: "`already_sent` or `replaced`, see above. Nothing was sent."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+              example:
+                code: already_sent
+                message: The message to replace has been delivered.
+        '501':
+          $ref: '#/components/responses/NotSupported'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /messages/{messageId}/read:
+    parameters:
+      - $ref: '#/components/parameters/MessageId'
+    post:
+      tags: [messaging]
+      operationId: markRead
+      summary: Mark a conversation as read up to and including this message.
+      description: |
+        No request body. Applies to the inbound messages of the message's conversation and
+        recomputes its `unreadCount`. Idempotent; the read position never moves back. The app
+        repeats the request after a temporary failure, with backoff, and then reads the changes.
+      responses:
+        '204':
+          description: Read position stored.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /media:
+    post:
+      tags: [media]
+      operationId: uploadMedia
+      summary: Upload one MMS attachment.
+      description: |
+        `multipart/form-data` with a single part named `file`. The part's `Content-Type` is the
+        attachment's media type and its `filename` (optional) the original file name. The
+        returned `id` is then listed in `SendMessageRequest.mediaIds`. An upload that no message uses
+        within 7 days may be deleted.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Attachment stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MediaRef'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          description: "`too_large`: the attachment is too large for the backend or provider."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /media/{mediaId}:
+    parameters:
+      - name: mediaId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [media]
+      operationId: downloadMedia
+      summary: Download one attachment (inbound or own upload).
+      responses:
+        '200':
+          description: The attachment bytes; `Content-Type` is the attachment's media type.
+          content:
+            '*/*':
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: The `token` from `login`.
+
+  parameters:
+    CallId:
+      name: callId
+      in: path
+      required: true
+      description: Chosen by the app for an outbound call (a UUID) and by the backend for an inbound one.
+      schema:
+        $ref: '#/components/schemas/Id'
+    MessageId:
+      name: messageId
+      in: path
+      required: true
+      description: Chosen by the app for an outbound message (a UUID) and by the backend for an inbound one.
+      schema:
+        $ref: '#/components/schemas/Id'
+    InstallationId:
+      name: installationId
+      in: path
+      required: true
+      description: Firebase installation id of this app install.
+      schema:
+        type: string
+
+  responses:
+    Error:
+      description: Any other failure.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Unauthorized:
+      description: "`unauthorized`: wrong credentials (`login`), or a token that is not valid (any more)."
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example:
+            code: unauthorized
+            message: The token has been revoked.
+    NotFound:
+      description: "`not_found`: the addressed resource does not exist for this user."
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example:
+            code: not_found
+            message: No such call.
+    CallGone:
+      description: "`call_gone`: the call ended or is no longer in a state that allows this."
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example:
+            code: call_gone
+            message: The caller hung up.
+    NotSupported:
+      description: "`not_supported`: the backend or its provider cannot do this."
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example:
+            code: not_supported
+            message: DTMF is not available on this line.
+
+  schemas:
+    # ---- Common ----
+    Id:
+      type: string
+      pattern: '^[A-Za-z0-9._~-]{1,64}$'
+    PhoneNumber:
+      type: string
+      description: E.164, or a short code of 3 to 6 bare digits.
+      pattern: '^(\+[1-9][0-9]{6,14}|[0-9]{3,6})$'
+      examples: ['+12025550123', '24273']
+    Participant:
+      type: string
+      description: |
+        A `PhoneNumber`, or the alphanumeric sender id of an inbound message (`AMAZON`) as the
+        provider reports it, trimmed and with any comma removed. A message to an alphanumeric id
+        is refused with `400 invalid_request`.
+      pattern: '^[^,]+$'
+    ConversationKey:
+      type: string
+      description: |
+        Id of a conversation. Both sides compute it, so the app can open a conversation before the
+        backend has seen it:
+
+        1. Take the remote parties as `Participant` strings: the sender and all recipients, without
+           the number of the line itself.
+        2. Remove duplicates (exact string comparison).
+        3. Sort ascending by the UTF-8 bytes. `+` sorts before digits, digits before letters.
+        4. `lineId`, a colon, and the sorted strings joined with commas, without spaces.
+
+        Line `line_1` with `+12025550142`, `24273` and `+12025550123` gives
+        `line_1:+12025550123,+12025550142,24273`. The same people on another line are another
+        conversation.
+      examples: ['line_1:+12025550123', 'line_1:+12025550123,+12025550142,24273']
+
+    # ---- Auth / account ----
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+    LoginResponse:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          description: Opaque; the app only stores it and sends it back.
+    Account:
+      type: object
+      required: [userId, displayName, lines]
+      properties:
+        userId:
+          type: string
+        displayName:
+          type: string
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/Line'
+    Line:
+      type: object
+      required: [id, number, countryIso, label, capabilities]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        number:
+          type: string
+          description: E.164.
+        countryIso:
+          type: string
+          pattern: '^[A-Z]{2}$'
+          description: |
+            ISO 3166-1 alpha-2 country of the number, upper case (`US`, `HU`). The app reads
+            national numbers entered for this line in this country's numbering plan.
+        label:
+          type: string
+        capabilities:
+          $ref: '#/components/schemas/LineCapabilities'
+    LineCapabilities:
+      type: object
+      required: [voice, sms, mms]
+      properties:
+        voice:
+          type: boolean
+        sms:
+          type: boolean
+        mms:
+          type: boolean
+    DeviceRegistration:
+      type: object
+      required: [appVersion]
+      properties:
+        platform:
+          type: string
+          default: android
+        appVersion:
+          type: string
+    IceServersResponse:
+      type: object
+      required: [iceServers, ttlSeconds]
+      properties:
+        iceServers:
+          type: array
+          items:
+            $ref: '#/components/schemas/IceServer'
+        ttlSeconds:
+          type: integer
+          format: int64
+    IceServer:
+      type: object
+      required: [urls]
+      properties:
+        urls:
+          type: array
+          items:
+            type: string
+        username:
+          type: [string, 'null']
+        credential:
+          type: [string, 'null']
+
+    # ---- Calls ----
+    CallDirection:
+      type: string
+      enum: [inbound, outbound]
+    CallState:
+      type: string
+      description: |
+        - `ringing`: inbound call waiting for an answer; the device should ring.
+        - `dialing`: outbound call requested; the far end has not answered yet.
+        - `connecting`: the answer was accepted by the backend; media is being set up.
+        - `connected`: both parties can talk.
+        - `ended`: final; see `endReason`.
+      enum: [ringing, dialing, connecting, connected, ended]
+    CallEndReason:
+      type: string
+      description: |
+        - `local_hangup`: this user hung up.
+        - `remote_hangup`: the other party hung up.
+        - `caller_cancelled`: the caller hung up before the call was answered.
+        - `timeout`: nobody answered inside the answer window (30 s by default).
+        - `declined`, `busy`: the callee (this user for inbound) declined, or was busy.
+        - `answered_elsewhere`: another device of the same user answered. Only in call events; the
+          call's record in `getChanges` has the reason the answered call ended with.
+        - `failed`: setup or media failure.
+        - `unknown`: anything else.
+      enum:
+        - local_hangup
+        - remote_hangup
+        - caller_cancelled
+        - timeout
+        - declined
+        - busy
+        - answered_elsewhere
+        - failed
+        - unknown
+    CallInfo:
+      type: object
+      required: [callId, direction, lineId, from, to, state, startedAt]
+      properties:
+        callId:
+          $ref: '#/components/schemas/Id'
+        direction:
+          $ref: '#/components/schemas/CallDirection'
+        lineId:
+          type: string
+        from:
+          type: string
+          description: |
+            Number of the calling party; an empty string if the caller ID is withheld.
+        to:
+          type: string
+          description: Number of the called party.
+        displayName:
+          type: [string, 'null']
+          description: |
+            Name of the remote party, if the backend knows one. The app prefers the name in the
+            phone's contacts.
+        state:
+          $ref: '#/components/schemas/CallState'
+        endReason:
+          oneOf:
+            - $ref: '#/components/schemas/CallEndReason'
+            - type: 'null'
+          description: Present once `state` is `ended`.
+        startedAt:
+          type: integer
+          format: int64
+        answeredAt:
+          type: [integer, 'null']
+          format: int64
+        endedAt:
+          type: [integer, 'null']
+          format: int64
+    PlaceCallRequest:
+      type: object
+      required: [lineId, to]
+      properties:
+        lineId:
+          type: string
+        to:
+          $ref: '#/components/schemas/PhoneNumber'
+    MediaOfferRequest:
+      type: object
+      required: [session, sdpOffer]
+      properties:
+        session:
+          type: string
+          description: Opaque PeerConnection key; the app publishes its microphone on `publish`.
+        sdpOffer:
+          type: string
+    MediaAnswerResponse:
+      type: object
+      required: [session, sdpAnswer]
+      properties:
+        session:
+          type: string
+          description: Echo of the request's `session`.
+        sdpAnswer:
+          type: string
+    RenegotiateRequest:
+      type: object
+      required: [session, sdpAnswer]
+      properties:
+        session:
+          type: string
+          description: The `session` of the `media_offer` event being answered.
+        sdpAnswer:
+          type: string
+    DeclineReason:
+      type: string
+      enum: [declined, busy, failed]
+    DeclineRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          $ref: '#/components/schemas/DeclineReason'
+    DtmfRequest:
+      type: object
+      required: [digits]
+      properties:
+        digits:
+          type: string
+          description: One or more of `0-9`, `*`, `#`.
+          pattern: '^[0-9*#]+$'
+
+    # ---- Call event stream ----
+    CallEvent:
+      description: One WebSocket text frame of `callEvents`. Kotlin `CallEvent` (sealed).
+      oneOf:
+        - $ref: '#/components/schemas/CallEventState'
+        - $ref: '#/components/schemas/CallEventMediaOffer'
+      discriminator:
+        propertyName: type
+        mapping:
+          state: '#/components/schemas/CallEventState'
+          media_offer: '#/components/schemas/CallEventMediaOffer'
+    CallEventState:
+      type: object
+      description: Kotlin `CallEvent.State`.
+      required: [type, state]
+      properties:
+        type:
+          type: string
+          const: state
+        state:
+          $ref: '#/components/schemas/CallState'
+        endReason:
+          oneOf:
+            - $ref: '#/components/schemas/CallEndReason'
+            - type: 'null'
+    CallEventMediaOffer:
+      type: object
+      description: |
+        Kotlin `CallEvent.MediaOffer`. The backend offers remote audio on `session`, a key it
+        chooses (not `publish`). The app creates a PeerConnection for it and replies with
+        `renegotiateMedia` for the same `session`. If the app has answered this session before, it
+        sends the same answer again.
+      required: [type, session, sdpOffer]
+      properties:
+        type:
+          type: string
+          const: media_offer
+        session:
+          type: string
+        sdpOffer:
+          type: string
+
+    # ---- Messaging ----
+    MessageDirection:
+      type: string
+      enum: [inbound, outbound]
+    MessageStatus:
+      type: string
+      description: "`received` is the status of inbound messages; the others apply to outbound."
+      enum: [queued, sent, delivered, failed, received]
+    Conversation:
+      type: object
+      required: [id, lineId, participants]
+      properties:
+        id:
+          $ref: '#/components/schemas/ConversationKey'
+        lineId:
+          type: string
+        participants:
+          type: array
+          description: The remote parties, unique and sorted as in `ConversationKey`.
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/Participant'
+        unreadCount:
+          type: integer
+          format: int32
+          default: 0
+          description: Inbound messages after the read position.
+    ChangesPage:
+      type: object
+      required: [cursor, hasMore]
+      properties:
+        messages:
+          type: array
+          default: []
+          items:
+            $ref: '#/components/schemas/Message'
+        conversations:
+          type: array
+          default: []
+          items:
+            $ref: '#/components/schemas/Conversation'
+        calls:
+          type: array
+          default: []
+          description: Ended calls only.
+          items:
+            $ref: '#/components/schemas/CallInfo'
+        deletedMessageIds:
+          type: array
+          default: []
+          description: Never contains the id of a message in the same page.
+          items:
+            type: string
+        cursor:
+          type: string
+          description: Pass as `since` in the next request.
+        hasMore:
+          type: boolean
+          description: More changes are available right now.
+    Message:
+      type: object
+      description: |
+        Only `status` and `errorCode` change after creation. `status` never moves back: not from
+        `delivered`, and never to `queued`; the backend drops late or repeated provider reports.
+      required: [id, conversationId, direction, from, to, status, sentAt]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        conversationId:
+          $ref: '#/components/schemas/ConversationKey'
+        direction:
+          $ref: '#/components/schemas/MessageDirection'
+        from:
+          $ref: '#/components/schemas/Participant'
+        to:
+          type: array
+          items:
+            $ref: '#/components/schemas/PhoneNumber'
+        text:
+          type: [string, 'null']
+        media:
+          type: array
+          default: []
+          items:
+            $ref: '#/components/schemas/MediaRef'
+        status:
+          $ref: '#/components/schemas/MessageStatus'
+        errorCode:
+          type: [string, 'null']
+          description: Provider or backend failure code when `status` is `failed`.
+        sentAt:
+          type: integer
+          format: int64
+          description: When the backend received the message, from the app or from the provider.
+    MediaRef:
+      type: object
+      required: [id, contentType]
+      properties:
+        id:
+          type: string
+        contentType:
+          type: string
+        sizeBytes:
+          type: [integer, 'null']
+          format: int64
+        fileName:
+          type: [string, 'null']
+    SendMessageRequest:
+      type: object
+      required: [lineId, to]
+      properties:
+        lineId:
+          type: string
+        to:
+          type: array
+          minItems: 1
+          description: Unique; without the line's own number.
+          items:
+            $ref: '#/components/schemas/PhoneNumber'
+        text:
+          type: [string, 'null']
+        mediaIds:
+          type: array
+          default: []
+          items:
+            type: string
+        replaces:
+          type: [string, 'null']
+          description: Id of the failed message that this one replaces (the user sent it again).
+
+    # ---- Push ----
+    PushPayload:
+      description: |
+        The JSON text in the data key `payload` of an FCM message. Kotlin `PushPayload` (sealed).
+      oneOf:
+        - $ref: '#/components/schemas/PushIncomingCall'
+        - $ref: '#/components/schemas/PushMessage'
+      discriminator:
+        propertyName: type
+        mapping:
+          incoming_call: '#/components/schemas/PushIncomingCall'
+          message: '#/components/schemas/PushMessage'
+    PushIncomingCall:
+      type: object
+      description: Kotlin `PushPayload.IncomingCall`.
+      required: [type, callId, userId, lineId, from, ttlMs]
+      properties:
+        type:
+          type: string
+          const: incoming_call
+        callId:
+          $ref: '#/components/schemas/Id'
+        userId:
+          type: string
+          description: |
+            `Account.userId` of the user who is called. The app drops the push if somebody else is
+            signed in. It does not check `lineId`, which may be newer than the account it has read.
+        lineId:
+          type: string
+        from:
+          type: string
+          description: Caller number; an empty string if the caller ID is withheld.
+        displayName:
+          type: [string, 'null']
+          description: Caller name, if the backend knows one.
+        ttlMs:
+          type: integer
+          format: int64
+          minimum: 1
+          description: |
+            Milliseconds for which the call can still be answered, measured when the push is sent.
+            The app rings for at most this long (and never longer than 60 s) from the moment the
+            push arrives, on its monotonic clock, so a device whose wall clock is wrong still rings
+            for the right time.
+    PushMessage:
+      type: object
+      description: |
+        Kotlin `PushPayload.Message`. The id only: no content, and no conversation id, because that
+        contains phone numbers.
+      required: [type, messageId]
+      properties:
+        type:
+          type: string
+          const: message
+        messageId:
+          $ref: '#/components/schemas/Id'
+
+    # ---- Errors ----
+    ApiError:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          description: Machine-readable code.
+          examples: [unauthorized, not_found, call_gone, line_busy, cursor_expired, not_supported]
+        message:
+          type: string
+          default: ''
+          description: Human-readable detail; not shown to the user verbatim.
+
+# FCM messages sent by the backend to every registered device of the user, addressed by `fid`.
+# Data messages only (no `notification` block). The data map has one key, `payload`, whose value is
+# the JSON text of a PushPayload. The app decodes it like every other JSON of this API (unknown
+# properties are ignored) and drops a payload with an unknown `type` or a missing property.
+# `fcm` below is the `android` block of the FCM HTTP v1 message.
+x-fcm-messages:
+  incoming_call:
+    payload: '#/components/schemas/PushIncomingCall'
+    fcm: {priority: HIGH, ttl: 0s}
+    description: |
+      A call is ringing for this user. Sent once, as soon as the backend knows the caller. `ttl` 0
+      makes FCM deliver it now or never, so a device that comes online later does not ring for an
+      old call. The app starts its call service, registers the call with Android Telecom, rings and
+      opens `callEvents`, whose first frame tells it if the call is already over. If the call
+      cannot be presented, the app sends `declineCall` and shows a missed-call notification. That
+      includes a push that FCM delivers with normal priority to a background app, because Android
+      then refuses the service. There is no push for the end of a call.
+    example:
+      data:
+        payload: '{"type":"incoming_call","callId":"c_01JFD3","userId":"u_1","lineId":"line_1","from":"+12025550123","displayName":"Ada Lovelace","ttlMs":27000}'
+  message:
+    payload: '#/components/schemas/PushMessage'
+    fcm: {priority: HIGH for a new inbound message and NORMAL for a status change, ttl: default}
+    description: |
+      There is something new in `getChanges`: an inbound message was stored, or the status of an
+      outbound message changed. Sent after the change is visible in the feed. The app enqueues one
+      job that reads the feed; it takes nothing from the push itself, so lost, repeated and
+      reordered pushes do no harm.
+    example:
+      data:
+        payload: '{"type":"message","messageId":"0b8f6c1e-6a5d-4a52-9d0e-6f1f4f3b2a10"}'
