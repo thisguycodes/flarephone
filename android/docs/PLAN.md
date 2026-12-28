@@ -85,7 +85,7 @@ kotlinx.serialization, FCM, `androidx.core:core-telecom:1.1.0`, a prebuilt libwe
 (`io.github.webrtc-sdk:android`).
 minSdk 34 (the platform path of core-telecom), targetSdk 37. Manual DI via an `AppContainer`.
 
-Packages under `app/src/main/java/com/example/flarephone/`:
+Packages under `app/src/main/java/codes/thisguy/apps/flarephone/`:
 
 - `backend/`: `BackendApi` interface (mirrors the YAML), `RetrofitBackendApi`, `CallEventsSocket`, DTOs, token store. `FakeBackendApi` in the `mock` product flavor (scripted incoming calls/messages, loopback media through a second local `PeerConnection`) so the app runs with no server.
 - `telecom/`:

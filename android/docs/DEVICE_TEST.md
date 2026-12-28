@@ -83,11 +83,11 @@ Build and install `mockDebug`, sign in with anything, do the calling setup. No n
 Incoming call from adb:
 
 ```sh
-adb shell am broadcast -n com.example.flarephone.mock/com.example.flarephone.backend.IncomingCallReceiver \
+adb shell am broadcast -n codes.thisguy.apps.flarephone.mock/codes.thisguy.apps.flarephone.backend.IncomingCallReceiver \
     --es number +12025550123
 ```
 
-For a cold process, press Home and run `adb shell am kill com.example.flarephone.mock` first. After a
+For a cold process, press Home and run `adb shell am kill codes.thisguy.apps.flarephone.mock` first. After a
 force stop the broadcast needs `--include-stopped-packages`.
 
 The broadcast is not an FCM push, so with the app in the background Android may refuse to start the
@@ -96,7 +96,7 @@ not a crash. For the background rows, first grant the allowance a high-priority 
 (untested):
 
 ```sh
-adb shell cmd deviceidle tempwhitelist -d 10000 com.example.flarephone.mock
+adb shell cmd deviceidle tempwhitelist -d 10000 codes.thisguy.apps.flarephone.mock
 ```
 
 If the service is still refused, record it and check those rows with prod and a real push (section 4).
@@ -287,7 +287,7 @@ No SMS permission is requested and the system SMS app is not involved in any of 
 
 - Does the microphone stay live after the user leaves the call screen (row 2.22)? It did on the Pixel. In
   the AOSP sources, a service that got the microphone while an activity was visible keeps it.
-  `adb shell dumpsys activity services com.example.flarephone` shows the types and the while-in-use
+  `adb shell dumpsys activity services codes.thisguy.apps.flarephone` shows the types and the while-in-use
   state of the call service.
 - Android 14 to 16 do not let the app open the call screen when a headset, watch or car answers in the
   background, so row 2.24 is expected to fail the call. On Android 17 an answer through Telecom worked.

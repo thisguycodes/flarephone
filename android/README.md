@@ -55,8 +55,8 @@ built-in Kotlin), and `sdk.dir` in `local.properties` or `ANDROID_HOME` set. min
 
 | Flavor | Application id | Backend | Needs |
 |---|---|---|---|
-| `mock` | `com.example.flarephone.mock` | `FakeBackendApi`, in-process: scripted calls and messages, loopback audio through a second local PeerConnection | nothing |
-| `prod` | `com.example.flarephone` | A server implementing `../docs/backend-api.yaml` | backend URL; `google-services.json` for push |
+| `mock` | `codes.thisguy.apps.flarephone.mock` | `FakeBackendApi`, in-process: scripted calls and messages, loopback audio through a second local PeerConnection | nothing |
+| `prod` | `codes.thisguy.apps.flarephone` | A server implementing `../docs/backend-api.yaml` | backend URL; `google-services.json` for push |
 
 Both can be installed side by side.
 
@@ -81,7 +81,7 @@ Texts to any other number are delivered and get an automatic reply.
 Simulate an incoming call from Settings > Developer, or from adb, also when the app is not running:
 
 ```sh
-adb shell am broadcast -n com.example.flarephone.mock/com.example.flarephone.backend.IncomingCallReceiver \
+adb shell am broadcast -n codes.thisguy.apps.flarephone.mock/codes.thisguy.apps.flarephone.backend.IncomingCallReceiver \
     --es number +12025550123
 ```
 
@@ -89,7 +89,7 @@ With the app in the background, Android may refuse the call service for a broadc
 high-priority push; the call is then declined. This grants the same allowance for 10 s (untested):
 
 ```sh
-adb shell cmd deviceidle tempwhitelist -d 10000 com.example.flarephone.mock
+adb shell cmd deviceidle tempwhitelist -d 10000 codes.thisguy.apps.flarephone.mock
 ```
 
 The receiver requires `android.permission.DUMP`, which adb shell has and other apps do not. It
@@ -112,7 +112,7 @@ needs the sign-in and calling setup to have been done once. The walkthrough is s
 Incoming calls and incoming messages are delivered by FCM data messages.
 
 1. Create a Firebase project and add an Android app for each application id you install
-   (`com.example.flarephone`, and `com.example.flarephone.mock` if you want the mock flavor to
+   (`codes.thisguy.apps.flarephone`, and `codes.thisguy.apps.flarephone.mock` if you want the mock flavor to
    initialise Firebase too).
 2. Put the downloaded file at `app/google-services.json`. It is git-ignored.
 3. Give the backend the matching FCM server credentials.
@@ -159,8 +159,8 @@ README.md
 docs/
   DEVICE_TEST.md     Manual device test matrix
   PLAN.md            Original plan and research notes
-app/                 The app, package com.example.flarephone
-  src/main/java/com/example/flarephone/
+app/                 The app, package codes.thisguy.apps.flarephone
+  src/main/java/codes/thisguy/apps/flarephone/
     backend/         BackendApi + wire models (mirror of backend-api.yaml), Retrofit/OkHttp client,
                      call-event WebSocket, token store
     telecom/         CallManager, call state machine (CallSession), CallService (foreground service,

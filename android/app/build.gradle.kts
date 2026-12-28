@@ -15,13 +15,13 @@ googleServices {
 }
 
 android {
-    namespace = "com.example.flarephone"
+    namespace = "codes.thisguy.apps.flarephone"
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
     }
 
     defaultConfig {
-        applicationId = "com.example.flarephone"
+        applicationId = "codes.thisguy.apps.flarephone"
         // core-telecom uses the platform's transactional call API from 34 on; below that it takes
         // a different path.
         minSdk = 34

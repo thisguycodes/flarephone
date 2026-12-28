@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   summary: Contract between the Android softphone and its backend.
   description: |
-    Normative definition of the API the Android app (`com.example.flarephone`) calls. The server is
+    Normative definition of the API the Android app (`codes.thisguy.apps.flarephone`) calls. The server is
     not part of the app repository. The Kotlin mirror is `backend/Models.kt` (one data class per
     schema of the same name) and `backend/BackendApi.kt` (one method per operation; the
     `operationId` is the method name).
