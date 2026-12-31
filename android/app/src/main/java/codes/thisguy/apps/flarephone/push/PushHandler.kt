@@ -1,31 +1,32 @@
 package codes.thisguy.apps.flarephone.push
 
 import codes.thisguy.apps.flarephone.backend.PushPayload
-import codes.thisguy.apps.flarephone.data.CallLogRepository
+import codes.thisguy.apps.flarephone.data.CallDao
 import codes.thisguy.apps.flarephone.data.ContactNames
 import codes.thisguy.apps.flarephone.data.SessionRepository
-import codes.thisguy.apps.flarephone.data.accepts
+import codes.thisguy.apps.flarephone.data.SessionState
 import codes.thisguy.apps.flarephone.telecom.CallManager
 
 /** The one way a push enters the app, from FCM and from the mock backend. */
 class PushHandler(
     private val session: SessionRepository,
     private val callManager: CallManager,
-    private val callLog: CallLogRepository,
+    private val calls: CallDao,
     private val contactNames: ContactNames,
     private val requestSync: () -> Unit,
 ) {
     suspend fun handle(push: PushPayload) {
-        if (!session.accepts(push)) return
+        val user = (session.state.value as? SessionState.LoggedIn)?.account ?: return
         when (push) {
             is PushPayload.IncomingCall -> {
+                // The installation may still be registered for somebody who signed out while offline.
+                if (push.userId != user.userId) return
                 // FCM may deliver twice; ringing again would overwrite the record of the call.
-                if (callLog.hasEnded(push.callId)) return
+                if (calls.hasEnded(push.callId)) return
                 // Before the call exists: its ringing notification is posted only once.
-                val name = contactNames.nameFor(push.from) ?: push.displayName
-                callManager.onIncomingCallPush(push.copy(displayName = name))
+                callManager.onIncomingCallPush(push, contactNames.nameFor(push.from))
             }
-            is PushPayload.Message -> requestSync()
+            PushPayload.Message -> requestSync()
         }
     }
 }

@@ -9,7 +9,7 @@ plugins {
 }
 
 // Firebase needs a user-supplied app/google-services.json. Without it the app still builds;
-// push registration is skipped at runtime (see push/PushRegistrar).
+// push registration is skipped at runtime (see push/RegisterDeviceWorker).
 googleServices {
     missingGoogleServicesStrategy = GoogleServicesPlugin.MissingGoogleServicesStrategy.WARN
 }
@@ -94,10 +94,6 @@ kotlin {
     }
 }
 
-ksp {
-    arg("room.schemaLocation", "$projectDir/schemas")
-}
-
 dependencies {
     constraints {
         // play-services (via Firebase) drags in Fragment 1.1.0, whose FragmentActivity breaks the
@@ -130,6 +126,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
     implementation(libs.webrtc)
 
     testImplementation(libs.junit)

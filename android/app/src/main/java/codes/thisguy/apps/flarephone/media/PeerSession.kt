@@ -1,6 +1,5 @@
 package codes.thisguy.apps.flarephone.media
 
-import codes.thisguy.apps.flarephone.backend.IceServer
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -15,24 +14,13 @@ import org.webrtc.SessionDescription
 
 internal class SdpException(message: String) : RuntimeException(message)
 
-internal fun List<IceServer>.toRtcIceServers(): List<PeerConnection.IceServer> =
-    mapNotNull { server ->
-        val urls = server.urls.filter { it.isNotBlank() }
-        if (urls.isEmpty()) return@mapNotNull null
-        PeerConnection.IceServer.builder(urls)
-            .setUsername(server.username.orEmpty())
-            .setPassword(server.credential.orEmpty())
-            .createIceServer()
-    }
-
 /**
- * One PeerConnection. Local candidates are never signalled: the SFU is publicly reachable and learns
- * the device's addresses from its connectivity checks. Apart from [state], use only from the WebRTC
- * thread ([WebRtcRuntime.dispatcher]).
+ * One PeerConnection. Local candidates are never signalled, so no STUN or TURN server is needed: the SFU
+ * is publicly reachable and learns the device's addresses from its connectivity checks.
+ * Apart from [state], use only from the WebRTC thread ([WebRtcRuntime.dispatcher]).
  */
 internal class PeerSession(
     factory: PeerConnectionFactory,
-    iceServers: List<IceServer>,
     private val tag: String,
     private val onStateChanged: () -> Unit = {},
 ) {
@@ -60,7 +48,7 @@ internal class PeerSession(
     }
 
     val pc: PeerConnection = factory.createPeerConnection(
-        PeerConnection.RTCConfiguration(iceServers.toRtcIceServers()).apply {
+        PeerConnection.RTCConfiguration(emptyList()).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
             rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE

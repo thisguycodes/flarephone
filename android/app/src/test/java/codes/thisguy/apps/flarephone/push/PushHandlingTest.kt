@@ -3,14 +3,13 @@ package codes.thisguy.apps.flarephone.push
 import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.PushPayload
 import codes.thisguy.apps.flarephone.data.CallRecord
-import codes.thisguy.apps.flarephone.data.FakeBackend
 import codes.thisguy.apps.flarephone.data.FakeContactNames
 import codes.thisguy.apps.flarephone.data.FakeSession
 import codes.thisguy.apps.flarephone.data.SessionState
 import codes.thisguy.apps.flarephone.telecom.AnswerSource
 import codes.thisguy.apps.flarephone.telecom.CallManager
 import codes.thisguy.apps.flarephone.telecom.CallUiState
-import codes.thisguy.apps.flarephone.telecom.FakeCallLog
+import codes.thisguy.apps.flarephone.telecom.FakeCallDao
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -19,12 +18,12 @@ import org.junit.Test
 
 class PushHandlingTest {
     private class Calls : CallManager {
-        val pushes = mutableListOf<PushPayload.IncomingCall>()
+        val pushes = mutableListOf<Pair<PushPayload.IncomingCall, String?>>()
         override val call = MutableStateFlow<CallUiState?>(null)
         override fun register() = Unit
         override fun placeCall(lineId: String, number: String, displayName: String?) = Unit
-        override fun onIncomingCallPush(push: PushPayload.IncomingCall) {
-            pushes += push
+        override fun onIncomingCallPush(push: PushPayload.IncomingCall, displayName: String?) {
+            pushes += push to displayName
         }
 
         override fun answer(callId: String, source: AnswerSource) = Unit
@@ -35,17 +34,16 @@ class PushHandlingTest {
         override fun selectRoute(routeId: String) = Unit
         override fun sendDtmf(digits: String) = Unit
         override fun setCallScreenResumed(resumed: Boolean) = Unit
-        override suspend fun endCall() = Unit
     }
 
-    private val session = FakeSession(FakeBackend())
+    private val session = FakeSession()
     private val calls = Calls()
-    private val callLog = FakeCallLog()
+    private val callLog = FakeCallDao()
     private var syncs = 0
     private val handler =
         PushHandler(session, calls, callLog, FakeContactNames(mapOf("+12025550123" to "Ada")), requestSync = { syncs++ })
-    private val call = PushPayload.IncomingCall("c1", "u1", "line1", "+12025550123", "A. LOVELACE", ttlMs = 30_000)
-    private val message = PushPayload.Message("m1")
+    private val call = PushPayload.IncomingCall("c1", "u1", "line1", "+12025550123", ttlMs = 30_000)
+    private val message = PushPayload.Message
 
     private fun handle(push: PushPayload) = runBlocking { handler.handle(push) }
 
@@ -59,10 +57,10 @@ class PushHandlingTest {
     }
 
     @Test
-    fun `a call shows the contact name, else the name in the push`() {
+    fun `a call shows the contact name`() {
         handle(call)
         handle(call.copy(from = "+12025550142"))
-        assertEquals(listOf<String?>("Ada", "A. LOVELACE"), calls.pushes.map { it.displayName })
+        assertEquals(listOf("Ada", null), calls.pushes.map { it.second })
     }
 
     @Test
@@ -71,16 +69,16 @@ class PushHandlingTest {
         handle(call.copy(userId = "u2"))
         assertTrue(calls.pushes.isEmpty())
         handle(call.copy(lineId = "new-line"))
-        assertEquals("new-line", calls.pushes.single().lineId)
+        assertEquals("new-line", calls.pushes.single().first.lineId)
     }
 
     @Test
     fun `a push that comes again after the call ended is dropped`() {
-        callLog.records += CallRecord("c1", "telecom-1", "line1", CallDirection.INBOUND, call.from, null, 1, 2, 3, null)
+        callLog.records += CallRecord("c1", "telecom-1", "line1", CallDirection.INBOUND, call.from, 1, 2, 3, null)
         handle(call)
         assertTrue(calls.pushes.isEmpty())
         handle(call.copy(callId = "c2"))
-        assertEquals("c2", calls.pushes.single().callId)
+        assertEquals("c2", calls.pushes.single().first.callId)
     }
 
     @Test

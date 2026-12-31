@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.os.BundleCompat
 import codes.thisguy.apps.flarephone.appContainer
+import codes.thisguy.apps.flarephone.push.SyncWorker
 import codes.thisguy.apps.flarephone.ui.theme.FlarephoneTheme
 
 /** Launcher activity; also the target of tel:/sms: intents and of notification deep links. */
@@ -32,6 +33,11 @@ class MainActivity : ComponentActivity() {
                 PhoneApp(destination = pendingDestination, onDestinationHandled = { pendingDestination = null })
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        SyncWorker.enqueue(this)
     }
 
     override fun onResume() {

@@ -1,6 +1,5 @@
 package codes.thisguy.apps.flarephone.media
 
-import codes.thisguy.apps.flarephone.backend.IceServer
 import codes.thisguy.apps.flarephone.media.MediaConnectionState.CLOSED
 import codes.thisguy.apps.flarephone.media.MediaConnectionState.CONNECTED
 import codes.thisguy.apps.flarephone.media.MediaConnectionState.CONNECTING
@@ -42,22 +41,5 @@ class MediaStateTest {
             assertEquals(state.name, state.toMediaState().name)
         }
         assertEquals(NEW, (null as PeerConnection.PeerConnectionState?).toMediaState())
-    }
-
-    @Test
-    fun `ice servers map credentials and drop entries without urls`() {
-        val servers = listOf(
-            IceServer(urls = listOf("stun:stun.example.com:3478")),
-            IceServer(urls = listOf("turn:turn.example.com:3478?transport=udp", " "), username = "u", credential = "p"),
-            IceServer(urls = emptyList(), username = "x", credential = "y"),
-        ).toRtcIceServers()
-
-        assertEquals(2, servers.size)
-        assertEquals(listOf("stun:stun.example.com:3478"), servers[0].urls)
-        assertEquals("", servers[0].username)
-        assertEquals("", servers[0].password)
-        assertEquals(listOf("turn:turn.example.com:3478?transport=udp"), servers[1].urls)
-        assertEquals("u", servers[1].username)
-        assertEquals("p", servers[1].password)
     }
 }

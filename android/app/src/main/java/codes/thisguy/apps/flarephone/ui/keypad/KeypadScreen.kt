@@ -42,9 +42,7 @@ import codes.thisguy.apps.flarephone.R
 import codes.thisguy.apps.flarephone.backend.Line
 import codes.thisguy.apps.flarephone.data.PhoneNumbers
 import codes.thisguy.apps.flarephone.data.SessionState
-import codes.thisguy.apps.flarephone.ui.LineUse
 import codes.thisguy.apps.flarephone.ui.common.rememberPhonePicker
-import codes.thisguy.apps.flarephone.ui.lineFor
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -58,17 +56,14 @@ fun KeypadScreen(viewModel: KeypadViewModel, onCall: (String) -> Unit) {
         modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        (session as? SessionState.LoggedIn)?.let { loggedIn ->
-            val voiceLines = loggedIn.account.lines.filter { it.capabilities.voice }
-            if (voiceLines.size > 1) {
-                LinePicker(voiceLines, loggedIn.selectedLineId, viewModel::selectLine)
-            }
-        }
+        val line = (session as? SessionState.LoggedIn)?.line
+        val lines = (session as? SessionState.LoggedIn)?.account?.lines.orEmpty()
+        if (line != null && lines.size > 1) LinePicker(lines, line, viewModel::selectLine)
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val pasteLabel = stringResource(R.string.keypad_paste)
             val description = if (state.digits.isEmpty()) stringResource(R.string.keypad_number_empty) else state.digits
             Text(
-                text = PhoneNumbers.format(state.digits, session.lineFor(LineUse.VOICE)?.countryIso.orEmpty()),
+                text = PhoneNumbers.format(state.digits, line?.countryIso.orEmpty()),
                 style = if (state.digits.length > 14) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displaySmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -128,9 +123,8 @@ fun KeypadScreen(viewModel: KeypadViewModel, onCall: (String) -> Unit) {
 }
 
 @Composable
-private fun LinePicker(lines: List<Line>, selectedLineId: String?, onSelect: (String) -> Unit) {
+private fun LinePicker(lines: List<Line>, selected: Line, onSelect: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    val selected = lines.firstOrNull { it.id == selectedLineId } ?: lines.first()
     Box {
         AssistChip(
             onClick = { expanded = true },

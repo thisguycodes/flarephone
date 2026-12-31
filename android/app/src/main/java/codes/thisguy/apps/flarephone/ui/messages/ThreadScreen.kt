@@ -44,7 +44,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,8 +68,8 @@ import codes.thisguy.apps.flarephone.R
 import codes.thisguy.apps.flarephone.appContainer
 import codes.thisguy.apps.flarephone.backend.MessageDirection
 import codes.thisguy.apps.flarephone.backend.MessageStatus
-import codes.thisguy.apps.flarephone.data.AttachmentItem
-import codes.thisguy.apps.flarephone.data.MessageItem
+import codes.thisguy.apps.flarephone.data.Attachment
+import codes.thisguy.apps.flarephone.data.MessageRecord
 import codes.thisguy.apps.flarephone.data.OutgoingAttachment
 import codes.thisguy.apps.flarephone.data.PhoneNumbers
 import codes.thisguy.apps.flarephone.ui.common.Formatters
@@ -107,14 +106,10 @@ fun ThreadScreen(
             }
         },
     )
-    val missing by viewModel.missing.collectAsStateWithLifecycle()
-    // A deep link to a conversation that is gone (another account, cleared data): leave.
-    LaunchedEffect(missing) { if (missing) onBack() }
     val messages by viewModel.messages.collectAsStateWithLifecycle()
-    val conversation by viewModel.conversation.collectAsStateWithLifecycle()
     val names by viewModel.names.collectAsStateWithLifecycle()
     val composer by viewModel.composer.collectAsStateWithLifecycle()
-    val attachmentsAllowed by viewModel.attachmentsAllowed.collectAsStateWithLifecycle()
+    val hasLine by viewModel.hasLine.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
 
     LifecycleResumeEffect(conversationId) {
@@ -130,7 +125,7 @@ fun ThreadScreen(
     val newestId = messages?.lastOrNull()?.id
     LaunchedEffect(newestId) { if (newestId != null) listState.animateScrollToItem(0) }
 
-    val participants = conversation?.participants.orEmpty()
+    val participants = viewModel.conversation.participants
     Scaffold(
         modifier = Modifier.imePadding(),
         topBar = {
@@ -153,7 +148,7 @@ fun ThreadScreen(
         bottomBar = {
             Composer(
                 state = composer,
-                attachmentsAllowed = attachmentsAllowed,
+                hasLine = hasLine,
                 onTextChange = viewModel::onTextChange,
                 onAttach = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                 onRemoveAttachment = viewModel::removeAttachment,
@@ -179,8 +174,7 @@ fun ThreadScreen(
                 items(list.asReversed(), key = { it.id }) { message ->
                     MessageBubble(
                         message = message,
-                        sender = if (participants.size > 1) names[message.from] ?: PhoneNumbers.format(message.from) else null,
-                        resolveAttachment = viewModel::attachmentPath,
+                        sender = message.from?.takeIf { participants.size > 1 }?.let { names[it] ?: PhoneNumbers.format(it) },
                         onRetry = { viewModel.retry(message.id) },
                     )
                 }
@@ -196,19 +190,14 @@ private suspend fun describeAttachment(context: Context, uri: Uri): OutgoingAtta
             if (cursor.moveToFirst()) cursor.getString(0) else null
         }
     }.getOrNull()
-    // The repository copies content:// sources into app storage when the message is queued,
-    // which happens while the picker's read grant is still valid.
-    OutgoingAttachment(localPath = uri.toString(), contentType = resolver.getType(uri) ?: "image/jpeg", fileName = name)
+    OutgoingAttachment(uri, contentType = resolver.getType(uri) ?: "image/jpeg", fileName = name)
 }
-
-private fun imageModel(path: String): Any = if (path.startsWith("content://")) Uri.parse(path) else File(path)
 
 @Composable
 private fun MessageBubble(
-    message: MessageItem,
+    message: MessageRecord,
     /** Shown above an inbound message; null where it is clear. */
     sender: String?,
-    resolveAttachment: suspend (String) -> String?,
     onRetry: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -241,7 +230,7 @@ private fun MessageBubble(
                 if (sender != null && !outbound) {
                     Text(sender, style = MaterialTheme.typography.labelMedium)
                 }
-                message.attachments.forEach { Attachment(it, resolveAttachment) }
+                message.attachments.forEach { AttachmentView(it) }
                 message.text?.takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
             }
         }
@@ -274,24 +263,19 @@ private fun MessageBubble(
 }
 
 @Composable
-private fun Attachment(attachment: AttachmentItem, resolve: suspend (String) -> String?) {
-    val path by produceState(attachment.localPath, attachment.mediaId, attachment.localPath) {
-        val mediaId = attachment.mediaId
-        // Empty string marks a failed download so the row falls back to a file chip.
-        if (attachment.localPath == null && mediaId != null) value = resolve(mediaId).orEmpty()
-    }
-    val isImage = attachment.contentType.startsWith("image/", ignoreCase = true)
-    val local = path
-    when {
-        isImage && !local.isNullOrEmpty() -> AsyncImage(
-            model = imageModel(local),
+private fun AttachmentView(attachment: Attachment) {
+    if (attachment.contentType.startsWith("image/", ignoreCase = true)) {
+        val backend = LocalContext.current.appContainer.backend
+        AsyncImage(
+            model = attachment.mediaId?.let(backend::mediaUrl) ?: attachment.localPath?.let(::File),
             contentDescription = attachment.fileName ?: stringResource(R.string.thread_image),
+            placeholder = painterResource(R.drawable.ic_insert_drive_file),
+            error = painterResource(R.drawable.ic_error_outline),
             contentScale = ContentScale.Fit,
             modifier = Modifier.widthIn(max = 280.dp).heightIn(max = 320.dp).clip(RoundedCornerShape(12.dp)),
         )
-        isImage && local == null && attachment.mediaId != null ->
-            Box(Modifier.size(120.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }
-        else -> Row(verticalAlignment = Alignment.CenterVertically) {
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(painterResource(R.drawable.ic_insert_drive_file), contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text(attachment.fileName ?: attachment.contentType, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -302,13 +286,17 @@ private fun Attachment(attachment: AttachmentItem, resolve: suspend (String) -> 
 @Composable
 private fun Composer(
     state: ComposerState,
-    attachmentsAllowed: Boolean,
+    hasLine: Boolean,
     onTextChange: (String) -> Unit,
     onAttach: () -> Unit,
     onRemoveAttachment: (OutgoingAttachment) -> Unit,
     onSend: () -> Unit,
 ) {
     Surface(tonalElevation = 2.dp) {
+        if (!hasLine) {
+            Text(stringResource(R.string.thread_no_line), Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp))
+            return@Surface
+        }
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
             if (state.sendFailed) {
                 Text(
@@ -323,10 +311,10 @@ private fun Composer(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(state.attachments, key = { it.localPath }) { attachment ->
+                    items(state.attachments, key = { it.uri }) { attachment ->
                         Box {
                             AsyncImage(
-                                model = imageModel(attachment.localPath),
+                                model = attachment.uri,
                                 contentDescription = attachment.fileName ?: stringResource(R.string.thread_image),
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.size(72.dp).clip(RoundedCornerShape(8.dp)),
@@ -354,13 +342,11 @@ private fun Composer(
                 }
             }
             Row(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
-                if (attachmentsAllowed) {
-                    IconButton(
-                        onClick = onAttach,
-                        enabled = !state.sending && state.attachments.size < ThreadViewModel.MAX_ATTACHMENTS,
-                    ) {
-                        Icon(painterResource(R.drawable.ic_attach_file), contentDescription = stringResource(R.string.thread_attach))
-                    }
+                IconButton(
+                    onClick = onAttach,
+                    enabled = !state.sending && state.attachments.size < ThreadViewModel.MAX_ATTACHMENTS,
+                ) {
+                    Icon(painterResource(R.drawable.ic_attach_file), contentDescription = stringResource(R.string.thread_attach))
                 }
                 OutlinedTextField(
                     value = state.text,

@@ -22,7 +22,7 @@ import org.junit.Test
 class CallControllerTest {
     private val backend = FakeBackend()
     private val media = FakeMedia()
-    private val callLog = FakeCallLog()
+    private val log = FakeCallDao()
     private val notifications = FakeNotifications()
     private val screen = FakeCallScreen()
     private val host = object : CallHost, CallScreenHost by screen {
@@ -38,11 +38,11 @@ class CallControllerTest {
     private var ids = 0
 
     private fun TestScope.controller() = CallController(
-        backgroundScope, backend, { media }, callLog, notifications, host, { currentTime }, { "id${++ids}" },
+        backgroundScope, backend, { media }, log, notifications, host, { currentTime }, { "id${++ids}" },
     )
 
     private fun push(callId: String = "c1", from: String = "+12025550101", ttlMs: Long = 30_000) =
-        PushPayload.IncomingCall(callId, "u1", "line", from, "Ada", ttlMs)
+        PushPayload.IncomingCall(callId, "u1", "line", from, ttlMs)
 
     /** Plays the part of CallService: Telecom adds the call. */
     private fun CallController.attach(telecom: FakeTelecom = FakeTelecom()) = telecom.also {
@@ -52,7 +52,7 @@ class CallControllerTest {
     @Test
     fun `incoming push rings and starts the call service`() = runTest {
         val controller = controller()
-        controller.onIncomingCallPush(push())
+        controller.onIncomingCallPush(push(), "Ada")
         val call = controller.call.value!!
         assertEquals(CallPhase.RINGING, call.phase)
         assertEquals("+12025550101", call.remoteNumber)
@@ -65,12 +65,12 @@ class CallControllerTest {
     fun `only an answer for the ringing call counts`() = runTest {
         val controller = controller()
         assertFalse(controller.answer("c1"))
-        controller.onIncomingCallPush(push("c1"))
+        controller.onIncomingCallPush(push("c1"), "Ada")
         controller.decline()
         assertFalse(controller.answer("c1"))
 
         // The answer button of the first call is pressed, or its intent replayed, while the next one rings.
-        controller.onIncomingCallPush(push("c2"))
+        controller.onIncomingCallPush(push("c2"), "Ada")
         controller.attach()
         assertFalse(controller.answer("c1"))
         runCurrent()
@@ -87,11 +87,11 @@ class CallControllerTest {
     fun `answered call whose screen never came up is logged as failed, not announced as missed`() = runTest {
         screen.resumed.value = false
         val controller = controller()
-        controller.onIncomingCallPush(push())
+        controller.onIncomingCallPush(push(), "Ada")
         controller.attach()
         controller.answer("c1")
         advanceTimeBy(CallSession.MICROPHONE_LIMIT_MS + 1)
-        assertEquals(CallEndReason.FAILED, callLog.records.single().endReason)
+        assertEquals(CallEndReason.FAILED, log.records.single().endReason)
         assertTrue(notifications.missed.isEmpty())
         assertEquals(1, backend.count("hangupCall"))
     }
@@ -99,8 +99,8 @@ class CallControllerTest {
     @Test
     fun `duplicate push for the same call is ignored`() = runTest {
         val controller = controller()
-        controller.onIncomingCallPush(push())
-        controller.onIncomingCallPush(push())
+        controller.onIncomingCallPush(push(), "Ada")
+        controller.onIncomingCallPush(push(), "Ada")
         runCurrent()
         assertEquals(1, host.serviceStarts)
         assertEquals(1, backend.count("callEvents"))
@@ -110,33 +110,33 @@ class CallControllerTest {
     @Test
     fun `push for a call that is already over stops ringing with the first event`() = runTest {
         val controller = controller()
-        controller.onIncomingCallPush(push())
+        controller.onIncomingCallPush(push(), "Ada")
         controller.attach()
         runCurrent()
         backend.emit(ended(CallEndReason.CALLER_CANCELLED))
         runCurrent()
         assertEquals(CallPhase.ENDED, controller.call.value!!.phase)
         assertEquals(listOf("c1"), notifications.missed)
-        assertEquals(CallEndReason.CALLER_CANCELLED, callLog.records.single().endReason)
+        assertEquals(CallEndReason.CALLER_CANCELLED, log.records.single().endReason)
     }
 
     @Test
     fun `redelivered push for a call that was just declined does not ring again`() = runTest {
         val controller = controller()
-        controller.onIncomingCallPush(push())
+        controller.onIncomingCallPush(push(), "Ada")
         controller.attach()
         controller.decline()
-        controller.onIncomingCallPush(push())
+        controller.onIncomingCallPush(push(), "Ada")
         runCurrent()
         assertEquals(CallPhase.ENDED, controller.call.value!!.phase)
         assertEquals(1, host.serviceStarts)
-        assertEquals(1, callLog.records.size)
+        assertEquals(1, log.records.size)
     }
 
     @Test
     fun `call rings for the ttl from the arrival of the push`() = runTest {
         val controller = controller()
-        controller.onIncomingCallPush(push(ttlMs = 25_000))
+        controller.onIncomingCallPush(push(ttlMs = 25_000), "Ada")
         runCurrent()
         assertEquals(CallPhase.RINGING, controller.call.value!!.phase)
         advanceTimeBy(24_999)
@@ -149,11 +149,11 @@ class CallControllerTest {
     fun `call that failed after the user answered it is logged without a missed-call notification`() = runTest {
         media.failOffer = true
         val controller = controller()
-        controller.onIncomingCallPush(push())
+        controller.onIncomingCallPush(push(), "Ada")
         controller.attach()
         controller.answer("c1")
         runCurrent()
-        assertEquals(CallEndReason.FAILED, callLog.records.single().endReason)
+        assertEquals(CallEndReason.FAILED, log.records.single().endReason)
         assertTrue(notifications.missed.isEmpty())
     }
 
@@ -166,7 +166,7 @@ class CallControllerTest {
         runCurrent()
         controller.hangup()
         runCurrent()
-        assertEquals(listOf("id1"), callLog.records.map { it.callId })
+        assertEquals(listOf("id1"), log.records.map { it.callId })
         assertEquals("hangupCall:id1", backend.log.last())
     }
 
@@ -177,23 +177,23 @@ class CallControllerTest {
         controller.placeCall("line", "+12025550102", "Bob")
         controller.attach()
         runCurrent()
-        assertEquals(listOf("id1"), callLog.records.map { it.callId })
+        assertEquals(listOf("id1"), log.records.map { it.callId })
     }
 
     @Test
     fun `second incoming call is declined as busy and recorded as missed`() = runTest {
         val controller = controller()
-        controller.onIncomingCallPush(push("c1"))
+        controller.onIncomingCallPush(push("c1"), "Ada")
         controller.attach()
         controller.answer("c1")
         runCurrent()
 
-        controller.onIncomingCallPush(push("c2", from = "+12025550109"))
+        controller.onIncomingCallPush(push("c2", from = "+12025550109"), "Ada")
         runCurrent()
 
         assertTrue("declineCall:c2/BUSY" in backend.log)
         assertEquals(listOf("c2"), notifications.missed)
-        val record = callLog.records.single()
+        val record = log.records.single()
         assertEquals("c2", record.callId)
         assertEquals("+12025550109", record.remoteNumber)
         assertEquals(CallEndReason.BUSY, record.endReason)
@@ -209,7 +209,7 @@ class CallControllerTest {
         val controller = controller()
         controller.placeCall("line", "+12025550102", null)
         runCurrent()
-        controller.onIncomingCallPush(push("c9"))
+        controller.onIncomingCallPush(push("c9"), "Ada")
         runCurrent()
         assertTrue("declineCall:c9/BUSY" in backend.log)
         assertEquals(CallDirection.OUTBOUND, controller.call.value!!.direction)
@@ -229,7 +229,7 @@ class CallControllerTest {
     @Test
     fun `caller cancel is logged as missed with a notification and clears after the linger`() = runTest {
         val controller = controller()
-        controller.onIncomingCallPush(push())
+        controller.onIncomingCallPush(push(), "Ada")
         controller.attach()
         advanceTimeBy(3_000)
         backend.emit(ended(CallEndReason.CALLER_CANCELLED))
@@ -237,7 +237,7 @@ class CallControllerTest {
 
         assertEquals(CallPhase.ENDED, controller.call.value!!.phase)
         assertEquals(listOf("c1"), notifications.missed)
-        val record = callLog.records.single()
+        val record = log.records.single()
         assertEquals("telecom-uuid", record.telecomId)
         assertEquals(0L, record.startedAt)
         assertEquals(3_000L, record.endedAt)
@@ -254,26 +254,26 @@ class CallControllerTest {
     @Test
     fun `answered elsewhere and declined calls raise no missed notification`() = runTest {
         val controller = controller()
-        controller.onIncomingCallPush(push("c1"))
+        controller.onIncomingCallPush(push("c1"), "Ada")
         runCurrent()
         backend.emit(ended(CallEndReason.ANSWERED_ELSEWHERE))
         runCurrent()
-        controller.onIncomingCallPush(push("c2"))
+        controller.onIncomingCallPush(push("c2"), "Ada")
         controller.decline()
         runCurrent()
 
         assertTrue(notifications.missed.isEmpty())
-        assertEquals(listOf("c1", "c2"), callLog.records.map { it.callId })
-        assertEquals(CallEndReason.DECLINED, callLog.records.last().endReason)
+        assertEquals(listOf("c1", "c2"), log.records.map { it.callId })
+        assertEquals(CallEndReason.DECLINED, log.records.last().endReason)
     }
 
     @Test
     fun `new call during the ended linger replaces the ended one and is not cleared by it`() = runTest {
         val controller = controller()
-        controller.onIncomingCallPush(push("c1"))
+        controller.onIncomingCallPush(push("c1"), "Ada")
         controller.decline()
         runCurrent()
-        controller.onIncomingCallPush(push("c2"))
+        controller.onIncomingCallPush(push("c2"), "Ada")
         advanceTimeBy(CallController.ENDED_LINGER_MS + 1)
         assertEquals("c2", controller.call.value!!.callId)
         assertEquals(CallPhase.RINGING, controller.call.value!!.phase)
@@ -282,7 +282,7 @@ class CallControllerTest {
     @Test
     fun `answered call is logged with answer time`() = runTest {
         val controller = controller()
-        controller.onIncomingCallPush(push())
+        controller.onIncomingCallPush(push(), "Ada")
         controller.attach()
         controller.answer("c1")
         runCurrent()
@@ -293,7 +293,7 @@ class CallControllerTest {
         controller.hangup()
         runCurrent()
 
-        val record = callLog.records.single()
+        val record = log.records.single()
         assertEquals(1_000L, record.answeredAt)
         assertEquals(6_000L, record.endedAt)
         assertEquals(CallEndReason.LOCAL_HANGUP, record.endReason)
@@ -304,14 +304,14 @@ class CallControllerTest {
     fun `incoming call without a call service is declined and announced as missed, once`() = runTest {
         host.allowService = false
         val controller = controller()
-        controller.onIncomingCallPush(push())
-        controller.onIncomingCallPush(push())
+        controller.onIncomingCallPush(push(), "Ada")
+        controller.onIncomingCallPush(push(), "Ada")
         runCurrent()
         assertEquals(CallPhase.ENDED, controller.call.value!!.phase)
         assertEquals(listOf("c1"), notifications.missed)
         assertEquals("declineCall:c1/FAILED", backend.log.last())
         assertEquals(1, backend.count("declineCall"))
-        assertTrue(callLog.records.single().missed)
+        assertTrue(log.records.single().missed)
     }
 
     @Test
@@ -329,13 +329,13 @@ class CallControllerTest {
     fun `without complete setup an incoming call is declined and announced as missed`() = runTest {
         host.ready = false
         val controller = controller()
-        controller.onIncomingCallPush(push())
+        controller.onIncomingCallPush(push(), "Ada")
         runCurrent()
         assertNull(controller.call.value)
         assertEquals(0, host.serviceStarts)
         assertEquals(listOf("declineCall:c1/FAILED"), backend.log)
         assertEquals(listOf("c1"), notifications.missed)
-        assertTrue(callLog.records.single().missed)
+        assertTrue(log.records.single().missed)
     }
 
     @Test
@@ -345,22 +345,6 @@ class CallControllerTest {
         controller.placeCall("line", "+12025550102", null)
         assertNull(controller.call.value)
         assertEquals(0, host.serviceStarts)
-    }
-
-    @Test
-    fun `endCall returns after the backend was told and the call was logged`() = runTest {
-        val controller = controller()
-        controller.endCall()
-        assertTrue(backend.log.isEmpty())
-
-        controller.onIncomingCallPush(push("c1"))
-        controller.attach()
-        controller.answer("c1")
-        runCurrent()
-        controller.endCall()
-        assertNull(controller.activeSession)
-        assertEquals(1, backend.count("hangupCall"))
-        assertEquals("c1", callLog.records.single().callId)
     }
 
     @Test
@@ -376,17 +360,16 @@ class CallControllerTest {
         controller.hangup()
         runCurrent()
 
-        val record = callLog.records.single()
+        val record = log.records.single()
         assertEquals("id1", record.callId)
         assertEquals(CallDirection.OUTBOUND, record.direction)
-        assertEquals("Bob", record.displayName)
         assertTrue(notifications.missed.isEmpty())
     }
 
     @Test
     fun `dtmf is sent only during an active call`() = runTest {
         val controller = controller()
-        controller.onIncomingCallPush(push())
+        controller.onIncomingCallPush(push(), "Ada")
         controller.attach()
         controller.sendDtmf("1")
         controller.answer("c1")

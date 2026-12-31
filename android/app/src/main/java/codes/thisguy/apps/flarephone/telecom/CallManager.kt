@@ -49,7 +49,7 @@ interface CallManager {
 
     /** Does nothing while another call exists or [CallingSetup] is not ready. */
     fun placeCall(lineId: String, number: String, displayName: String? = null)
-    fun onIncomingCallPush(push: PushPayload.IncomingCall)
+    fun onIncomingCallPush(push: PushPayload.IncomingCall, displayName: String?)
 
     /** Does nothing unless [callId] is the ringing call. Connects once the call screen is resumed. */
     fun answer(callId: String, source: AnswerSource)
@@ -62,7 +62,4 @@ interface CallManager {
 
     /** Reported by the call screen; a call only gets the microphone while it is resumed. */
     fun setCallScreenResumed(resumed: Boolean)
-
-    /** Hangs up the current call, if any; returns once the backend has been told, or after 10 s. */
-    suspend fun endCall()
 }

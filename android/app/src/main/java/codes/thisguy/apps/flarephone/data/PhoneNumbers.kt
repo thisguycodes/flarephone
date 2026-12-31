@@ -3,7 +3,7 @@ package codes.thisguy.apps.flarephone.data
 import android.telephony.PhoneNumberUtils
 import java.util.Locale
 
-/** Phone numbers between what people type, the wire format (docs/backend-api.md) and the screen. */
+/** Phone numbers between what people type, the wire format (docs/backend-api.yaml) and the screen. */
 object PhoneNumbers {
     private val SHORT_CODE_LENGTH = 3..6
 
@@ -22,14 +22,6 @@ object PhoneNumbers {
 
     /** Drops everything after a pause or wait marker: digits to send once the call is up. */
     fun withoutPostDial(input: String): String = input.takeWhile { it != ',' && it != ';' }
-
-    /** Id of a conversation (docs/backend-api.md): "line_1:+12025550123,+12025550142". [participants] in wire form. */
-    fun conversationKey(lineId: String, participants: Collection<String>): String =
-        "$lineId:${joinParticipants(participants)}"
-
-    /** The part of the key behind the line. */
-    internal fun joinParticipants(participants: Collection<String>): String =
-        participants.distinct().sorted().joinToString(",")
 
     /** For display; unchanged if Android does not know the number. */
     fun format(number: String, countryIso: String = Locale.getDefault().country): String =

@@ -5,8 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import codes.thisguy.apps.flarephone.backend.MessageDirection
 import codes.thisguy.apps.flarephone.data.ContactNames
-import codes.thisguy.apps.flarephone.data.ConversationItem
-import codes.thisguy.apps.flarephone.data.MessageItem
+import codes.thisguy.apps.flarephone.data.Conversation
+import codes.thisguy.apps.flarephone.data.MessageRecord
 import codes.thisguy.apps.flarephone.data.MessageRepository
 import codes.thisguy.apps.flarephone.data.OutgoingAttachment
 import codes.thisguy.apps.flarephone.data.SessionRepository
@@ -49,34 +49,20 @@ class ThreadViewModel(
      */
     private val savedState: SavedStateHandle,
 ) : ViewModel() {
-    val messages: StateFlow<List<MessageItem>?> = repository.messages(conversationId)
+    val messages: StateFlow<List<MessageRecord>?> = repository.messages(conversationId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    // Not taken from repository.conversations: that list leaves out a thread without messages,
-    // and a new thread must still show its recipient, call action and attach button.
-    private val lookup = repository.conversation(conversationId)
-        .map { Lookup(it) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
-    private class Lookup(val conversation: ConversationItem?)
-
-    val conversation: StateFlow<ConversationItem?> = lookup.map { it?.conversation }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val conversation = Conversation.parse(conversationId)
 
     /** Name or formatted number of each participant. */
-    val names: StateFlow<Map<String, String>> = combine(conversation, contactNames.version) { conversation, _ ->
-        contactNames.labels(conversation?.participants.orEmpty())
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    val names: StateFlow<Map<String, String>> = contactNames.version
+        .map { contactNames.labels(conversation.participants) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
-    /** True once it is known that the conversation does not exist (e.g. a stale notification). */
-    val missing: StateFlow<Boolean> = lookup.map { it != null && it.conversation == null }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
-
-    /** Whether the conversation's line may send attachments. */
-    val attachmentsAllowed: StateFlow<Boolean> = combine(conversation, session.state) { conversation, state ->
-        val lines = (state as? SessionState.LoggedIn)?.account?.lines.orEmpty()
-        lines.firstOrNull { it.id == conversation?.lineId }?.capabilities?.mms == true
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+    /** False once the account has lost the line of this conversation. */
+    val hasLine: StateFlow<Boolean> = session.state
+        .map { state -> (state as? SessionState.LoggedIn)?.account?.lines.orEmpty().any { it.id == conversation.lineId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     private val _composer =
         MutableStateFlow(ComposerState(text = savedState.get<String>(KEY_TEXT) ?: initialDraft.orEmpty()))
@@ -110,7 +96,7 @@ class ThreadViewModel(
     }
 
     fun addAttachment(attachment: OutgoingAttachment) = _composer.update { state ->
-        if (state.attachments.size >= MAX_ATTACHMENTS || state.attachments.any { it.localPath == attachment.localPath }) {
+        if (state.attachments.size >= MAX_ATTACHMENTS || state.attachments.any { it.uri == attachment.uri }) {
             state
         } else {
             state.copy(attachments = state.attachments + attachment, sendFailed = false)
@@ -137,14 +123,6 @@ class ThreadViewModel(
 
     fun retry(messageId: String) {
         viewModelScope.launch { guarded { repository.retry(messageId) } }
-    }
-
-    suspend fun attachmentPath(mediaId: String): String? = try {
-        repository.ensureDownloaded(mediaId)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        null
     }
 
     override fun onCleared() {

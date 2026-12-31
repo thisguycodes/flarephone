@@ -1,7 +1,6 @@
 package codes.thisguy.apps.flarephone.media
 
 import android.content.Context
-import codes.thisguy.apps.flarephone.backend.IceServer
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,8 +36,8 @@ internal class WebRtcMediaEngine(private val context: Context) : MediaEngine {
     @Volatile private var microphoneEnabled = true
     @Volatile private var remoteAudioEnabled = true
 
-    override suspend fun createPublishOffer(session: String, iceServers: List<IceServer>): String = ops.run {
-        val peer = newSession(session, iceServers)
+    override suspend fun createPublishOffer(session: String): String = ops.run {
+        val peer = newSession(session)
         // The audio module outlives the call, and with it the mute of the previous one.
         WebRtcRuntime.setMicrophoneMuted(!microphoneEnabled)
         peer.pc.addTransceiver(
@@ -53,8 +52,8 @@ internal class WebRtcMediaEngine(private val context: Context) : MediaEngine {
         peer.setRemoteAnswer(sdpAnswer)
     }
 
-    override suspend fun acceptRemoteOffer(session: String, sdpOffer: String, iceServers: List<IceServer>): String = ops.run {
-        val peer = newSession(session, iceServers)
+    override suspend fun acceptRemoteOffer(session: String, sdpOffer: String): String = ops.run {
+        val peer = newSession(session)
         peer.answer(sdpOffer) { peer.setRemoteAudioEnabled(remoteAudioEnabled) }
     }
 
@@ -78,9 +77,9 @@ internal class WebRtcMediaEngine(private val context: Context) : MediaEngine {
         if (closing) synchronized(stateLock) { _state.value = MediaConnectionState.CLOSED }
     }
 
-    private fun newSession(name: String, iceServers: List<IceServer>): PeerSession {
+    private fun newSession(name: String): PeerSession {
         check(!sessions.containsKey(name)) { "Media session '$name' already exists" }
-        return PeerSession(WebRtcRuntime.factory(context), iceServers, name, ::publishState).also {
+        return PeerSession(WebRtcRuntime.factory(context), name, ::publishState).also {
             sessions[name] = it
             publishState()
         }

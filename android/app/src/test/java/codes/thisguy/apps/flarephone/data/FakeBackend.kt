@@ -9,32 +9,28 @@ import codes.thisguy.apps.flarephone.backend.CallEvent
 import codes.thisguy.apps.flarephone.backend.CallInfo
 import codes.thisguy.apps.flarephone.backend.ChangesPage
 import codes.thisguy.apps.flarephone.backend.DeclineRequest
-import codes.thisguy.apps.flarephone.backend.DeviceRegistration
 import codes.thisguy.apps.flarephone.backend.DtmfRequest
-import codes.thisguy.apps.flarephone.backend.IceServersResponse
 import codes.thisguy.apps.flarephone.backend.Line
-import codes.thisguy.apps.flarephone.backend.LineCapabilities
 import codes.thisguy.apps.flarephone.backend.LoginRequest
 import codes.thisguy.apps.flarephone.backend.LoginResponse
 import codes.thisguy.apps.flarephone.backend.MediaAnswerResponse
 import codes.thisguy.apps.flarephone.backend.MediaOfferRequest
-import codes.thisguy.apps.flarephone.backend.MediaRef
+import codes.thisguy.apps.flarephone.backend.MessageFile
 import codes.thisguy.apps.flarephone.backend.PlaceCallRequest
 import codes.thisguy.apps.flarephone.backend.RenegotiateRequest
 import codes.thisguy.apps.flarephone.backend.SendMessageRequest
-import codes.thisguy.apps.flarephone.backend.TokenStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 
-/** Scriptable in-memory [BackendApi] for repository tests. Call-control endpoints are unused. */
+/** Scriptable in-memory [BackendApi] for the tests of this package. Call-control endpoints are unused. */
 class FakeBackend : BackendApi {
     var account = Account(
         userId = "u1",
         displayName = "Test User",
         lines = listOf(
-            Line("line1", OWN_NUMBER, "US", "Main", LineCapabilities(voice = true, sms = true, mms = true)),
-            Line("line2", "+12025550199", "US", "Second", LineCapabilities(voice = true, sms = true, mms = false)),
+            Line("line1", OWN_NUMBER, "US", "Main"),
+            Line("line2", "+12025550199", "US", "Second"),
         ),
     )
     var accountError: BackendException? = null
@@ -44,7 +40,6 @@ class FakeBackend : BackendApi {
 
     /** Pages of GET /changes by cursor (null = first page). */
     val changes = mutableMapOf<String?, ChangesPage>()
-    val expiredCursors = mutableSetOf<String>()
     val changeRequests = mutableListOf<String?>()
     var onGetChanges: suspend () -> Unit = {}
 
@@ -52,8 +47,8 @@ class FakeBackend : BackendApi {
     val sendErrors = ArrayDeque<BackendException>()
     val sendCalls = mutableListOf<Pair<String, SendMessageRequest>>()
 
-    val uploads = mutableListOf<ByteArray>()
-    var downloads = 0
+    /** Name and content of the files of each sendMessage call. */
+    val sentFiles = mutableListOf<List<Pair<String?, String>>>()
 
     override suspend fun login(request: LoginRequest): LoginResponse {
         logins += request
@@ -71,8 +66,7 @@ class FakeBackend : BackendApi {
         return account
     }
 
-    override suspend fun registerDevice(installationId: String, registration: DeviceRegistration) = Unit
-    override suspend fun getIceServers(): IceServersResponse = IceServersResponse(emptyList(), 60)
+    override suspend fun registerDevice(installationId: String) = Unit
 
     override suspend fun placeCall(callId: String, request: PlaceCallRequest): CallInfo = unused()
     override suspend fun getCall(callId: String): CallInfo = unused()
@@ -87,26 +81,16 @@ class FakeBackend : BackendApi {
     override suspend fun getChanges(since: String?): ChangesPage {
         changeRequests += since
         onGetChanges()
-        if (since in expiredCursors) throw BackendException(410, BackendException.CURSOR_EXPIRED, "too old")
         return changes[since] ?: ChangesPage(cursor = since ?: "empty", hasMore = false)
     }
 
-    override suspend fun sendMessage(messageId: String, request: SendMessageRequest) {
+    override suspend fun sendMessage(messageId: String, request: SendMessageRequest, files: List<MessageFile>) {
         sendCalls += messageId to request
+        sentFiles += files.map { it.fileName to it.file.readText() }
         sendErrors.removeFirstOrNull()?.let { throw it }
     }
 
-    override suspend fun markRead(messageId: String): Unit = unused()
-
-    override suspend fun uploadMedia(bytes: ByteArray, contentType: String, fileName: String?): MediaRef {
-        uploads += bytes
-        return MediaRef("media-${uploads.size}", contentType, bytes.size.toLong(), fileName)
-    }
-
-    override suspend fun downloadMedia(mediaId: String): ByteArray {
-        downloads++
-        return mediaId.toByteArray()
-    }
+    override fun mediaUrl(mediaId: String) = "https://backend.example/media/$mediaId"
 
     private fun unused(): Nothing = throw UnsupportedOperationException("not used by these tests")
 
@@ -117,24 +101,15 @@ class FakeBackend : BackendApi {
     }
 }
 
-class FakeTokenStore : TokenStore {
-    override val token = MutableStateFlow<String?>(null)
-    override fun save(token: String) {
-        this.token.value = token
-    }
-
-    override fun clear() {
-        token.value = null
-    }
-}
-
-class FakeSession(backend: FakeBackend) : SessionRepository {
-    override val state = MutableStateFlow<SessionState>(SessionState.LoggedIn(backend.account, "line1"))
-    override val selectedLine: Line? = null
+class FakeSession(account: Account = FakeBackend().account) : SessionRepository {
+    override val state = MutableStateFlow<SessionState>(SessionState.LoggedIn(account, null))
+    var refreshes = 0
     override suspend fun login(username: String, password: String) = Unit
     override suspend fun logout() = Unit
-    override suspend fun refreshAccount() = Unit
-    override suspend fun selectLine(lineId: String) = Unit
+    override suspend fun refreshAccount() {
+        refreshes++
+    }
+    override fun selectLine(lineId: String) = Unit
 }
 
 class FakeContactNames(private val names: Map<String, String> = emptyMap()) : ContactNames {
@@ -161,6 +136,4 @@ class RecordingNotifications : AppNotifications {
     override fun cancelMessage(conversationId: String) {
         cancelled += conversationId
     }
-
-    override fun cancelAll() = Unit
 }

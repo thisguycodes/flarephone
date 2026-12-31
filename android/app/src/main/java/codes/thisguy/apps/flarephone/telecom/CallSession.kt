@@ -9,7 +9,6 @@ import codes.thisguy.apps.flarephone.backend.CallState
 import codes.thisguy.apps.flarephone.backend.DeclineReason
 import codes.thisguy.apps.flarephone.backend.DeclineRequest
 import codes.thisguy.apps.flarephone.backend.DtmfRequest
-import codes.thisguy.apps.flarephone.backend.IceServer
 import codes.thisguy.apps.flarephone.backend.MediaOfferRequest
 import codes.thisguy.apps.flarephone.backend.PlaceCallRequest
 import codes.thisguy.apps.flarephone.backend.RenegotiateRequest
@@ -19,12 +18,8 @@ import codes.thisguy.apps.flarephone.media.MediaEngine
 import codes.thisguy.apps.flarephone.media.MediaEngineFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -116,7 +111,6 @@ class CallSession private constructor(
     private var telecomAnswered = false
 
     private var media: MediaEngine? = null
-    private var iceServers: Deferred<Result<List<IceServer>>>? = null
 
     /** The answers given so far, by session. */
     private val answers = mutableMapOf<String, String>()
@@ -130,7 +124,6 @@ class CallSession private constructor(
     private var mediaWatchJob: Job? = null
     private var streamLossJob: Job? = null
     private var mediaLossJob: Job? = null
-    private var endActionJob: Job? = null
 
     private val dtmfMutex = Mutex()
 
@@ -144,13 +137,11 @@ class CallSession private constructor(
             delay(checkNotNull(ringTimeoutMs))
             if (phase == CallPhase.RINGING) end(CallEndReason.TIMEOUT, TelecomDisconnect.MISSED, EndAction.NONE)
         }
-        requestIceServers()
         // While the phone rings, only the stream reports a cancel or an answer elsewhere.
         startEvents()
     }
 
     private fun startOutgoing() {
-        requestIceServers()
         connectJob = scope.launch {
             guarded {
                 if (!enterMicrophone()) return@guarded fail()
@@ -263,11 +254,6 @@ class CallSession private constructor(
         }
     }
 
-    /** Returns once the backend has been told that the call ended, or that has been given up. */
-    suspend fun awaitEndAction() {
-        endActionJob?.join()
-    }
-
     /**
      * In-app mute. Telecom's mute is the system microphone mute, so the two are kept as one
      * state: the request also goes to the system, otherwise an in-app unmute could not undo a
@@ -347,26 +333,17 @@ class CallSession private constructor(
     }
 
     private suspend fun publishMedia() {
-        val ice = iceServers()
         val engine = ensureMedia()
-        val offer = engine.createPublishOffer(MediaEngine.PUBLISH_SESSION, ice)
+        val offer = engine.createPublishOffer(MediaEngine.PUBLISH_SESSION)
         val answer = backend.offerMedia(callId, MediaOfferRequest(MediaEngine.PUBLISH_SESSION, offer))
         engine.setPublishAnswer(MediaEngine.PUBLISH_SESSION, answer.sdpAnswer)
     }
 
-    /** Asked for when the call starts, so that connecting does not wait for them. */
-    private fun requestIceServers() {
-        iceServers = scope.async { runCatching { backend.getIceServers().iceServers } }
-    }
-
-    private suspend fun iceServers(): List<IceServer> {
-        val servers = checkNotNull(iceServers).await().getOrElse { backend.getIceServers().iceServers }
-        // The call may have ended meanwhile; no media engine may be created after that.
-        currentCoroutineContext().ensureActive()
-        return servers
-    }
-
-    private fun ensureMedia(): MediaEngine = media ?: mediaFactory.create().also { engine ->
+    private fun ensureMedia(): MediaEngine {
+        media?.let { return it }
+        // Nobody would close it any more.
+        check(phase != CallPhase.ENDED)
+        val engine = mediaFactory.create()
         media = engine
         applyMediaFlags()
         mediaWatchJob = scope.launch {
@@ -374,6 +351,7 @@ class CallSession private constructor(
                 engine.state.collect(::onMediaState)
             }
         }
+        return engine
     }
 
     /**
@@ -441,15 +419,10 @@ class CallSession private constructor(
             is CallEvent.State -> applyRemoteState(event.state, event.endReason)
             is CallEvent.MediaOffer -> guarded {
                 // An offer comes again after a reconnect if the backend has not seen its answer.
-                val answer = answers.getOrPut(event.session) { acceptOffer(event) }
+                val answer = answers.getOrPut(event.session) { ensureMedia().acceptRemoteOffer(event.session, event.sdpOffer) }
                 retrying(ATTEMPTS) { backend.renegotiateMedia(callId, RenegotiateRequest(event.session, answer)) }
             }
         }
-    }
-
-    private suspend fun acceptOffer(offer: CallEvent.MediaOffer): String {
-        val ice = iceServers()
-        return ensureMedia().acceptRemoteOffer(offer.session, offer.sdpOffer, ice)
     }
 
     private fun applyRemoteState(state: CallState, endReason: CallEndReason?) {
@@ -530,7 +503,7 @@ class CallSession private constructor(
         endedAt = clock()
         _state.update { it.copy(phase = CallPhase.ENDED, endReason = reason) }
         // Any of these may be the caller's own job; nothing below suspends in it.
-        listOf(expiryJob, connectJob, eventsJob, mediaWatchJob, streamLossJob, mediaLossJob, iceServers)
+        listOf(expiryJob, connectJob, eventsJob, mediaWatchJob, streamLossJob, mediaLossJob)
             .forEach { it?.cancel() }
         val handle = telecom.value
         // The system mute outlives the call unless it is cleared.
@@ -544,7 +517,7 @@ class CallSession private constructor(
         if (telecomCause != null) {
             if (handle != null) disconnectTelecom(handle, telecomCause) else pendingDisconnect = telecomCause
         }
-        if (action != EndAction.NONE) endActionJob = scope.launch { guarded { runEndAction(action) } }
+        if (action != EndAction.NONE) scope.launch { guarded { runEndAction(action) } }
     }
 
     private suspend fun runEndAction(action: EndAction) {

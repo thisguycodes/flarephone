@@ -4,7 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 
-/** The JSON value of the data key `payload` of an FCM message (docs/backend-api.md). */
+/** The JSON value of the data key `payload` of an FCM message (docs/backend-api.yaml). */
 @Serializable
 sealed interface PushPayload {
     /** Sent with high priority as soon as the backend knows the caller. */
@@ -17,7 +17,6 @@ sealed interface PushPayload {
         val lineId: String,
         /** Empty if the caller ID is withheld. */
         val from: String,
-        val displayName: String? = null,
         /** Milliseconds the call could still be answered when the backend sent the push. */
         val ttlMs: Long,
     ) : PushPayload {
@@ -36,7 +35,7 @@ sealed interface PushPayload {
     /** Something new in GET /changes. */
     @Serializable
     @SerialName("message")
-    data class Message(val messageId: String) : PushPayload
+    data object Message : PushPayload
 
     companion object {
         /** Null for a payload this build cannot use: unknown type, missing property, no ring time. */

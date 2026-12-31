@@ -23,7 +23,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import codes.thisguy.apps.flarephone.R
 import codes.thisguy.apps.flarephone.data.ConversationItem
 import codes.thisguy.apps.flarephone.ui.common.Formatters
+import codes.thisguy.apps.flarephone.ui.common.RefreshBox
 import codes.thisguy.apps.flarephone.ui.common.appViewModel
 import codes.thisguy.apps.flarephone.ui.common.rememberPhonePicker
 
@@ -58,17 +58,8 @@ fun ConversationsScreen(
     onNewMessage: () -> Unit,
     onNotice: (Int) -> Unit,
 ) {
-    val viewModel = appViewModel { ConversationsViewModel(it.messages, it.changeSync, it.contactNames) }
+    val viewModel = appViewModel { ConversationsViewModel(it.messages, it.contactNames) }
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
-    val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
-    val syncFailed by viewModel.syncFailed.collectAsStateWithLifecycle()
-
-    LaunchedEffect(syncFailed) {
-        if (syncFailed) {
-            onNotice(R.string.error_sync)
-            viewModel.syncErrorShown()
-        }
-    }
 
     Scaffold(
         topBar = { TopAppBar(title = { Text(stringResource(R.string.tab_messages)) }) },
@@ -78,11 +69,7 @@ fun ConversationsScreen(
             }
         },
     ) { padding ->
-        PullToRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = viewModel::refresh,
-            modifier = Modifier.fillMaxSize().padding(padding),
-        ) {
+        RefreshBox(onNotice, Modifier.fillMaxSize().padding(padding)) {
             val list = conversations
             when {
                 list == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))

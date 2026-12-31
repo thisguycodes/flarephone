@@ -31,10 +31,7 @@ info:
       | 404 | `not_found` | The addressed resource does not exist for this user |
       | 409 | `call_gone` | The call ended, or no longer allows this |
       | 409 | `line_busy` | The line already has a call |
-      | 409 | `already_sent` | `sendMessage`: the message to replace was sent after all |
-      | 409 | `replaced` | `sendMessage`: this message has been replaced by another one |
-      | 410 | `cursor_expired` | `getChanges`: start again without `since` |
-      | 413 | `too_large` | The attachment is too large |
+      | 413 | `too_large` | The attachments are too large |
       | 429 | `rate_limited` | Try again later |
       | 501 | `not_supported` | The backend or its provider cannot do this |
 
@@ -44,7 +41,8 @@ info:
     - Client-chosen ids: the app names an outbound call or message with a new random UUID (version
       4, lower case, with hyphens) and creates it with `PUT`. Repeating the `PUT` is always safe:
       the first request that arrives decides, later ones with the same id create nothing and their
-      body is ignored. Ids the backend chooses (inbound calls and messages, media) are 1 to 64
+      body is ignored. (A repeat for a message that has failed sends that message again, see
+      `sendMessage`.) Ids the backend chooses (inbound calls and messages, media) are 1 to 64
       characters of `A-Z a-z 0-9 . _ ~ -` and never collide with others of the same user. An id
       that already exists for another user is answered `400 invalid_request`.
     - Everything is scoped to the user of the token.
@@ -68,16 +66,14 @@ tags:
     description: The device token.
   - name: account
     description: Account, lines and device (push) registration.
-  - name: rtc
-    description: WebRTC helpers.
   - name: calls
     description: Call control, call media signalling and call history.
   - name: messaging
     description: Backend-relayed SMS/MMS.
   - name: sync
-    description: The change feed for messages, conversations and call history.
+    description: The change feed for messages and call history.
   - name: media
-    description: MMS attachment upload and download.
+    description: MMS attachments.
 security:
   - bearerAuth: []
 
@@ -92,9 +88,10 @@ paths:
         valid until `logout` or until the backend revokes it (password change, lost device, long
         inactivity). `401 unauthorized` here means wrong credentials.
 
-        On every other operation `401` means that the token is not valid any more. The app then
-        signs the user out and deletes that user's local data, so the backend must not use `401`
-        for anything else, in particular not for a temporary failure or a missing right.
+        On every other operation, including the WebSocket upgrade, `401` means that the token is not
+        valid any more. The app then erases all its data and closes, without another request, so the
+        backend must not use `401` for anything else, in particular not for a temporary failure or a
+        missing right.
       security: []
       requestBody:
         required: true
@@ -120,8 +117,8 @@ paths:
       operationId: logout
       summary: Revoke this device's token and its push registration.
       description: |
-        No request body. Other devices of the user stay signed in. The app calls it once and signs
-        out locally whatever the answer is.
+        No request body. Other devices of the user stay signed in. The app calls it once, waits a
+        few seconds at most, and then erases its data whatever the answer is.
       responses:
         '204':
           description: Token revoked; no more pushes go to the device registered with it.
@@ -135,6 +132,10 @@ paths:
       tags: [account]
       operationId: getAccount
       summary: The signed-in user and their phone lines.
+      description: |
+        The only source of the lines: a user can have none, one or several. The app reads it at
+        sign-in and before every read of `getChanges`. Without a line it places no calls and sends
+        no messages.
       responses:
         '200':
           description: The account.
@@ -155,10 +156,10 @@ paths:
       operationId: registerDevice
       summary: Register this device for push.
       description: |
-        Idempotent upsert. `installationId` is the Firebase installation id that the FCM SDK
-        reported to `onRegistered`; the backend addresses the device with it (field `fid` of the
-        FCM HTTP v1 message). The app calls this whenever the SDK reports an id while signed in,
-        also when the id is unchanged.
+        No request body. Idempotent. `installationId` is the Firebase installation id that the app
+        has registered with FCM; the backend addresses the device with it (field `fid` of the FCM
+        HTTP v1 message). The app calls this at sign-in and at every start while signed in, also when
+        the id is unchanged. Erasing the app's data at sign-out gives the device a new id.
 
         The registration belongs to the token of the request:
         - An installation id has one owner, the last token that registered it. An earlier
@@ -166,36 +167,9 @@ paths:
         - A token has one installation id; registering another one replaces it.
         - It ends with the token (`logout` or revocation), and when FCM answers a send with
           `UNREGISTERED`.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DeviceRegistration'
       responses:
         '204':
           description: Registered.
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        default:
-          $ref: '#/components/responses/Error'
-
-  /rtc/ice-servers:
-    get:
-      tags: [rtc]
-      operationId: getIceServers
-      summary: Short-lived STUN/TURN servers for the call's PeerConnections.
-      description: |
-        The app fetches these once per call, when it starts ringing or dialing, and uses them until the call ends, also after a
-        change of network. It does not refresh them after `ttlSeconds`, so credentials should outlive a
-        long call.
-      responses:
-        '200':
-          description: ICE servers.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/IceServersResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
         default:
@@ -547,21 +521,20 @@ paths:
     get:
       tags: [sync]
       operationId: getChanges
-      summary: Messages, conversations and ended calls that changed since a cursor.
+      summary: Messages and ended calls that changed since a cursor.
       description: |
-        The only way the app reads messages, conversations and call history. The app applies each
-        page as upserts by id, in one database transaction together with the new `cursor`, and asks
-        again with that cursor while `hasMore` is true. It runs at sign-in, at app start, on a
-        `message` push, after `sendMessage` and `markRead`, when FCM reports deleted messages, and when the user
-        refreshes.
+        The only way the app reads messages and call history. The app applies each page as upserts by
+        id, in one database transaction together with the new `cursor`, and asks again with that
+        cursor while `hasMore` is true. It runs at sign-in, when the app is opened, on a `message`
+        push, after `sendMessage`, when FCM reports deleted messages, and when the user refreshes.
 
         Sequence: the backend keeps one increasing change sequence per user. Creating or changing a
-        message, a conversation or an ended call gives that row the next number; a row has only its
-        latest number, so it appears once, in its current state, and not once per change. A deleted
-        message leaves an entry in the same sequence (`deletedMessageIds`). What counts as a change:
-        - Message: created (in either direction), `status` or `errorCode` changed.
-        - Conversation: created, `unreadCount` changed.
+        message or an ended call gives that row the next number; a row has only its latest number,
+        so it appears once, in its current state, and not once per change. What counts as a change:
+        - Message: created (in either direction), or `status` changed.
         - Call: ended. Calls in progress are not in the feed.
+
+        Messages and calls are never deleted, so there is no entry for that.
 
         A page holds the entries with the lowest numbers above `since`, at most 200 of them, and its
         `cursor` stands for the highest one included. A row that changes while the app is paging
@@ -569,18 +542,18 @@ paths:
         if a transaction with a lower number is still open, the page ends before it, otherwise the
         app would skip that change for good.
 
-        Within each list the order is that of the sequence, lowest first. Every page also contains
-        the current row of every conversation that a message in the page belongs to, whether or not
-        the conversation itself changed; these rows do not count towards the 200.
+        Cursor: opaque to the app, which only stores the last one and sends it back. In effect it is
+        the number, so it is valid for any device of the user and never expires. The backend must
+        therefore never restart a user's sequence at lower numbers, also not after a restore. A page
+        without entries returns `hasMore` false and a cursor that is still usable.
 
         First sync: without `since` the feed starts at the beginning and returns everything the
-        backend keeps for the user. The app posts no notifications for these messages.
+        backend keeps for the user. Until the app has reached the end once (`hasMore` false), it
+        counts what comes as read and posts no notifications.
 
-        Cursor: opaque, and valid for any device of the user. The backend keeps entries for deleted
-        messages for at least 30 days. A cursor older than that, or one the backend cannot read any
-        more, is answered `410 cursor_expired`; the app then forgets it and starts again without
-        `since`, keeping the rows it has (they are overwritten by id). A page without entries
-        returns `hasMore` false and a cursor that is still usable.
+        Conversations and what has been read are the app's own business. It groups messages by
+        `lineId` and `participants`, and counts an inbound message as unread when it sees its `id` for
+        the first time. Reading on one device does not mark anything as read on another.
       parameters:
         - name: since
           in: query
@@ -598,34 +571,19 @@ paths:
               example:
                 messages:
                   - id: 0b8f6c1e-6a5d-4a52-9d0e-6f1f4f3b2a10
-                    conversationId: line_1:+12025550123
+                    lineId: line_1
                     direction: inbound
                     from: '+12025550123'
-                    to: ['+12025550100']
+                    participants: ['+12025550123']
                     text: On my way
                     media: []
                     status: received
                     sentAt: 1798000000000
-                conversations:
-                  - id: line_1:+12025550123
-                    lineId: line_1
-                    participants: ['+12025550123']
-                    unreadCount: 1
                 calls: []
-                deletedMessageIds: []
                 cursor: c2VxOjQy
                 hasMore: false
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '410':
-          description: "`cursor_expired`: repeat the request without `since`."
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
-              example:
-                code: cursor_expired
-                message: This cursor is no longer available.
         default:
           $ref: '#/components/responses/Error'
 
@@ -637,37 +595,52 @@ paths:
       operationId: sendMessage
       summary: Send an SMS or MMS under an id chosen by the app.
       description: |
-        `messageId` is a new UUID. The first request stores the message with `status` `queued` and
-        has the provider send it. A repeat is answered `204` and sends nothing, whatever became of
-        the message. The message, its server time and every later status reach the app through
-        `getChanges`.
+        `messageId` is a new UUID. What the backend does depends on what it knows about that id:
+        - Unknown: it stores the message with `status` `sent`, answers `204` and has the provider send
+          it.
+        - A message with `status` `failed`: it sets the `status` back to `sent` and `sentAt` to now,
+          and has the provider send the stored message again, with its stored attachments. The body of
+          the request is ignored. This is how the user sends a failed message again.
+        - Any other message: `204`, and nothing happens.
 
-        At least one of `text` and `mediaIds` must be non-empty. More than one recipient or any
-        `mediaIds` makes it an MMS and needs a line with `capabilities.mms` (`501 not_supported`
-        otherwise). The message belongs to the conversation of `lineId` and `to`; see
-        `ConversationKey`.
+        The message, its server time and every later status reach the app through `getChanges`.
 
-        The app repeats the request after a temporary failure. After a definite failure nothing
-        was stored, and the app shows the message as failed.
+        A message without files is the JSON object. With files the request is `multipart/form-data`:
+        one part `message` with the JSON object, then one part `file` for each attachment, in order.
+        The `Content-Type` of a file part is the attachment's media type and its `filename` the
+        original file name.
 
-        Resending: when the user sends a failed message again, the app creates a new message with a
-        new id and names the failed one in `replaces`. The backend decides by what it knows about
-        the replaced id:
-        - A message with `status` `failed`: it is deleted (and reported in `deletedMessageIds`) and
-          the new one is sent.
-        - Unknown: the new one is sent. The replaced id is remembered for at least one hour; a
-          `sendMessage` for it that arrives later is answered `409 replaced` and sends nothing.
-        - Any other status, so the message was sent after all: `409 already_sent`, and the new one
-          is not sent. The app drops the new message and reads the changes.
+        A new message needs a non-empty `text` or a file, otherwise it is refused with
+        `400 invalid_request`. More than one recipient or any file makes it an MMS; a line that cannot
+        send it answers `501 not_supported`.
 
-        The app uploads the attachments of the new message again, unless it has no file of them;
-        then it uses the ids of the failed message, so these stay usable when it is replaced.
+        After a temporary failure the app keeps the message and repeats the request with backoff, for as
+        long as it takes; until then it sends no later message of the same conversation. After a
+        definite failure nothing was stored, and the app shows the message as failed.
+
+        The backend matches a report of the provider to the attempt it belongs to: a late report about
+        the first attempt must not change the `status` of the second.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/SendMessageRequest'
+          multipart/form-data:
+            schema:
+              type: object
+              required: [message, file]
+              properties:
+                message:
+                  $ref: '#/components/schemas/SendMessageRequest'
+                file:
+                  type: array
+                  items:
+                    type: string
+                    format: binary
+            encoding:
+              message:
+                contentType: application/json
       responses:
         '204':
           description: Message accepted, now or by an earlier request with this id.
@@ -675,77 +648,14 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
-        '409':
-          description: "`already_sent` or `replaced`, see above. Nothing was sent."
+        '413':
+          description: "`too_large`: the attachments are too large for the backend or provider."
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
-              example:
-                code: already_sent
-                message: The message to replace has been delivered.
         '501':
           $ref: '#/components/responses/NotSupported'
-        default:
-          $ref: '#/components/responses/Error'
-
-  /messages/{messageId}/read:
-    parameters:
-      - $ref: '#/components/parameters/MessageId'
-    post:
-      tags: [messaging]
-      operationId: markRead
-      summary: Mark a conversation as read up to and including this message.
-      description: |
-        No request body. Applies to the inbound messages of the message's conversation and
-        recomputes its `unreadCount`. Idempotent; the read position never moves back. The app
-        repeats the request after a temporary failure, with backoff, and then reads the changes.
-      responses:
-        '204':
-          description: Read position stored.
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        default:
-          $ref: '#/components/responses/Error'
-
-  /media:
-    post:
-      tags: [media]
-      operationId: uploadMedia
-      summary: Upload one MMS attachment.
-      description: |
-        `multipart/form-data` with a single part named `file`. The part's `Content-Type` is the
-        attachment's media type and its `filename` (optional) the original file name. The
-        returned `id` is then listed in `SendMessageRequest.mediaIds`. An upload that no message uses
-        within 7 days may be deleted.
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              required: [file]
-              properties:
-                file:
-                  type: string
-                  format: binary
-      responses:
-        '201':
-          description: Attachment stored.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MediaRef'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '413':
-          description: "`too_large`: the attachment is too large for the backend or provider."
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -759,7 +669,10 @@ paths:
     get:
       tags: [media]
       operationId: downloadMedia
-      summary: Download one attachment (inbound or own upload).
+      summary: Download one attachment (inbound or own).
+      description: |
+        The content behind an id never changes. The app loads pictures when they are shown and keeps
+        them in a cache that Android may clear, so attachments must stay available.
       responses:
         '200':
           description: The attachment bytes; `Content-Type` is the attachment's media type.
@@ -866,23 +779,6 @@ components:
         provider reports it, trimmed and with any comma removed. A message to an alphanumeric id
         is refused with `400 invalid_request`.
       pattern: '^[^,]+$'
-    ConversationKey:
-      type: string
-      description: |
-        Id of a conversation. Both sides compute it, so the app can open a conversation before the
-        backend has seen it:
-
-        1. Take the remote parties as `Participant` strings: the sender and all recipients, without
-           the number of the line itself.
-        2. Remove duplicates (exact string comparison).
-        3. Sort ascending by the UTF-8 bytes. `+` sorts before digits, digits before letters.
-        4. `lineId`, a colon, and the sorted strings joined with commas, without spaces.
-
-        Line `line_1` with `+12025550142`, `24273` and `+12025550123` gives
-        `line_1:+12025550123,+12025550142,24273`. The same people on another line are another
-        conversation.
-      examples: ['line_1:+12025550123', 'line_1:+12025550123,+12025550142,24273']
-
     # ---- Auth / account ----
     LoginRequest:
       type: object
@@ -913,7 +809,7 @@ components:
             $ref: '#/components/schemas/Line'
     Line:
       type: object
-      required: [id, number, countryIso, label, capabilities]
+      required: [id, number, countryIso, label]
       properties:
         id:
           $ref: '#/components/schemas/Id'
@@ -928,50 +824,6 @@ components:
             national numbers entered for this line in this country's numbering plan.
         label:
           type: string
-        capabilities:
-          $ref: '#/components/schemas/LineCapabilities'
-    LineCapabilities:
-      type: object
-      required: [voice, sms, mms]
-      properties:
-        voice:
-          type: boolean
-        sms:
-          type: boolean
-        mms:
-          type: boolean
-    DeviceRegistration:
-      type: object
-      required: [appVersion]
-      properties:
-        platform:
-          type: string
-          default: android
-        appVersion:
-          type: string
-    IceServersResponse:
-      type: object
-      required: [iceServers, ttlSeconds]
-      properties:
-        iceServers:
-          type: array
-          items:
-            $ref: '#/components/schemas/IceServer'
-        ttlSeconds:
-          type: integer
-          format: int64
-    IceServer:
-      type: object
-      required: [urls]
-      properties:
-        urls:
-          type: array
-          items:
-            type: string
-        username:
-          type: [string, 'null']
-        credential:
-          type: [string, 'null']
 
     # ---- Calls ----
     CallDirection:
@@ -1025,11 +877,6 @@ components:
         to:
           type: string
           description: Number of the called party.
-        displayName:
-          type: [string, 'null']
-          description: |
-            Name of the remote party, if the backend knows one. The app prefers the name in the
-            phone's contacts.
         state:
           $ref: '#/components/schemas/CallState'
         endReason:
@@ -1147,27 +994,12 @@ components:
       enum: [inbound, outbound]
     MessageStatus:
       type: string
-      description: "`received` is the status of inbound messages; the others apply to outbound."
-      enum: [queued, sent, delivered, failed, received]
-    Conversation:
-      type: object
-      required: [id, lineId, participants]
-      properties:
-        id:
-          $ref: '#/components/schemas/ConversationKey'
-        lineId:
-          type: string
-        participants:
-          type: array
-          description: The remote parties, unique and sorted as in `ConversationKey`.
-          minItems: 1
-          items:
-            $ref: '#/components/schemas/Participant'
-        unreadCount:
-          type: integer
-          format: int32
-          default: 0
-          description: Inbound messages after the read position.
+      description: |
+        - `sent`: outbound, accepted by the backend; not known to have arrived.
+        - `delivered`: the provider reports that it arrived.
+        - `failed`: the provider refused it or could not deliver it.
+        - `received`: inbound.
+      enum: [sent, delivered, failed, received]
     ChangesPage:
       type: object
       required: [cursor, hasMore]
@@ -1177,23 +1009,12 @@ components:
           default: []
           items:
             $ref: '#/components/schemas/Message'
-        conversations:
-          type: array
-          default: []
-          items:
-            $ref: '#/components/schemas/Conversation'
         calls:
           type: array
           default: []
           description: Ended calls only.
           items:
             $ref: '#/components/schemas/CallInfo'
-        deletedMessageIds:
-          type: array
-          default: []
-          description: Never contains the id of a message in the same page.
-          items:
-            type: string
         cursor:
           type: string
           description: Pass as `since` in the next request.
@@ -1203,22 +1024,29 @@ components:
     Message:
       type: object
       description: |
-        Only `status` and `errorCode` change after creation. `status` never moves back: not from
-        `delivered`, and never to `queued`; the backend drops late or repeated provider reports.
-      required: [id, conversationId, direction, from, to, status, sentAt]
+        After creation only `status` changes, and `sentAt` when the message is sent again. `status`
+        never moves back, apart from `failed` to `sent` by a repeated `sendMessage`: the backend drops
+        late or repeated provider reports.
+      required: [id, lineId, direction, from, participants, status, sentAt]
       properties:
         id:
           $ref: '#/components/schemas/Id'
-        conversationId:
-          $ref: '#/components/schemas/ConversationKey'
+        lineId:
+          type: string
+          description: The line the message was sent from or came in on.
         direction:
           $ref: '#/components/schemas/MessageDirection'
         from:
           $ref: '#/components/schemas/Participant'
-        to:
+        participants:
           type: array
+          description: |
+            The remote parties, in either direction: the sender and all recipients without the number
+            of the line itself, unique and sorted. Messages with the same line and participants are one
+            conversation, compared as strings, so one party must always be written the same way.
+          minItems: 1
           items:
-            $ref: '#/components/schemas/PhoneNumber'
+            $ref: '#/components/schemas/Participant'
         text:
           type: [string, 'null']
         media:
@@ -1228,13 +1056,12 @@ components:
             $ref: '#/components/schemas/MediaRef'
         status:
           $ref: '#/components/schemas/MessageStatus'
-        errorCode:
-          type: [string, 'null']
-          description: Provider or backend failure code when `status` is `failed`.
         sentAt:
           type: integer
           format: int64
-          description: When the backend received the message, from the app or from the provider.
+          description: |
+            When the backend received the message, from the app (the last time, if it was sent again) or
+            from the provider.
     MediaRef:
       type: object
       required: [id, contentType]
@@ -1243,9 +1070,6 @@ components:
           type: string
         contentType:
           type: string
-        sizeBytes:
-          type: [integer, 'null']
-          format: int64
         fileName:
           type: [string, 'null']
     SendMessageRequest:
@@ -1262,14 +1086,6 @@ components:
             $ref: '#/components/schemas/PhoneNumber'
         text:
           type: [string, 'null']
-        mediaIds:
-          type: array
-          default: []
-          items:
-            type: string
-        replaces:
-          type: [string, 'null']
-          description: Id of the failed message that this one replaces (the user sent it again).
 
     # ---- Push ----
     PushPayload:
@@ -1303,9 +1119,6 @@ components:
         from:
           type: string
           description: Caller number; an empty string if the caller ID is withheld.
-        displayName:
-          type: [string, 'null']
-          description: Caller name, if the backend knows one.
         ttlMs:
           type: integer
           format: int64
@@ -1318,15 +1131,12 @@ components:
     PushMessage:
       type: object
       description: |
-        Kotlin `PushPayload.Message`. The id only: no content, and no conversation id, because that
-        contains phone numbers.
-      required: [type, messageId]
+        Kotlin `PushPayload.Message`. No content: the app reads the change feed.
+      required: [type]
       properties:
         type:
           type: string
           const: message
-        messageId:
-          $ref: '#/components/schemas/Id'
 
     # ---- Errors ----
     ApiError:
@@ -1336,7 +1146,7 @@ components:
         code:
           type: string
           description: Machine-readable code.
-          examples: [unauthorized, not_found, call_gone, line_busy, cursor_expired, not_supported]
+          examples: [unauthorized, not_found, call_gone, line_busy, not_supported]
         message:
           type: string
           default: ''
@@ -1361,7 +1171,7 @@ x-fcm-messages:
       then refuses the service. There is no push for the end of a call.
     example:
       data:
-        payload: '{"type":"incoming_call","callId":"c_01JFD3","userId":"u_1","lineId":"line_1","from":"+12025550123","displayName":"Ada Lovelace","ttlMs":27000}'
+        payload: '{"type":"incoming_call","callId":"c_01JFD3","userId":"u_1","lineId":"line_1","from":"+12025550123","ttlMs":27000}'
   message:
     payload: '#/components/schemas/PushMessage'
     fcm: {priority: HIGH for a new inbound message and NORMAL for a status change, ttl: default}
@@ -1372,4 +1182,4 @@ x-fcm-messages:
       reordered pushes do no harm.
     example:
       data:
-        payload: '{"type":"message","messageId":"0b8f6c1e-6a5d-4a52-9d0e-6f1f4f3b2a10"}'
+        payload: '{"type":"message"}'

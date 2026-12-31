@@ -62,12 +62,12 @@ class CallSessionTest {
     // ---- Incoming -------------------------------------------------------------------------------
 
     @Test
-    fun `incoming call rings with the event stream open, the ICE servers fetched and no media`() = runTest {
+    fun `incoming call rings with the event stream open and no media`() = runTest {
         val session = incoming()
         runCurrent()
         assertEquals(CallPhase.RINGING, session.phase)
         assertEquals("telecom-uuid", session.telecomId)
-        assertEquals(listOf("getIceServers", "callEvents:c1"), backend.log)
+        assertEquals(listOf("callEvents:c1"), backend.log)
         assertEquals(0, mediaCreated)
     }
 
@@ -81,7 +81,7 @@ class CallSessionTest {
         assertEquals(CallPhase.CONNECTING, session.phase)
         assertEquals(listOf("createPublishOffer:publish", "setPublishAnswer:answer-for-offer"), media.log)
         assertEquals(
-            listOf("getIceServers", "callEvents:c1", "offerMedia:c1/publish/offer", "answerCall:c1"),
+            listOf("callEvents:c1", "offerMedia:c1/publish/offer", "answerCall:c1"),
             backend.log,
         )
         assertNull(session.state.value.connectedAt)
@@ -96,7 +96,6 @@ class CallSessionTest {
         runCurrent()
         assertTrue("acceptRemoteOffer:subscribe/remote-offer" in media.log)
         assertTrue("renegotiateMedia:subscribe/answer-to-remote-offer" in backend.log)
-        assertEquals(1, backend.count("getIceServers"))
         assertEquals(1, mediaCreated)
         // Inbound calls are activated by answer(), never by setActive().
         assertEquals(listOf("answer"), telecom.log)
@@ -146,7 +145,7 @@ class CallSessionTest {
         advanceTimeBy(CallSession.MICROPHONE_LIMIT_MS - 1)
         assertEquals(CallPhase.CONNECTING, session.phase)
         assertTrue(telecom.log.isEmpty())
-        assertEquals(listOf("getIceServers", "callEvents:c1"), backend.log)
+        assertEquals(listOf("callEvents:c1"), backend.log)
         assertEquals(0, mediaCreated)
 
         screen.resumed.value = true
@@ -166,7 +165,7 @@ class CallSessionTest {
         advanceTimeBy(CallSession.MICROPHONE_LIMIT_MS + 1)
         assertEquals(CallEndReason.FAILED, session.endReason)
         assertEquals(listOf("disconnect:LOCAL"), telecom.log)
-        assertEquals(listOf("getIceServers", "callEvents:c1", "hangupCall:c1"), backend.log)
+        assertEquals(listOf("callEvents:c1", "hangupCall:c1"), backend.log)
         assertEquals(0, mediaCreated)
 
         screen.resumed.value = true
@@ -182,7 +181,7 @@ class CallSessionTest {
         runCurrent()
         assertEquals(CallEndReason.FAILED, session.endReason)
         assertEquals(listOf("disconnect:LOCAL"), telecom.log)
-        assertEquals(listOf("getIceServers", "callEvents:c1", "hangupCall:c1"), backend.log)
+        assertEquals(listOf("callEvents:c1", "hangupCall:c1"), backend.log)
         assertEquals(0, mediaCreated)
     }
 
@@ -250,18 +249,6 @@ class CallSessionTest {
         assertEquals(CallPhase.CONNECTING, session.phase)
         advanceTimeBy(2)
         assertEquals(CallEndReason.FAILED, session.endReason)
-    }
-
-    @Test
-    fun `ICE servers that could not be fetched while ringing are asked for once more after the answer`() = runTest {
-        backend.failTimes["getIceServers"] = 1
-        val session = incoming()
-        runCurrent()
-        assertEquals(CallPhase.RINGING, session.phase)
-        session.answer()
-        runCurrent()
-        assertEquals(2, backend.count("getIceServers"))
-        assertEquals(1, backend.count("answerCall"))
     }
 
     @Test
@@ -349,7 +336,7 @@ class CallSessionTest {
         assertEquals(CallEndReason.TIMEOUT, session.endReason)
         assertEquals(30_000L, session.endedAt)
         assertEquals(listOf("disconnect:MISSED"), telecom.log)
-        assertEquals(listOf("getIceServers", "callEvents:c1"), backend.log)
+        assertEquals(listOf("callEvents:c1"), backend.log)
     }
 
     @Test
@@ -469,10 +456,10 @@ class CallSessionTest {
 
         assertEquals(listOf("c1"), backend.placedIds)
         assertEquals(
-            setOf("placeCall:+12025550102", "callEvents:c1", "getIceServers", "offerMedia:c1/publish/offer"),
+            setOf("placeCall:+12025550102", "callEvents:c1", "offerMedia:c1/publish/offer"),
             backend.log.toSet(),
         )
-        assertEquals(4, backend.log.size)
+        assertEquals(3, backend.log.size)
         assertEquals(CallPhase.DIALING, session.phase)
         assertTrue(telecom.log.isEmpty())
 

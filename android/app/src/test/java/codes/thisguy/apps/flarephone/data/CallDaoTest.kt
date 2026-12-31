@@ -15,18 +15,17 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class)
-class DefaultCallLogRepositoryTest {
+class CallDaoTest {
     private val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), AppDatabase::class.java)
         .allowMainThreadQueries()
         .build()
-    private val repository = DefaultCallLogRepository(db)
+    private val calls = db.callDao()
     private val record = CallRecord(
         callId = "c1",
         telecomId = "telecom-1",
         lineId = "line1",
         direction = CallDirection.INBOUND,
         remoteNumber = "+12025550123",
-        displayName = "Local Name",
         startedAt = 100,
         answeredAt = null,
         endedAt = null,
@@ -38,20 +37,20 @@ class DefaultCallLogRepositoryTest {
 
     @Test
     fun `a call is found by its telecom id`() = runBlocking {
-        repository.upsert(record)
-        repository.upsert(record.copy(answeredAt = 150))
+        calls.upsert(record)
+        calls.upsert(record.copy(answeredAt = 150))
 
-        assertEquals(record.copy(answeredAt = 150), repository.findByTelecomId("telecom-1"))
-        assertNull(repository.findByTelecomId("other"))
+        assertEquals(record.copy(answeredAt = 150), calls.byTelecomId("telecom-1"))
+        assertNull(calls.byTelecomId("other"))
     }
 
     @Test
     fun `only a call with an end has ended`() = runBlocking {
-        assertFalse(repository.hasEnded("c1"))
-        repository.upsert(record)
-        assertFalse(repository.hasEnded("c1"))
-        repository.upsert(record.copy(endedAt = 200))
-        assertTrue(repository.hasEnded("c1"))
+        assertFalse(calls.hasEnded("c1"))
+        calls.upsert(record)
+        assertFalse(calls.hasEnded("c1"))
+        calls.upsert(record.copy(endedAt = 200))
+        assertTrue(calls.hasEnded("c1"))
     }
 
     @Test

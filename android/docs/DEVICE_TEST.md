@@ -70,7 +70,7 @@ Build and install `mockDebug`, sign in with anything, do the calling setup. No n
 | `+12025550101` | answers; about 5 s after you hang up it calls you back |
 | `+12025550102` | busy after about 1.5 s |
 | `+12025550103` | never answers; the call times out after 30 s |
-| `+12025550104` (texted) | message fails with `undeliverable` |
+| `+12025550104` (texted) | message fails |
 
 Incoming call from adb:
 
@@ -113,9 +113,9 @@ If the service is still refused, record it and check those rows with prod and a 
 | 2.16 | During a call, dial a second number | The second call is not placed; the first continues |
 | 2.17 | Tap the call button in a conversation and an entry in recents | A call to that number on the selected line |
 | 2.18 | Force-stop the app during a call | The notification goes; reopening shows no stuck call; the next call works |
-| 2.19 | Send a text | Queued, sent, delivered; about 3 s later an auto-reply |
-| 2.20 | Send a picture | It is delivered; an auto-reply arrives |
-| 2.21 | Text `+12025550104` | Marked failed; retrying replaces the message with a new one, which fails again; there is only one bubble |
+| 2.19 | Send a text | A clock, one tick (the backend has it), two ticks (delivered); about 3 s later an auto-reply |
+| 2.20 | Send a picture | It is delivered and still shown; an auto-reply arrives |
+| 2.21 | Text `+12025550104` | Marked failed; retrying sends the same message again, which fails again; there is only one bubble |
 | 2.22 | **During 2.10, after the answer: press Home, wait a minute, then turn the screen off for a minute** | Loopback audio continues both ways |
 | 2.23 | **App in the background, phone unlocked, Bluetooth headset connected. Send the adb call, answer with the headset button** | The call screen opens by itself; log: `answered from telecom`, `call screen resumed`, `microphone foreground ok`; audio as in 2.10. Repeat with a watch or car if available |
 | 2.25 | Headset answer with the phone locked: (a) incoming screen showing, (b) after the power button has turned the screen off during the ring | (a) As 2.12. (b) The screen turns on again and the call connects |
@@ -229,8 +229,9 @@ communication device.
 | 8.5 | Tap a missed-call notification | Opens recents; calling back from there works |
 | 8.6 | Wi-Fi to mobile data during a call | Audio continues after at most a short gap, with no new `offerMedia` request. If the call ends after about 20 s, the SFU did not accept the new address |
 | 8.7 | Airplane mode for 15 s during a call | As 8.6 |
-| 8.8 | Sign out, then call the number | This device does not ring; no notification of the app is left |
-| 8.9 | Sign out during a call, and while a call rings | The call ends here and for the caller. After signing in as another user, recents holds no call of the first |
+| 8.8 | **Sign out, then call the number** | The app closes. This device does not ring; no notification of the app is left. Opened again, the app shows the login, and asks for its permissions after it. Also sign out in airplane mode |
+| 8.9 | Open Settings during a call, and while a call rings | Sign out is disabled until the call is over |
+| 8.11 | prod: revoke the token at the backend, (a) with the app open, (b) in the background, (c) during a call | (a) The app closes. (b) Nothing is shown; the next start shows the login. (c) The call ends here at once, and for the other party within about 90 s |
 | 8.10 | Force-stop the app during a call; repeat with the network off for good | The backend ends the call after about 90 s; the line can place calls again |
 
 ## 9. System call log
@@ -247,21 +248,21 @@ No SMS permission is requested and the system SMS app is not involved in any of 
 
 | # | Flavor | Steps | Expected |
 |---|---|---|---|
-| 10.1 | prod | **Send SMS** to a real phone | Arrives from the line's number; status goes queued, sent, delivered |
+| 10.1 | prod | **Send SMS** to a real phone | Arrives from the line's number; status goes from the clock to sent and delivered |
 | 10.2 | prod | **Receive SMS**, app in background | Notification with the sender's contact name (or number) and the text within a few seconds; tapping opens the thread; unread badge clears when the thread is read |
 | 10.3 | prod | Receive SMS, app swiped away, device in Doze | Notification still arrives (high-priority push) |
 | 10.4 | prod | **Send MMS** with a photo from the picker | The recipient gets the picture; a large photo is accepted, or the message is marked failed (413) |
 | 10.5 | prod | **Receive MMS** with a picture, then one with an unsupported type (for example a vCard) | The picture shows in the conversation; other types show as a file name (the app cannot open them) |
 | 10.6 | both | **Retry**: airplane mode on, send two texts, airplane mode off | Messages stay queued, then send automatically in order, exactly once each |
 | 10.7 | both | Send, then force-stop the app before it is sent, reopen | The message is still queued and is sent once (WorkManager, and an id chosen by the app); no duplicate at the recipient |
-| 10.8 | prod | Backend returns an error for a send (invalid number) | Marked failed; Retry is offered; Retry sends it as a new message that replaces the failed one |
-| 10.9 | both | Line without MMS capability | The attach button is hidden or disabled |
-| 10.10 | both | Group message to two numbers on an MMS-capable line | One conversation with both participants |
+| 10.8 | prod | Backend returns an error for a send (invalid number) | Marked failed; Retry is offered; Retry sends the same message (same id) again |
+| 10.9 | prod | Take a line away from the account that has a conversation; then take away the last line | The conversation can be read but not answered, with a message that says why. Without any line, calls and new messages are refused with a message |
+| 10.10 | both | Group message to two numbers | One conversation with both participants |
 | 10.11 | all | Open an `sms:` link in a browser (`ACTION_VIEW`); then an app that uses `ACTION_SENDTO` | The first can offer the app next to the system SMS app; the second goes to the default SMS app. In this app the composer opens with the recipient (and body) filled; nothing is sent automatically. Record chooser behaviour per OEM |
 | 10.12 | prod | Receive a text during an active call | Notification arrives; call audio is unaffected |
-| 10.13 | prod | Two devices on one account: read a thread on one | The unread count clears on the other after its next sync |
+| 10.13 | prod | Two devices on one account: read a thread on one | Known limit: the other keeps its unread count and notification |
 | 10.14 | all | Check the system SMS app | None of the app's messages appear there, and SIM texts do not appear in this app |
-| 10.15 | prod | Airplane mode on, read a thread with unread messages, airplane mode off | The badge stays cleared; the unread count clears on another device too |
+| 10.15 | prod | Airplane mode on, read a thread with unread messages, airplane mode off | The badge stays cleared |
 | 10.15 | prod | Receive three texts in one conversation without opening it | One notification that lists all three |
 | 10.16 | both | New message to a valid and an invalid number | "That isn't a valid phone number"; nothing is sent to either |
 
@@ -271,7 +272,7 @@ No SMS permission is requested and the system SMS app is not involved in any of 
 |---|---|---|
 | 11.1 | Build `mockDebug` without `app/google-services.json` | Builds with a warning and runs; no Firebase crash at start; push registration skipped |
 | 11.2 | Build `prodDebug` without `google-services.json` | Builds and runs; outgoing calls and manual sync work; incoming calls and message pushes do not arrive (documented limitation) |
-| 11.3 | Build `prodDebug` with `google-services.json` | After login the backend receives `PUT /devices/{installationId}`; after a sign-out it receives none until the next login |
+| 11.3 | **Build `prodDebug` with `google-services.json`** | After login the backend receives `PUT /devices/{installationId}`, and a push sent to that id (`fid`) arrives. After a sign-out and a new login the id is another one |
 | 11.4 | As 11.3, but sign in while Google Play services cannot reach FCM (for example with its hosts blocked), then unblock | The registration is repeated and reaches the backend without another sign-in |
 
 ## 12. Open questions

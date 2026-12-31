@@ -76,12 +76,6 @@ class DefaultAppNotifications(context: Context) : AppNotifications {
         manager.cancel(conversationId, ID_MESSAGE)
     }
 
-    override fun cancelAll() {
-        openConversationId = null
-        // Android leaves a foreground-service notification, such as a call, alone.
-        manager.cancelAll()
-    }
-
     private fun activity(requestCode: Int, intent: android.content.Intent): PendingIntent =
         PendingIntent.getActivity(
             context, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,

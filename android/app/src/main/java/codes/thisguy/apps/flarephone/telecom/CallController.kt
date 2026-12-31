@@ -8,7 +8,7 @@ import codes.thisguy.apps.flarephone.backend.CallEndReason
 import codes.thisguy.apps.flarephone.backend.DeclineReason
 import codes.thisguy.apps.flarephone.backend.DeclineRequest
 import codes.thisguy.apps.flarephone.backend.PushPayload
-import codes.thisguy.apps.flarephone.data.CallLogRepository
+import codes.thisguy.apps.flarephone.data.CallDao
 import codes.thisguy.apps.flarephone.data.CallRecord
 import codes.thisguy.apps.flarephone.media.MediaEngineFactory
 import java.util.UUID
@@ -43,7 +43,7 @@ internal class CallController(
     private val scope: CoroutineScope,
     private val backend: BackendApi,
     private val mediaEngineFactory: MediaEngineFactory,
-    private val callLog: CallLogRepository,
+    private val calls: CallDao,
     private val notifications: AppNotifications,
     private val host: CallHost,
     private val clock: () -> Long = System::currentTimeMillis,
@@ -55,7 +55,6 @@ internal class CallController(
     /** The latest call; it may have ended. */
     private var current: CallSession? = null
     private var lingerJob: Job? = null
-    private var logJob: Job? = null
 
     /** The session that has not ended yet, if any. */
     val activeSession: CallSession?
@@ -71,15 +70,15 @@ internal class CallController(
         )
     }
 
-    fun onIncomingCallPush(push: PushPayload.IncomingCall) {
+    fun onIncomingCallPush(push: PushPayload.IncomingCall, displayName: String?) {
         // FCM may redeliver; a push for the current (even just-ended) call is not a new call.
         if (current?.state?.value?.callId == push.callId) return
         when {
-            activeSession != null -> refuse(push, DeclineReason.BUSY, CallEndReason.BUSY)
-            !host.isReady() -> refuse(push, DeclineReason.FAILED, CallEndReason.FAILED)
+            activeSession != null -> refuse(push, displayName, DeclineReason.BUSY, CallEndReason.BUSY)
+            !host.isReady() -> refuse(push, displayName, DeclineReason.FAILED, CallEndReason.FAILED)
             else -> launchSession(
                 CallSession.incoming(
-                    push.callId, push.lineId, push.from, push.displayName, push.ringTimeoutMs,
+                    push.callId, push.lineId, push.from, displayName, push.ringTimeoutMs,
                     backend, mediaEngineFactory, host, scope, clock,
                 ),
             )
@@ -87,8 +86,10 @@ internal class CallController(
     }
 
     /** An incoming call that does not even get to ring: declined and announced as missed. */
-    private fun refuse(push: PushPayload.IncomingCall, reason: DeclineReason, endReason: CallEndReason) {
-        recordMissed(push, endReason)
+    private fun refuse(
+        push: PushPayload.IncomingCall, displayName: String?, reason: DeclineReason, endReason: CallEndReason,
+    ) {
+        recordMissed(push, displayName, endReason)
         scope.launch {
             try {
                 backend.declineCall(push.callId, DeclineRequest(reason))
@@ -114,15 +115,6 @@ internal class CallController(
         session.sendDtmf(digits)
     }
 
-    /** Hangs up the current call, if any; returns once the backend has been told and the call is logged. */
-    suspend fun endCall() {
-        current?.run {
-            hangup()
-            awaitEndAction()
-        }
-        logJob?.join()
-    }
-
     private fun launchSession(session: CallSession) {
         lingerJob?.cancel()
         current = session
@@ -144,13 +136,12 @@ internal class CallController(
             lineId = state.lineId,
             direction = state.direction,
             remoteNumber = state.remoteNumber,
-            displayName = state.displayName,
             startedAt = session.startedAt,
             answeredAt = state.connectedAt,
             endedAt = session.endedAt,
             endReason = state.endReason,
         )
-        logJob = scope.launch { upsertQuietly(record) }
+        scope.launch { upsertQuietly(record) }
         // A call the user answered here and that then failed was seen, not missed.
         if (record.missed && !session.answered) {
             notifications.showMissedCall(state.remoteNumber, state.displayName, state.callId)
@@ -166,8 +157,8 @@ internal class CallController(
     }
 
     /** An inbound call that never rang on this device: call log entry plus notification. */
-    private fun recordMissed(push: PushPayload.IncomingCall, reason: CallEndReason) {
-        notifications.showMissedCall(push.from, push.displayName, push.callId)
+    private fun recordMissed(push: PushPayload.IncomingCall, displayName: String?, reason: CallEndReason) {
+        notifications.showMissedCall(push.from, displayName, push.callId)
         val now = clock()
         val record = CallRecord(
             callId = push.callId,
@@ -175,7 +166,6 @@ internal class CallController(
             lineId = push.lineId,
             direction = CallDirection.INBOUND,
             remoteNumber = push.from,
-            displayName = push.displayName,
             startedAt = now,
             answeredAt = null,
             endedAt = now,
@@ -186,7 +176,7 @@ internal class CallController(
 
     private suspend fun upsertQuietly(record: CallRecord) {
         try {
-            callLog.upsert(record)
+            calls.upsert(record)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

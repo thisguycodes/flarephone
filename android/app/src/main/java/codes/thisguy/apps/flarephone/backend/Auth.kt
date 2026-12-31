@@ -1,20 +1,32 @@
 package codes.thisguy.apps.flarephone.backend
 
+import java.util.concurrent.TimeUnit
 import okhttp3.Interceptor
+import okhttp3.OkHttpClient
 import okhttp3.Response
+import okhttp3.logging.HttpLoggingInterceptor
 
 /**
- * Adds the device token to every request but the login. A 401 means that the token is not valid
- * any more: it is dropped, which ends the session (see `DefaultSessionRepository`).
+ * The client for everything at the backend. It adds the device token to every request, so it must
+ * not be given any other URL. A 401 means that the token is not valid any more: [onUnauthorized].
  */
-internal class AuthInterceptor(private val tokenStore: TokenStore) : Interceptor {
+fun backendClient(tokenStore: TokenStore, logging: Boolean = false, onUnauthorized: () -> Unit): OkHttpClient =
+    OkHttpClient.Builder().apply {
+        if (logging) {
+            addInterceptor(HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BASIC })
+        }
+        addInterceptor(AuthInterceptor(tokenStore, onUnauthorized))
+        // Keeps the call event WebSocket alive through NATs and detects dead peers.
+        pingInterval(20, TimeUnit.SECONDS)
+    }.build()
+
+private class AuthInterceptor(private val tokenStore: TokenStore, private val onUnauthorized: () -> Unit) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val token = tokenStore.token.value
+        val token = tokenStore.token
         if (token == null || request.url.encodedPath.endsWith("/auth/login")) return chain.proceed(request)
         val response = chain.proceed(request.newBuilder().header("Authorization", "Bearer $token").build())
-        // A late 401 must not end the session of the next user.
-        if (response.code == 401 && tokenStore.token.value == token) tokenStore.clear()
+        if (response.code == 401) onUnauthorized()
         return response
     }
 }

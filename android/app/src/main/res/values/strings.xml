@@ -14,8 +14,7 @@
     <string name="error_generic">Something went wrong. Try again.</string>
     <string name="error_invalid_number">That isn\'t a valid phone number.</string>
     <string name="error_no_contacts_app">This phone has no contacts app.</string>
-    <string name="error_no_text_line">None of your lines can send messages.</string>
-    <string name="error_no_voice_line">None of your lines can make calls.</string>
+    <string name="error_no_line">Your account has no phone number to call or text from.</string>
     <string name="error_sync">Couldn\'t refresh. Check your connection.</string>
 
     <!-- Tabs -->
@@ -79,6 +78,7 @@
         <item quantity="other">%1$d unread messages</item>
     </plurals>
     <string name="thread_empty">No messages yet</string>
+    <string name="thread_no_line">This conversation\'s phone number is no longer on your account.</string>
     <string name="thread_message_hint">Text message</string>
     <string name="thread_send">Send</string>
     <string name="thread_attach">Attach photo</string>
@@ -96,17 +96,13 @@
     <string name="settings_lines">Lines</string>
     <string name="settings_no_lines">No lines on this account</string>
     <string name="settings_default_line_hint">The selected line is used for new calls and messages.</string>
-    <string name="capability_voice">Voice</string>
-    <string name="capability_sms">SMS</string>
-    <string name="capability_mms">MMS</string>
-    <string name="capability_none">No capabilities</string>
     <string name="settings_calls">Calls</string>
     <string name="settings_calls_ready">Ready to make and receive calls</string>
     <string name="settings_calls_missing">Not finished: %1$s</string>
     <string name="settings_developer">Developer</string>
     <string name="settings_simulate_call">Simulate incoming call</string>
     <string name="settings_logout">Sign out</string>
-    <string name="settings_logout_confirm">You won\'t receive calls or messages on this device until you sign in again.</string>
+    <string name="settings_logout_confirm">This erases the app\'s data on this phone and closes the app. Messages that were not sent yet are lost. You won\'t receive calls or messages here until you sign in again.</string>
     <string name="settings_version">Version %1$s</string>
 
     <!-- Call -->

@@ -5,9 +5,8 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import codes.thisguy.apps.flarephone.R
-import codes.thisguy.apps.flarephone.backend.Line
 import codes.thisguy.apps.flarephone.data.ContactNames
-import codes.thisguy.apps.flarephone.data.MessageRepository
+import codes.thisguy.apps.flarephone.data.Conversation
 import codes.thisguy.apps.flarephone.data.PhoneNumbers
 import codes.thisguy.apps.flarephone.data.SessionRepository
 import codes.thisguy.apps.flarephone.data.SessionState
@@ -15,7 +14,6 @@ import codes.thisguy.apps.flarephone.telecom.CallManager
 import codes.thisguy.apps.flarephone.telecom.CallPhase
 import codes.thisguy.apps.flarephone.telecom.CallUiState
 import codes.thisguy.apps.flarephone.telecom.CallingSetup
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,23 +31,9 @@ sealed interface MainEvent {
     data object ShowSetup : MainEvent
 }
 
-enum class LineUse { VOICE, TEXT }
-
-/** The selected line if it can do [use], otherwise the first line that can. */
-fun SessionState.lineFor(use: LineUse): Line? {
-    val loggedIn = this as? SessionState.LoggedIn ?: return null
-    fun Line.capable() = when (use) {
-        LineUse.VOICE -> capabilities.voice
-        LineUse.TEXT -> capabilities.sms || capabilities.mms
-    }
-    val lines = loggedIn.account.lines
-    return lines.firstOrNull { it.id == loggedIn.selectedLineId && it.capable() } ?: lines.firstOrNull { it.capable() }
-}
-
 /** Cross-screen actions: placing calls and opening message threads from anywhere. */
 class MainViewModel(
-    private val sessionRepository: SessionRepository,
-    private val messages: MessageRepository,
+    sessionRepository: SessionRepository,
     private val callManager: CallManager,
     private val callingSetup: CallingSetup,
     private val contactNames: ContactNames,
@@ -64,7 +48,7 @@ class MainViewModel(
         _events.trySend(MainEvent.Notice(message))
     }
 
-    fun placeCall(number: String, displayName: String?) {
+    fun placeCall(number: String) {
         if (callingSetup.isEmergencyNumber(number)) {
             val dialer = callingSetup.emergencyDialer(number) ?: return notify(R.string.error_emergency_number)
             _events.trySend(MainEvent.OpenDialer(dialer))
@@ -81,29 +65,21 @@ class MainViewModel(
             _events.trySend(MainEvent.ShowSetup)
             return
         }
-        val line = session.value.lineFor(LineUse.VOICE) ?: return notify(R.string.error_no_voice_line)
+        val line = line() ?: return notify(R.string.error_no_line)
         val target = PhoneNumbers.dialable(number, line.countryIso) ?: return notify(R.string.error_invalid_number)
         viewModelScope.launch {
-            callManager.placeCall(line.id, target, displayName?.takeIf { it.isNotBlank() } ?: contactNames.nameFor(target))
+            callManager.placeCall(line.id, target, contactNames.nameFor(target))
             _events.send(MainEvent.ShowCall)
         }
     }
 
     fun openThread(numbers: List<String>, draft: String? = null) {
-        val line = session.value.lineFor(LineUse.TEXT) ?: return notify(R.string.error_no_text_line)
+        val line = line() ?: return notify(R.string.error_no_line)
         val recipients = numbers.map { PhoneNumbers.dialable(it, line.countryIso) ?: return notify(R.string.error_invalid_number) }
-        // The line itself is not a participant (docs/backend-api.md, conversation key).
-        val participants = recipients.distinct() - line.number
+        val participants = recipients.filter { it != line.number }
         if (participants.isEmpty()) return notify(R.string.error_invalid_number)
-        viewModelScope.launch {
-            try {
-                val id = messages.conversationFor(line.id, participants)
-                _events.send(MainEvent.OpenThread(id, draft))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                notify(R.string.error_generic)
-            }
-        }
+        _events.trySend(MainEvent.OpenThread(Conversation.of(line.id, participants).id, draft))
     }
+
+    private fun line() = (session.value as? SessionState.LoggedIn)?.line
 }

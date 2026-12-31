@@ -1,6 +1,5 @@
 package codes.thisguy.apps.flarephone.media
 
-import codes.thisguy.apps.flarephone.backend.IceServer
 import kotlinx.coroutines.flow.StateFlow
 
 enum class MediaConnectionState { NEW, CONNECTING, CONNECTED, DISCONNECTED, FAILED, CLOSED }
@@ -21,7 +20,7 @@ interface MediaEngine {
      * Creates [session] with a sendonly Opus microphone track and returns the local SDP offer.
      * Requires RECORD_AUDIO.
      */
-    suspend fun createPublishOffer(session: String, iceServers: List<IceServer>): String
+    suspend fun createPublishOffer(session: String): String
 
     /** Applies the backend's answer to the offer from [createPublishOffer]. */
     suspend fun setPublishAnswer(session: String, sdpAnswer: String)
@@ -30,7 +29,7 @@ interface MediaEngine {
      * Creates [session] from the backend's offer and returns the local SDP answer. Remote audio
      * starts playing once connected.
      */
-    suspend fun acceptRemoteOffer(session: String, sdpOffer: String, iceServers: List<IceServer>): String
+    suspend fun acceptRemoteOffer(session: String, sdpOffer: String): String
 
     /** Mutes/unmutes the microphone. While muted, silence is sent. */
     fun setMicrophoneEnabled(enabled: Boolean)

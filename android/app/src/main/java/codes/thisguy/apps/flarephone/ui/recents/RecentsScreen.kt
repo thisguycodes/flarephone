@@ -15,9 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,38 +31,25 @@ import codes.thisguy.apps.flarephone.data.CallRecord
 import codes.thisguy.apps.flarephone.data.PhoneNumbers
 import codes.thisguy.apps.flarephone.ui.common.ContactNamesPrompt
 import codes.thisguy.apps.flarephone.ui.common.Formatters
+import codes.thisguy.apps.flarephone.ui.common.RefreshBox
 import codes.thisguy.apps.flarephone.ui.common.appViewModel
 import codes.thisguy.apps.flarephone.ui.common.callerName
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RecentsScreen(
-    onCall: (number: String, displayName: String?) -> Unit,
+    onCall: (number: String) -> Unit,
     onMessage: (number: String) -> Unit,
     onNotice: (Int) -> Unit,
 ) {
-    val viewModel = appViewModel { RecentsViewModel(it.callLog, it.changeSync, it.contactNames) }
+    val viewModel = appViewModel { RecentsViewModel(it.calls, it.contactNames) }
     val calls by viewModel.calls.collectAsStateWithLifecycle()
-    val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
-    val syncFailed by viewModel.syncFailed.collectAsStateWithLifecycle()
-
-    LaunchedEffect(syncFailed) {
-        if (syncFailed) {
-            onNotice(R.string.error_sync)
-            viewModel.syncErrorShown()
-        }
-    }
 
     Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.tab_recents)) }) }) { padding ->
-        PullToRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = viewModel::refresh,
-            modifier = Modifier.fillMaxSize().padding(padding),
-        ) {
+        RefreshBox(onNotice, Modifier.fillMaxSize().padding(padding)) {
             val list = calls
             when {
                 list == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                // The empty state must still scroll, or pull-to-refresh has nothing to drag.
                 list.isEmpty() -> LazyColumn(Modifier.fillMaxSize()) {
                     item {
                         Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
@@ -74,8 +59,8 @@ fun RecentsScreen(
                 }
                 else -> LazyColumn(Modifier.fillMaxSize()) {
                     item { ContactNamesPrompt() }
-                    items(list, key = { it.callId }) { record ->
-                        CallRow(record, onCall = { onCall(record.remoteNumber, record.displayName) }, onMessage = { onMessage(record.remoteNumber) })
+                    items(list, key = { it.record.callId }) { (record, name) ->
+                        CallRow(record, name, onCall = { onCall(record.remoteNumber) }, onMessage = { onMessage(record.remoteNumber) })
                     }
                 }
             }
@@ -84,10 +69,10 @@ fun RecentsScreen(
 }
 
 @Composable
-private fun CallRow(record: CallRecord, onCall: () -> Unit, onMessage: () -> Unit) {
+private fun CallRow(record: CallRecord, name: String?, onCall: () -> Unit, onMessage: () -> Unit) {
     val context = LocalContext.current
     val number = PhoneNumbers.format(record.remoteNumber)
-    val title = callerName(record.displayName, record.remoteNumber)
+    val title = callerName(name, record.remoteNumber)
     val kind = stringResource(
         when {
             record.missed -> R.string.recents_missed

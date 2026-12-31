@@ -1,56 +1,82 @@
 package codes.thisguy.apps.flarephone
 
+import android.app.ActivityManager
+import android.app.Application
 import android.content.Context
+import android.util.Log
 import codes.thisguy.apps.flarephone.backend.BackendApi
-import codes.thisguy.apps.flarephone.backend.TokenStore
-import codes.thisguy.apps.flarephone.data.CallLogRepository
+import codes.thisguy.apps.flarephone.backend.BackendModule
+import codes.thisguy.apps.flarephone.backend.PrefsTokenStore
+import codes.thisguy.apps.flarephone.backend.PushSource
+import codes.thisguy.apps.flarephone.backend.backendClient
+import codes.thisguy.apps.flarephone.data.AppDatabase
+import codes.thisguy.apps.flarephone.data.CallDao
 import codes.thisguy.apps.flarephone.data.ChangeSync
 import codes.thisguy.apps.flarephone.data.ContactNames
+import codes.thisguy.apps.flarephone.data.DefaultSessionRepository
 import codes.thisguy.apps.flarephone.data.MessageRepository
 import codes.thisguy.apps.flarephone.data.SessionRepository
-import codes.thisguy.apps.flarephone.media.MediaEngineFactory
+import codes.thisguy.apps.flarephone.data.SessionState
+import codes.thisguy.apps.flarephone.data.SystemContactNames
+import codes.thisguy.apps.flarephone.media.WebRtcMediaEngineFactory
+import codes.thisguy.apps.flarephone.push.DefaultAppNotifications
+import codes.thisguy.apps.flarephone.push.PushHandler
+import codes.thisguy.apps.flarephone.push.RegisterDeviceWorker
+import codes.thisguy.apps.flarephone.push.SyncWorker
 import codes.thisguy.apps.flarephone.telecom.CallManager
 import codes.thisguy.apps.flarephone.telecom.CallingSetup
+import codes.thisguy.apps.flarephone.telecom.DefaultCallManager
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 
-/**
- * Manual dependency container, created once in [PhoneApplication]. Each member is built by the
- * package that owns it; see `DefaultAppContainer`.
- */
-interface AppContainer {
-    val appContext: Context
-    /** Process-lifetime scope (SupervisorJob + Dispatchers.Default). */
-    val appScope: CoroutineScope
-    val tokenStore: TokenStore
-    val backend: BackendApi
-    val session: SessionRepository
-    val callLog: CallLogRepository
-    val messages: MessageRepository
-    val changeSync: ChangeSync
-    val contactNames: ContactNames
-    val mediaEngineFactory: MediaEngineFactory
-    val callManager: CallManager
-    val callingSetup: CallingSetup
-    val notifications: AppNotifications
+/** The object graph, in dependency order. Created once in [PhoneApplication]. */
+class AppContainer(app: Application) {
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val tokenStore = PrefsTokenStore(app)
+
+    /** Also loads the pictures of messages, see [PhoneApplication.newImageLoader]. */
+    val httpClient: OkHttpClient = backendClient(tokenStore, logging = BuildConfig.DEBUG) {
+        Log.w("Session", "The backend refused the token: signed out")
+        clearAppData(app)
+    }
+    val backend: BackendApi = BackendModule.create(app, httpClient)
+    private val db = AppDatabase.create(app)
+    val calls: CallDao = db.callDao()
+    val notifications: AppNotifications = DefaultAppNotifications(app)
+    val contactNames: ContactNames = SystemContactNames(app)
+    val session: SessionRepository = DefaultSessionRepository(app, backend, tokenStore) { clearAppData(app) }
+    private val requestSync: () -> Unit = { SyncWorker.enqueue(app) }
+    val messages = MessageRepository(app, db, backend, notifications, appScope, requestSync)
+    val changeSync = ChangeSync(db, backend, session, notifications, contactNames)
+    val callingSetup = CallingSetup(app, session)
+    val callManager: CallManager =
+        DefaultCallManager(app, appScope, backend, WebRtcMediaEngineFactory(app), calls, callingSetup, notifications)
+    val pushHandler = PushHandler(session, callManager, calls, contactNames, requestSync)
+
+    init {
+        (backend as? PushSource)?.let { source ->
+            // UNDISPATCHED: subscribed before the mock's receiver can script a call in a cold process.
+            appScope.launch(start = CoroutineStart.UNDISPATCHED) { source.pushes.collect(pushHandler::handle) }
+        }
+        appScope.launch {
+            session.state.map { it is SessionState.LoggedIn }.distinctUntilChanged().filter { it }.collect {
+                RegisterDeviceWorker.enqueue(app)
+                requestSync()
+            }
+        }
+    }
 }
 
-/** A message to announce. [name] is the sender's contact name. */
-data class MessageNotice(val from: String, val name: String?, val text: String, val sentAt: Long)
-
-/** Non-call notifications; implemented in the `push` package. */
-interface AppNotifications {
-    /** The thread on screen: its messages are not announced. Reset by [cancelAll]. */
-    var openConversationId: String?
-
-    fun ensureChannels()
-    fun showMissedCall(number: String, displayName: String?, callId: String)
-
-    /** Adds [messages], oldest first, to the notification of their conversation. */
-    fun showMessages(conversationId: String, messages: List<MessageNotice>, group: Boolean)
-    fun cancelMessage(conversationId: String)
-
-    /** Removes every missed-call and message notification (the signed-in user is gone). */
-    fun cancelAll()
+/** As in the system settings. Android stops the app and drops its notifications, jobs and permissions too. */
+private fun clearAppData(context: Context) {
+    context.getSystemService(ActivityManager::class.java).clearApplicationUserData()
 }
 
 val Context.appContainer: AppContainer

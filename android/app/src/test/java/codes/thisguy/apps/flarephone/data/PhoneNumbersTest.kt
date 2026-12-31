@@ -55,13 +55,10 @@ class PhoneNumbersTest {
     }
 
     @Test
-    fun `conversation key ignores order and duplicates`() {
-        // The example in docs/backend-api.yaml.
-        assertEquals(
-            "line_1:+12025550123,+12025550142,24273",
-            PhoneNumbers.conversationKey("line_1", listOf("+12025550142", "24273", "+12025550123", "24273")),
-        )
-        assertEquals("line_1:24273,AMAZON", PhoneNumbers.conversationKey("line_1", listOf("AMAZON", "24273")))
+    fun `the id of a conversation ignores order and duplicates, and can be read back`() {
+        val conversation = Conversation.of("line_1", listOf("+12025550142", "24273", "+12025550123", "24273"))
+        assertEquals("line_1:+12025550123,+12025550142,24273", conversation.id)
+        assertEquals(conversation, Conversation.parse(conversation.id))
     }
 
     @Test

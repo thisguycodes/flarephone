@@ -11,14 +11,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
-import codes.thisguy.apps.flarephone.backend.Account
-import codes.thisguy.apps.flarephone.backend.Line
-import codes.thisguy.apps.flarephone.backend.LineCapabilities
-import codes.thisguy.apps.flarephone.data.SessionRepository
-import codes.thisguy.apps.flarephone.data.SessionState
+import codes.thisguy.apps.flarephone.data.FakeSession
 import codes.thisguy.apps.flarephone.telecom.CallingSetup
 import codes.thisguy.apps.flarephone.ui.theme.FlarephoneTheme
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -47,15 +42,7 @@ class SetupScreenTest {
     val rules: RuleChain = RuleChain.outerRule(host).around(compose)
 
     private val app: Application get() = ApplicationProvider.getApplicationContext()
-    private val line = Line("l1", "+12025550101", "US", "Work", LineCapabilities(voice = true, sms = true, mms = true))
-    private val session = object : SessionRepository {
-        override val state = MutableStateFlow<SessionState>(SessionState.LoggedIn(Account("u", "User", listOf(line)), "l1"))
-        override val selectedLine: Line? = line
-        override suspend fun login(username: String, password: String) = Unit
-        override suspend fun logout() = Unit
-        override suspend fun refreshAccount() = Unit
-        override suspend fun selectLine(lineId: String) = Unit
-    }
+    private val session = FakeSession()
     private lateinit var setup: CallingSetup
     private var closed = false
 

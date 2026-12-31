@@ -13,6 +13,6 @@ interface PushSource {
 
 /** Optionally implemented by a [BackendApi] that can script an inbound call (mock flavor only). */
 interface IncomingCallSimulator {
-    /** Makes [from] call the first voice line; returns the new call id. */
+    /** Makes [from] call the first line; returns the new call id. */
     fun simulateIncomingCall(from: String = "+12025550123"): String
 }

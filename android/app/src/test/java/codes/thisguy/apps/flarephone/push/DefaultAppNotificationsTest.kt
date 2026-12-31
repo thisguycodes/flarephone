@@ -7,7 +7,6 @@ import androidx.core.app.NotificationCompat.MessagingStyle
 import codes.thisguy.apps.flarephone.MessageNotice
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -57,18 +56,5 @@ class DefaultAppNotificationsTest {
         notifications.openConversationId = "a"
         show("one")
         assertNull(style("a"))
-    }
-
-    @Test
-    fun `sign-out removes everything`() {
-        notifications.openConversationId = "b"
-        show("one")
-        notifications.showMissedCall("+12025550123", null, "c1")
-        assertEquals(2, system.activeNotifications.size)
-
-        notifications.cancelAll()
-
-        assertTrue(system.activeNotifications.isEmpty())
-        assertNull(notifications.openConversationId)
     }
 }

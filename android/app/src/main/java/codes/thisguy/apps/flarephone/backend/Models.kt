@@ -1,5 +1,6 @@
 package codes.thisguy.apps.flarephone.backend
 
+import java.io.File
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -27,20 +28,7 @@ data class Line(
     /** Country of [number], ISO 3166-1 alpha-2: how numbers entered for this line are read. */
     val countryIso: String,
     val label: String,
-    val capabilities: LineCapabilities,
 )
-
-@Serializable
-data class LineCapabilities(val voice: Boolean, val sms: Boolean, val mms: Boolean)
-
-@Serializable
-data class DeviceRegistration(val platform: String = "android", val appVersion: String)
-
-@Serializable
-data class IceServersResponse(val iceServers: List<IceServer>, val ttlSeconds: Long)
-
-@Serializable
-data class IceServer(val urls: List<String>, val username: String? = null, val credential: String? = null)
 
 // ---- Calls ----------------------------------------------------------------------------------
 
@@ -85,7 +73,6 @@ data class CallInfo(
     val lineId: String,
     val from: String,
     val to: String,
-    val displayName: String? = null,
     val state: CallState,
     val endReason: CallEndReason? = null,
     val startedAt: Long,
@@ -152,7 +139,8 @@ enum class MessageDirection {
 
 @Serializable
 enum class MessageStatus {
-    @SerialName("queued") QUEUED,
+    /** Only on this device: the backend has not accepted the message yet. Never on the wire. */
+    QUEUED,
     @SerialName("sent") SENT,
     @SerialName("delivered") DELIVERED,
     @SerialName("failed") FAILED,
@@ -163,51 +151,34 @@ enum class MessageStatus {
 @Serializable
 data class ChangesPage(
     val messages: List<Message> = emptyList(),
-    /** Includes the conversation of every message in the page. */
-    val conversations: List<Conversation> = emptyList(),
     /** Ended calls only. */
     val calls: List<CallInfo> = emptyList(),
-    val deletedMessageIds: List<String> = emptyList(),
     val cursor: String,
     val hasMore: Boolean,
-)
-
-/** [id] is `PhoneNumbers.conversationKey(lineId, participants)`. */
-@Serializable
-data class Conversation(
-    val id: String,
-    val lineId: String,
-    /** Remote participants (one for SMS, several for group MMS). */
-    val participants: List<String>,
-    val unreadCount: Int = 0,
 )
 
 @Serializable
 data class Message(
     val id: String,
-    val conversationId: String,
+    val lineId: String,
     val direction: MessageDirection,
     val from: String,
-    val to: List<String>,
+    /** The remote parties: one for SMS, several for group MMS. */
+    val participants: List<String>,
     val text: String? = null,
     val media: List<MediaRef> = emptyList(),
     val status: MessageStatus,
-    val errorCode: String? = null,
     val sentAt: Long,
 )
 
 @Serializable
-data class MediaRef(val id: String, val contentType: String, val sizeBytes: Long? = null, val fileName: String? = null)
+data class MediaRef(val id: String, val contentType: String, val fileName: String? = null)
 
 @Serializable
-data class SendMessageRequest(
-    val lineId: String,
-    val to: List<String>,
-    val text: String? = null,
-    val mediaIds: List<String> = emptyList(),
-    /** Id of the failed message this one is sent instead of. */
-    val replaces: String? = null,
-)
+data class SendMessageRequest(val lineId: String, val to: List<String>, val text: String? = null)
+
+/** A file sent along with a [SendMessageRequest]. */
+class MessageFile(val file: File, val contentType: String, val fileName: String?)
 
 // ---- Errors -----------------------------------------------------------------------------------
 
@@ -224,8 +195,6 @@ class BackendException(
     companion object {
         const val CALL_GONE = "call_gone"
         const val LINE_BUSY = "line_busy"
-        const val ALREADY_SENT = "already_sent"
-        const val CURSOR_EXPIRED = "cursor_expired"
         const val NOT_SUPPORTED = "not_supported"
         const val UNAUTHORIZED = "unauthorized"
         const val NETWORK = "network"

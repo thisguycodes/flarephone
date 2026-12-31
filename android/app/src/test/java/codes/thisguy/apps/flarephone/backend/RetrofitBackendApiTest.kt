@@ -1,22 +1,19 @@
 package codes.thisguy.apps.flarephone.backend
 
+import java.io.File
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import okio.Buffer
 import org.junit.After
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -26,25 +23,17 @@ import org.junit.Test
 
 class RetrofitBackendApiTest {
 
-    private class MemoryTokenStore : TokenStore {
-        override val token = MutableStateFlow<String?>("token-1")
-        override fun save(token: String) {
-            this.token.value = token
-        }
-
-        override fun clear() {
-            token.value = null
-        }
-    }
-
     private val server = MockWebServer()
-    private val tokens = MemoryTokenStore()
+    private val tokens = object : TokenStore {
+        override var token: String? = "token-1"
+    }
+    private var refusals = 0
     private lateinit var api: RetrofitBackendApi
 
     @Before
     fun setUp() {
         server.start()
-        api = RetrofitBackendApi.create(server.url("/v1").toString(), tokens)
+        api = RetrofitBackendApi.create(server.url("/v1").toString(), backendClient(tokens) { refusals++ })
     }
 
     @After
@@ -74,8 +63,7 @@ class RetrofitBackendApiTest {
     }
 
     private val accountJson =
-        """{"userId":"u","displayName":"Sam","lines":[{"id":"line-1","number":"+12025550100","countryIso":"US","label":"Personal",
-           "capabilities":{"voice":true,"sms":true,"mms":false}}]}"""
+        """{"userId":"u","displayName":"Sam","lines":[{"id":"line-1","number":"+12025550100","countryIso":"US","label":"Personal"}]}"""
     private val callJson =
         """{"callId":"call-1","direction":"outbound","lineId":"line-1","from":"+12025550100","to":"+12025550123",
            "state":"dialing","startedAt":42}"""
@@ -111,7 +99,7 @@ class RetrofitBackendApiTest {
         server.enqueue(noContent())
 
         assertEquals(CallState.DIALING, api.placeCall("call-1", PlaceCallRequest("line-1", "+12025550123")).state)
-        api.sendMessage("msg-1", SendMessageRequest("line-1", listOf("+12025550123"), "hi"))
+        api.sendMessage("msg-1", SendMessageRequest("line-1", listOf("+12025550123"), "hi"), emptyList())
 
         val call = take()
         assertEquals("PUT", call.method)
@@ -120,18 +108,18 @@ class RetrofitBackendApiTest {
         val message = take()
         assertEquals("PUT", message.method)
         assertEquals("/v1/messages/msg-1", message.url.encodedPath)
+        assertEquals("""{"lineId":"line-1","to":["+12025550123"],"text":"hi"}""", message.text())
     }
 
     @Test
     fun `paths, queries and empty responses`() = runBlocking {
-        repeat(4) { server.enqueue(noContent()) }
+        repeat(3) { server.enqueue(noContent()) }
         server.enqueue(json("""{"cursor":"c 1","hasMore":true}"""))
         server.enqueue(json("""{"cursor":"c 2","hasMore":false}"""))
         server.enqueue(json("""{"session":"publish","sdpAnswer":"v=0"}"""))
 
         api.hangupCall("call 1")
-        api.registerDevice("fid-1", DeviceRegistration(appVersion = "0.1.0"))
-        api.markRead("msg-9")
+        api.registerDevice("fid-1")
         api.logout()
         assertEquals("c 1", api.getChanges(null).cursor)
         assertEquals(false, api.getChanges("c 1").hasMore)
@@ -141,8 +129,6 @@ class RetrofitBackendApiTest {
         val register = take()
         assertEquals("PUT", register.method)
         assertEquals("/v1/devices/fid-1", register.url.encodedPath)
-        assertTrue(register.text().contains("\"platform\":\"android\""))
-        assertEquals("/v1/messages/msg-9/read", take().url.encodedPath)
         val logout = take()
         assertEquals("/v1/auth/logout", logout.url.encodedPath)
         assertEquals("Bearer token-1", logout.headers["Authorization"])
@@ -177,68 +163,52 @@ class RetrofitBackendApiTest {
     }
 
     @Test
-    fun `a 401 drops the token`() = runBlocking<Unit> {
+    fun `a 401 is reported, also on the event stream`() = runBlocking<Unit> {
         server.enqueue(json("""{"code":"unauthorized"}""", code = 401))
-
         expectError(401, BackendException.UNAUTHORIZED) { api.getAccount() }
+        assertEquals(1, refusals)
 
-        assertNull(tokens.token.value)
-        assertEquals(1, server.requestCount)
-    }
-
-    @Test
-    fun `a 401 on the event stream drops the token`() = runBlocking<Unit> {
         server.enqueue(json("""{"code":"unauthorized"}""", code = 401))
-
         expectError(401, BackendException.UNAUTHORIZED) { withTimeout(10_000) { api.callEvents("call-1").toList() } }
-
-        assertNull(tokens.token.value)
+        assertEquals(2, refusals)
+        assertEquals(2, server.requestCount)
     }
 
     @Test
-    fun `wrong credentials and other errors keep the token`() = runBlocking<Unit> {
+    fun `wrong credentials and other errors do not count as a refused token`() = runBlocking<Unit> {
         server.enqueue(json("""{"code":"unauthorized"}""", code = 401))
         expectError(401, BackendException.UNAUTHORIZED) { api.login(LoginRequest("sam", "wrong")) }
         for (status in listOf(400, 403, 404, 429, 500)) {
             server.enqueue(MockResponse.Builder().code(status).build())
             expectError(status, "http_$status") { api.getAccount() }
         }
-        assertEquals("token-1", tokens.token.value)
+        assertEquals(0, refusals)
     }
 
     @Test
-    fun `a late 401 does not end the session of the next user`() = runBlocking<Unit> {
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse {
-                tokens.save("token-2")
-                return MockResponse.Builder().code(401).build()
-            }
-        }
-
-        expectError(401, BackendException.UNAUTHORIZED) { api.getAccount() }
-
-        assertEquals("token-2", tokens.token.value)
-    }
-
-    @Test
-    fun `media is uploaded as multipart and downloaded as bytes`() = runBlocking {
+    fun `files travel with the message`() = runBlocking {
         val bytes = ByteArray(300) { (it % 251).toByte() }
-        server.enqueue(json("""{"id":"media-1","contentType":"image/png","sizeBytes":300,"fileName":"cat.png"}"""))
-        server.enqueue(MockResponse.Builder().addHeader("Content-Type", "image/png").body(Buffer().write(bytes)).build())
+        val file = File.createTempFile("cat", null).apply { writeBytes(bytes) }
+        server.enqueue(noContent())
 
-        val ref = api.uploadMedia(bytes, "image/png", "cat.png")
-        val downloaded = api.downloadMedia("media-1")
+        api.sendMessage("msg-1", SendMessageRequest("line-1", listOf("+12025550123")), listOf(MessageFile(file, "image/png", "cat.png")))
+        file.delete()
 
-        assertEquals(MediaRef("media-1", "image/png", 300, "cat.png"), ref)
-        assertArrayEquals(bytes, downloaded)
-        val upload = take()
-        assertEquals("/v1/media", upload.url.encodedPath)
-        assertTrue(upload.headers["Content-Type"]!!.startsWith("multipart/form-data"))
-        val body = upload.body!!
+        val request = take()
+        assertEquals("PUT", request.method)
+        assertEquals("/v1/messages/msg-1", request.url.encodedPath)
+        assertTrue(request.headers["Content-Type"]!!.startsWith("multipart/form-data"))
+        val body = request.body!!
+        assertTrue(body.utf8().contains("name=\"message\""))
+        assertTrue(body.utf8().contains("""{"lineId":"line-1","to":["+12025550123"]}"""))
         assertTrue(body.utf8().contains("name=\"file\"; filename=\"cat.png\""))
         assertTrue(body.utf8().contains("Content-Type: image/png"))
         assertTrue(body.indexOf(bytes) > 0)
-        assertEquals("/v1/media/media-1", take().url.encodedPath)
+    }
+
+    @Test
+    fun `media has an address at the backend`() {
+        assertEquals(server.url("/v1/media/media%2F1").toString(), api.mediaUrl("media/1"))
     }
 
     // ---- Call event WebSocket -----------------------------------------------------------------

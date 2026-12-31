@@ -84,7 +84,7 @@ class LoopbackRemotePeer(context: Context) {
         return pc.localDescription.description
     }
 
-    private fun newPeer(tag: String) = PeerSession(WebRtcRuntime.factory(appContext), emptyList(), tag)
+    private fun newPeer(tag: String) = PeerSession(WebRtcRuntime.factory(appContext), tag)
 
     private companion object {
         const val STREAM_ID = "loopback"

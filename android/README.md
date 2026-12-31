@@ -78,6 +78,9 @@ Sign in with any user name and password, then do the [calling setup](#calling-se
 
 Texts to any other number are delivered and get an automatic reply.
 
+Signing out erases the app's data, as "Clear storage" in the system settings does: the app closes, and
+the permissions have to be given again. The same happens when the backend refuses the token (`401`).
+
 Simulate an incoming call from Settings > Developer, or from adb, also when the app is not running:
 
 ```sh
@@ -169,9 +172,8 @@ app/                 The app, package codes.thisguy.apps.flarephone
                      hosts androidx.core.telecom), call notification (rings), setup check
                      (CallingSetup)
     media/           WebRTC engine (one PeerConnection per media session), loopback peer for the mock
-    push/            FCM service, push registration, sync job, notifications
-    messaging/       Message repository, WorkManager send queue, attachments
-    data/            Room database, change feed, session, call log, contact names, phone numbers
+    push/            FCM service, push registration, notifications, the job that sends and syncs
+    data/            Room database, messages, change feed, session, contact names, phone numbers
     ui/              Compose screens: login, calling setup, dial pad, recents, call,
                      conversations, settings
   src/mock/          FakeBackendApi, adb receiver for incoming calls, developer tools

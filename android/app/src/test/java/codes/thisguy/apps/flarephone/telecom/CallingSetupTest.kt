@@ -4,11 +4,8 @@ import android.Manifest
 import android.app.Application
 import android.content.Intent
 import android.telecom.TelecomManager
-import codes.thisguy.apps.flarephone.backend.Account
-import codes.thisguy.apps.flarephone.backend.Line
-import codes.thisguy.apps.flarephone.data.SessionRepository
+import codes.thisguy.apps.flarephone.data.FakeSession
 import codes.thisguy.apps.flarephone.data.SessionState
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -23,14 +20,7 @@ import org.robolectric.Shadows.shadowOf
 @RunWith(RobolectricTestRunner::class)
 class CallingSetupTest {
     private val app: Application = RuntimeEnvironment.getApplication()
-    private val session = object : SessionRepository {
-        override val state = MutableStateFlow<SessionState>(SessionState.LoggedIn(Account("u", "User", emptyList()), null))
-        override val selectedLine: Line? = null
-        override suspend fun login(username: String, password: String) = Unit
-        override suspend fun logout() = Unit
-        override suspend fun refreshAccount() = Unit
-        override suspend fun selectLine(lineId: String) = Unit
-    }
+    private val session = FakeSession()
 
     @Before
     fun allowEverything() {

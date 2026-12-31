@@ -12,15 +12,13 @@ import codes.thisguy.apps.flarephone.AppIntents
 import codes.thisguy.apps.flarephone.AppNotifications
 import codes.thisguy.apps.flarephone.backend.BackendApi
 import codes.thisguy.apps.flarephone.backend.PushPayload
-import codes.thisguy.apps.flarephone.data.CallLogRepository
+import codes.thisguy.apps.flarephone.data.CallDao
 import codes.thisguy.apps.flarephone.media.MediaEngineFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * [CallManager] backed by [CallController] (logic) and [CallService] (Telecom, notification,
@@ -31,7 +29,7 @@ class DefaultCallManager(
     appScope: CoroutineScope,
     backend: BackendApi,
     mediaEngineFactory: MediaEngineFactory,
-    callLog: CallLogRepository,
+    calls: CallDao,
     private val callingSetup: CallingSetup,
     notifications: AppNotifications,
 ) : CallManager, CallHost {
@@ -42,7 +40,7 @@ class DefaultCallManager(
         scope = CoroutineScope(appScope.coroutineContext + Dispatchers.Main.immediate),
         backend = backend,
         mediaEngineFactory = mediaEngineFactory,
-        callLog = callLog,
+        calls = calls,
         notifications = notifications,
         host = this,
     )
@@ -65,7 +63,10 @@ class DefaultCallManager(
         controller.placeCall(lineId, number.trim(), displayName)
     }
 
-    override fun onIncomingCallPush(push: PushPayload.IncomingCall) = onMain { controller.onIncomingCallPush(push) }
+    override fun onIncomingCallPush(push: PushPayload.IncomingCall, displayName: String?) = onMain {
+        controller.onIncomingCallPush(push, displayName)
+    }
+
     override fun answer(callId: String, source: AnswerSource) = onMain {
         if (controller.answer(callId)) Log.i(CALL_TAG, "answered from ${source.name.lowercase()}")
     }
@@ -79,11 +80,6 @@ class DefaultCallManager(
     override fun setCallScreenResumed(resumed: Boolean) = onMain {
         if (resumed) Log.i(CALL_TAG, "call screen resumed")
         callScreenResumed.value = resumed
-    }
-
-    override suspend fun endCall() = withContext(Dispatchers.Main.immediate) {
-        withTimeoutOrNull(END_CALL_TIMEOUT_MS) { controller.endCall() }
-        Unit
     }
 
     override fun isReady(): Boolean {
@@ -113,9 +109,5 @@ class DefaultCallManager(
 
     private fun onMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else mainHandler.post(block)
-    }
-
-    private companion object {
-        const val END_CALL_TIMEOUT_MS = 10_000L
     }
 }

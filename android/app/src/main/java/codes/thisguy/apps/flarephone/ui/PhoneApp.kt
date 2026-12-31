@@ -97,7 +97,7 @@ private val TABS = listOf(
 @Composable
 fun PhoneApp(destination: IntentDestination?, onDestinationHandled: () -> Unit) {
     val context = LocalContext.current
-    val mainViewModel = appViewModel { MainViewModel(it.session, it.messages, it.callManager, it.callingSetup, it.contactNames) }
+    val mainViewModel = appViewModel { MainViewModel(it.session, it.callManager, it.callingSetup, it.contactNames) }
     val session by mainViewModel.session.collectAsStateWithLifecycle()
     val prefs = remember { UiPrefs(context) }
     var setupSeen by remember { mutableStateOf(prefs.setupSeen) }
@@ -124,7 +124,7 @@ private fun MainScaffold(
     val resources by rememberUpdatedState(LocalResources.current)
     val navController = rememberNavController()
     val keypadViewModel = appViewModel { KeypadViewModel(it.session) }
-    val conversationsViewModel = appViewModel { ConversationsViewModel(it.messages, it.changeSync, it.contactNames) }
+    val conversationsViewModel = appViewModel { ConversationsViewModel(it.messages, it.contactNames) }
     val snackbar = remember { SnackbarHostState() }
     val activeCall by mainViewModel.activeCall.collectAsStateWithLifecycle()
     val conversations by conversationsViewModel.conversations.collectAsStateWithLifecycle()
@@ -161,7 +161,7 @@ private fun MainScaffold(
             }
             // An unknown call (e.g. app data cleared) still lands on the dial pad.
             is IntentDestination.CallBack -> {
-                val number = context.appContainer.callLog.findByTelecomId(destination.telecomId)?.remoteNumber.orEmpty()
+                val number = context.appContainer.calls.byTelecomId(destination.telecomId)?.remoteNumber.orEmpty()
                 keypadViewModel.dispatch(DialPadAction.Replace(number))
                 navController.navigateToTab(Routes.KEYPAD)
             }
@@ -220,7 +220,7 @@ private fun MainScaffold(
                 ),
             ) {
                 screen(Routes.KEYPAD) {
-                    KeypadScreen(keypadViewModel, onCall = { number -> mainViewModel.placeCall(number, null) })
+                    KeypadScreen(keypadViewModel, onCall = mainViewModel::placeCall)
                 }
                 screen(Routes.RECENTS) {
                     RecentsScreen(
@@ -264,7 +264,7 @@ private fun MainScaffold(
                         conversationId = conversationId,
                         draft = entry.arguments?.getString(Routes.ARG_DRAFT),
                         onBack = { navController.popBackStack() },
-                        onCall = { number -> mainViewModel.placeCall(number, null) },
+                        onCall = mainViewModel::placeCall,
                     )
                 }
             }

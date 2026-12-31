@@ -12,19 +12,17 @@ import codes.thisguy.apps.flarephone.backend.CallInfo
 import codes.thisguy.apps.flarephone.backend.CallState
 import codes.thisguy.apps.flarephone.backend.ChangesPage
 import codes.thisguy.apps.flarephone.backend.DeclineRequest
-import codes.thisguy.apps.flarephone.backend.DeviceRegistration
 import codes.thisguy.apps.flarephone.backend.DtmfRequest
-import codes.thisguy.apps.flarephone.backend.IceServer
-import codes.thisguy.apps.flarephone.backend.IceServersResponse
 import codes.thisguy.apps.flarephone.backend.LoginRequest
 import codes.thisguy.apps.flarephone.backend.LoginResponse
 import codes.thisguy.apps.flarephone.backend.MediaAnswerResponse
 import codes.thisguy.apps.flarephone.backend.MediaOfferRequest
-import codes.thisguy.apps.flarephone.backend.MediaRef
+import codes.thisguy.apps.flarephone.backend.MessageFile
 import codes.thisguy.apps.flarephone.backend.PlaceCallRequest
 import codes.thisguy.apps.flarephone.backend.RenegotiateRequest
 import codes.thisguy.apps.flarephone.backend.SendMessageRequest
-import codes.thisguy.apps.flarephone.data.CallLogRepository
+import codes.thisguy.apps.flarephone.data.CallDao
+import codes.thisguy.apps.flarephone.data.CallHistoryRow
 import codes.thisguy.apps.flarephone.data.CallRecord
 import codes.thisguy.apps.flarephone.media.MediaConnectionState
 import codes.thisguy.apps.flarephone.media.MediaEngine
@@ -32,7 +30,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 
@@ -77,11 +74,6 @@ class FakeBackend : BackendApi {
         streams.last().close(networkError())
     }
 
-    override suspend fun getIceServers(): IceServersResponse {
-        record("getIceServers")
-        return IceServersResponse(listOf(IceServer(listOf("stun:stun.example"))), 600)
-    }
-
     override suspend fun placeCall(callId: String, request: PlaceCallRequest): CallInfo {
         placeGate?.await()
         placedIds += callId
@@ -124,13 +116,10 @@ class FakeBackend : BackendApi {
     override suspend fun login(request: LoginRequest): LoginResponse = error("unused")
     override suspend fun logout() = error("unused")
     override suspend fun getAccount(): Account = error("unused")
-    override suspend fun registerDevice(installationId: String, registration: DeviceRegistration) = error("unused")
+    override suspend fun registerDevice(installationId: String) = error("unused")
     override suspend fun getChanges(since: String?): ChangesPage = error("unused")
-    override suspend fun sendMessage(messageId: String, request: SendMessageRequest) = error("unused")
-    override suspend fun markRead(messageId: String) = error("unused")
-    override suspend fun uploadMedia(bytes: ByteArray, contentType: String, fileName: String?): MediaRef =
-        error("unused")
-    override suspend fun downloadMedia(mediaId: String): ByteArray = error("unused")
+    override suspend fun sendMessage(messageId: String, request: SendMessageRequest, files: List<MessageFile>) = error("unused")
+    override fun mediaUrl(mediaId: String) = error("unused")
 }
 
 class FakeMedia : MediaEngine {
@@ -142,7 +131,7 @@ class FakeMedia : MediaEngine {
     var failOffer = false
     var failRemoteOffer = false
 
-    override suspend fun createPublishOffer(session: String, iceServers: List<IceServer>): String {
+    override suspend fun createPublishOffer(session: String): String {
         if (failOffer) throw IllegalStateException("no microphone")
         log += "createPublishOffer:$session"
         return "offer"
@@ -152,7 +141,7 @@ class FakeMedia : MediaEngine {
         log += "setPublishAnswer:$sdpAnswer"
     }
 
-    override suspend fun acceptRemoteOffer(session: String, sdpOffer: String, iceServers: List<IceServer>): String {
+    override suspend fun acceptRemoteOffer(session: String, sdpOffer: String): String {
         if (failRemoteOffer) throw IllegalStateException("bad offer")
         log += "acceptRemoteOffer:$session/$sdpOffer"
         return "answer-to-$sdpOffer"
@@ -208,14 +197,15 @@ class FakeCallScreen : CallScreenHost {
     }
 }
 
-class FakeCallLog : CallLogRepository {
+class FakeCallDao : CallDao {
     val records = mutableListOf<CallRecord>()
-    override val calls: Flow<List<CallRecord>> = emptyFlow()
-    override suspend fun upsert(record: CallRecord) {
-        records += record
-    }
-    override suspend fun findByTelecomId(telecomId: String) = records.firstOrNull { it.telecomId == telecomId }
+    override fun observeAll(): Flow<List<CallRecord>> = error("unused")
+    override suspend fun byTelecomId(telecomId: String): CallRecord? = error("unused")
     override suspend fun hasEnded(callId: String) = records.any { it.callId == callId && it.endedAt != null }
+    override suspend fun upsert(call: CallRecord) {
+        records += call
+    }
+    override suspend fun upsertHistory(calls: List<CallHistoryRow>) = error("unused")
 }
 
 class FakeNotifications : AppNotifications {
@@ -227,7 +217,6 @@ class FakeNotifications : AppNotifications {
     }
     override fun showMessages(conversationId: String, messages: List<MessageNotice>, group: Boolean) = Unit
     override fun cancelMessage(conversationId: String) = Unit
-    override fun cancelAll() = Unit
 }
 
 fun ended(reason: CallEndReason) = CallEvent.State(CallState.ENDED, reason)

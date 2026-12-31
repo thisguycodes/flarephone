@@ -1,7 +1,6 @@
 package codes.thisguy.apps.flarephone.backend
 
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.StateFlow
 
 /**
  * The complete app-facing backend contract (docs/backend-api.yaml). The server is not part of
@@ -16,8 +15,7 @@ interface BackendApi {
     /** Revokes the token and the push registration of this device. */
     suspend fun logout()
     suspend fun getAccount(): Account
-    suspend fun registerDevice(installationId: String, registration: DeviceRegistration)
-    suspend fun getIceServers(): IceServersResponse
+    suspend fun registerDevice(installationId: String)
 
     // Calls
     /** Creates the call under [callId], a new UUID. Repeating it returns the same call. */
@@ -43,17 +41,13 @@ interface BackendApi {
     // Change feed and messaging
     /** What changed after the cursor [since]; null starts from the beginning. */
     suspend fun getChanges(since: String?): ChangesPage
-    /** Sends under [messageId], a new UUID. Repeating it sends nothing. */
-    suspend fun sendMessage(messageId: String, request: SendMessageRequest)
-    /** Marks the conversation of [messageId] as read up to that message. */
-    suspend fun markRead(messageId: String)
-    suspend fun uploadMedia(bytes: ByteArray, contentType: String, fileName: String?): MediaRef
-    suspend fun downloadMedia(mediaId: String): ByteArray
+    /** Sends under [messageId], a new UUID. Repeating it only sends again if the message has failed. */
+    suspend fun sendMessage(messageId: String, request: SendMessageRequest, files: List<MessageFile>)
+    /** Where Coil loads an attachment from. */
+    fun mediaUrl(mediaId: String): String
 }
 
-/** The device token. Null when signed out. */
 interface TokenStore {
-    val token: StateFlow<String?>
-    fun save(token: String)
-    fun clear()
+    /** The device token. Null when signed out. */
+    var token: String?
 }

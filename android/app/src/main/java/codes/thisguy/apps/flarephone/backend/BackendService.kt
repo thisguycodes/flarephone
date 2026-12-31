@@ -1,13 +1,10 @@
 package codes.thisguy.apps.flarephone.backend
 
-import okhttp3.MultipartBody
-import okhttp3.ResponseBody
+import okhttp3.RequestBody
 import retrofit2.http.Body
 import retrofit2.http.GET
-import retrofit2.http.Multipart
 import retrofit2.http.POST
 import retrofit2.http.PUT
-import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
 
@@ -23,10 +20,7 @@ internal interface BackendService {
     suspend fun getAccount(): Account
 
     @PUT("devices/{installationId}")
-    suspend fun registerDevice(@Path("installationId") installationId: String, @Body registration: DeviceRegistration)
-
-    @GET("rtc/ice-servers")
-    suspend fun getIceServers(): IceServersResponse
+    suspend fun registerDevice(@Path("installationId") installationId: String)
 
     @PUT("calls/{callId}")
     suspend fun placeCall(@Path("callId") callId: String, @Body request: PlaceCallRequest): CallInfo
@@ -56,15 +50,5 @@ internal interface BackendService {
     suspend fun getChanges(@Query("since") since: String?): ChangesPage
 
     @PUT("messages/{messageId}")
-    suspend fun sendMessage(@Path("messageId") messageId: String, @Body request: SendMessageRequest)
-
-    @POST("messages/{messageId}/read")
-    suspend fun markRead(@Path("messageId") messageId: String)
-
-    @Multipart
-    @POST("media")
-    suspend fun uploadMedia(@Part file: MultipartBody.Part): MediaRef
-
-    @GET("media/{mediaId}")
-    suspend fun downloadMedia(@Path("mediaId") mediaId: String): ResponseBody
+    suspend fun sendMessage(@Path("messageId") messageId: String, @Body message: RequestBody)
 }
