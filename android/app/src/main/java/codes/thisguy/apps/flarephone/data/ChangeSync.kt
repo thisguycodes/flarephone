@@ -39,27 +39,33 @@ class ChangeSync(
     }
 
     /**
-     * Until the feed has been read to its end once, it brings old messages: those count as read, and
-     * nobody wants to be told about them.
+     * Until the feed has been read to its end once, it brings old messages and calls: they count as
+     * seen, and nobody wants to be told about them. A call that already has a row ended on this
+     * phone, which has announced it if it was missed.
      *
-     * Not cancellable: once the page is stored, no later sync would announce its messages.
+     * Not cancellable: once the page is stored, no later sync would announce what it brought.
      */
     private suspend fun apply(page: ChangesPage, news: Boolean) = withContext(NonCancellable) {
         val messages = db.messageDao()
-        val known = db.withTransaction {
+        val calls = page.calls.map { it.toRecord() }
+        val (known, knownCalls) = db.withTransaction {
             val known = messages.byIds(page.messages.map { it.id }).associateBy { it.id }
             messages.upsert(
                 page.messages.map {
                     it.toRecord(unread = known[it.id]?.unread ?: (news && it.direction == MessageDirection.INBOUND))
                 },
             )
-            db.callDao().upsertHistory(page.calls.map { it.toHistoryRow() })
+            val knownCalls = db.callDao().byIds(calls.map { it.callId }).associateBy { it.callId }
+            calls.forEach { db.callDao().upsert(it.copy(telecomId = knownCalls[it.callId]?.telecomId)) }
             db.syncStateDao().save(SyncState(page.cursor, caughtUp = news || !page.hasMore))
-            known
+            known to knownCalls
         }
         // The backend has these files now.
         known.values.flatMap { it.attachments }.mapNotNull { it.localPath }.forEach { File(it).delete() }
-        if (news) announce(page.messages.filter { it.id !in known && it.direction == MessageDirection.INBOUND })
+        if (!news) return@withContext
+        announce(page.messages.filter { it.id !in known && it.direction == MessageDirection.INBOUND })
+        calls.filter { it.missed && it.callId !in knownCalls }
+            .forEach { notifications.showMissedCall(it, contactNames.nameFor(it.remoteNumber)) }
     }
 
     private suspend fun announce(messages: List<Message>) = messages.groupBy { it.conversation }.forEach { (thread, new) ->
@@ -79,8 +85,9 @@ private fun Message.toRecord(unread: Boolean) = MessageRecord(
     status, sentAt, unread,
 )
 
-private fun CallInfo.toHistoryRow() = CallHistoryRow(
+private fun CallInfo.toRecord() = CallRecord(
     callId = callId,
+    telecomId = null,
     lineId = lineId,
     direction = direction,
     remoteNumber = if (direction == CallDirection.INBOUND) from else to,

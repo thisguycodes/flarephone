@@ -15,8 +15,8 @@ concurrency:
 
 jobs:
   # Pull requests check the debug build; main checks the build that is then published. The parts run
-  # side by side. Everything is checked on the mock flavor; prod differs from it by two small files
-  # and only has to compile.
+  # side by side. Everything is checked on the mock flavor; prod differs from it by three small
+  # files and only has to compile, with any client id for the Google sign-in.
   app:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
@@ -28,9 +28,9 @@ jobs:
           - { name: Unit tests, tasks: 'testMock#UnitTest' }
           - { name: Lint, tasks: 'lintMock#' }
           - { name: Build, tasks: 'bundleMock#' }
-          - { name: Compile prod, tasks: 'compileProd#Kotlin' }
+          - { name: Compile prod, tasks: 'compileProd#Kotlin -PgoogleClientId=ci' }
     env:
-      TYPE: ${{ github.ref == 'refs/heads/main' && 'internal' || 'debug' }}
+      TYPE: ${{ github.ref == 'refs/heads/main' && 'release' || 'debug' }}
       TASKS: ${{ matrix.tasks }}
     defaults:
       run:
@@ -53,7 +53,7 @@ jobs:
         if: matrix.name == 'Build' && github.ref == 'refs/heads/main'
         with:
           name: unsigned
-          path: android/app/build/outputs/bundle/mockInternal/app-mock-internal.aab
+          path: android/app/build/outputs/bundle/mockRelease/app-mock-release.aab
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: failure()
@@ -69,7 +69,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: npx --yes @redocly/cli@2.98.0 lint docs/backend-api.yaml
 
-  # Setup and first upload: android/docs/PUBLISHING.md
+  # Secrets and variables: android/README.md, "Publishing"
   publish:
     name: Publish to the Workspace
     needs: [app, contract]
@@ -79,7 +79,7 @@ jobs:
     permissions:
       id-token: write
     env:
-      BUNDLE: app-mock-internal.aab
+      BUNDLE: app-mock-release.aab
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -89,8 +89,8 @@ jobs:
           UPLOAD_KEYSTORE: ${{ secrets.UPLOAD_KEYSTORE }}
           UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.UPLOAD_KEYSTORE_PASSWORD }}
         run: |
-          : "${UPLOAD_KEYSTORE:?secret is not set, see android/docs/PUBLISHING.md}"
-          : "${UPLOAD_KEYSTORE_PASSWORD:?secret is not set, see android/docs/PUBLISHING.md}"
+          : "${UPLOAD_KEYSTORE:?secret is not set, see android/README.md}"
+          : "${UPLOAD_KEYSTORE_PASSWORD:?secret is not set, see android/README.md}"
           base64 -d <<< "$UPLOAD_KEYSTORE" > "$RUNNER_TEMP/upload.p12"
           jarsigner -keystore "$RUNNER_TEMP/upload.p12" -storepass:env UPLOAD_KEYSTORE_PASSWORD "$BUNDLE" upload
       - uses: actions/upload-artifact@v7
@@ -102,7 +102,6 @@ jobs:
         with:
           workload_identity_provider: ${{ vars.PLAY_IDENTITY_PROVIDER }}
           service_account: ${{ vars.PLAY_SERVICE_ACCOUNT }}
-      # Fails until the app exists in Google Play; the bundle for that first upload is kept above.
       - uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
         with:
           serviceAccountJson: ${{ steps.auth.outputs.credentials_file_path }}

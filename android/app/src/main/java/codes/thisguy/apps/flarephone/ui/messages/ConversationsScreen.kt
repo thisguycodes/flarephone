@@ -47,7 +47,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import codes.thisguy.apps.flarephone.R
 import codes.thisguy.apps.flarephone.data.ConversationItem
 import codes.thisguy.apps.flarephone.ui.common.Formatters
-import codes.thisguy.apps.flarephone.ui.common.RefreshBox
 import codes.thisguy.apps.flarephone.ui.common.appViewModel
 import codes.thisguy.apps.flarephone.ui.common.rememberPhonePicker
 
@@ -56,7 +55,6 @@ import codes.thisguy.apps.flarephone.ui.common.rememberPhonePicker
 fun ConversationsScreen(
     onOpen: (conversationId: String) -> Unit,
     onNewMessage: () -> Unit,
-    onNotice: (Int) -> Unit,
 ) {
     val viewModel = appViewModel { ConversationsViewModel(it.messages, it.contactNames) }
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
@@ -69,17 +67,15 @@ fun ConversationsScreen(
             }
         },
     ) { padding ->
-        RefreshBox(onNotice, Modifier.fillMaxSize().padding(padding)) {
+        Box(Modifier.fillMaxSize().padding(padding)) {
             val list = conversations
             when {
                 list == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                list.isEmpty() -> LazyColumn(Modifier.fillMaxSize()) {
-                    item {
-                        Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(stringResource(R.string.messages_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
+                list.isEmpty() -> Text(
+                    stringResource(R.string.messages_empty),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.Center),
+                )
                 else -> LazyColumn(Modifier.fillMaxSize()) {
                     items(list, key = { it.item.id }) { row ->
                         ConversationListItem(row.title, row.item, onClick = { onOpen(row.item.id) })

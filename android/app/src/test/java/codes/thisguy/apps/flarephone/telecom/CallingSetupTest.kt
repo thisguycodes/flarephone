@@ -28,23 +28,19 @@ class CallingSetupTest {
     }
 
     @Test
-    fun `ready with every step done`() {
-        val setup = CallingSetup(app, session)
-        assertEquals(SetupStatus(microphone = true, notifications = true), setup.status.value)
-        assertTrue(setup.isReady())
+    fun `ready with every permission`() {
+        assertTrue(CallingSetup(app, session).isReady())
     }
 
     @Test
-    fun `each missing step closes the gate, also when it is taken away later`() {
+    fun `each missing permission closes the gate, also when it is taken away later`() {
         val setup = CallingSetup(app, session)
         shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
         assertFalse(setup.isReady())
-        assertFalse(setup.status.value.microphone)
 
         allowEverything()
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         assertFalse(setup.isReady())
-        assertFalse(setup.status.value.notifications)
 
         allowEverything()
         assertTrue(setup.isReady())

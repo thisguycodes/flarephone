@@ -21,7 +21,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // A recreated activity gets its original intent again; only route it the first time.
-        // A destination that was not routed yet (login or setup was in front) is carried
+        // A destination that was not routed yet (the login was in front) is carried
         // over a configuration change or process death instead.
         pendingDestination = if (savedInstanceState == null) {
             IntentRouter.parse(intent)
@@ -42,8 +42,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // The user may come back from granting a permission or from editing a contact.
-        appContainer.callingSetup.refresh()
+        // The user may come back from allowing access to the contacts or from editing one.
         appContainer.contactNames.refresh()
     }
 

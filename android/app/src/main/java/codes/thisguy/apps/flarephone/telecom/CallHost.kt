@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.first
 
 /** What a call needs from Android. */
 interface CallHost {
-    /** Whether calling setup is complete; without it no call is placed or taken. */
+    /** See [CallingSetup.isReady]; otherwise no call is placed or taken. */
     fun isReady(): Boolean
 
     /** Starts the foreground call service. False if the system refuses (background start). */
@@ -39,7 +39,7 @@ class AndroidCallHost(private val context: Context, private val callingSetup: Ca
 
     override fun isReady(): Boolean {
         val ready = callingSetup.isReady()
-        if (!ready) Log.w(CALL_TAG, "calling setup incomplete")
+        if (!ready) Log.w(CALL_TAG, "signed out, or a permission is missing")
         return ready
     }
 

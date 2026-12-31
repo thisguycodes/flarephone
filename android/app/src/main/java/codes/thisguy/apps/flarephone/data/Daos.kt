@@ -14,15 +14,11 @@ interface CallDao {
     @Query("SELECT * FROM calls WHERE telecomId = :telecomId LIMIT 1")
     suspend fun byTelecomId(telecomId: String): CallRecord?
 
-    @Query("SELECT EXISTS(SELECT 1 FROM calls WHERE callId = :callId AND endedAt IS NOT NULL)")
-    suspend fun hasEnded(callId: String): Boolean
+    @Query("SELECT * FROM calls WHERE callId IN (:ids)")
+    suspend fun byIds(ids: List<String>): List<CallRecord>
 
     @Upsert
     suspend fun upsert(call: CallRecord)
-
-    /** Leaves the columns only this device knows as they are. */
-    @Upsert(entity = CallRecord::class)
-    suspend fun upsertHistory(calls: List<CallHistoryRow>)
 }
 
 @Dao

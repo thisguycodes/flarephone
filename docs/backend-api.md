@@ -213,8 +213,8 @@ The mapping is **[inferred]**; the reasons are **[CF-doc]**
 
 ### 3.4 Messages
 
-Inbound: provider webhook, verify the signature, store the message and its media, push `message`. Outbound:
-`PUT /messages/{messageId}`, provider API, then a `message` push for each status callback. The app reads the
+Inbound: provider webhook, verify the signature, store the message and its media, push `changes`. Outbound:
+`PUT /messages/{messageId}`, provider API, then a `changes` push for each status callback. The app reads the
 result from `/changes` both times.
 
 - Taking the sequence number of the feed under a lock on the user's row makes the numbers visible in order.
@@ -245,7 +245,7 @@ One-time setup, outside the app-facing API **[CF-doc]**:
 
 | App-facing operation | Backend action at Cloudflare / provider | Status |
 |---|---|---|
-| `login`, `logout`, `getAccount`, `registerDevice` | None. Backend's own user, line and device store. | n/a |
+| `login`, `logout`, `getAccount`, `registerDevice` | None. Google's public keys verify the ID token of `login`; the rest is the backend's own user, line and device store. | n/a |
 | FCM `incoming_call` | Triggered by webhook `sip.incoming_call`; `GET /sip/calls/{callId}` for `sipFrom` / `sipTo`; map `sipTo` or `destination` to a user and line. | **[CF-doc]** for the calls, **[inferred]** for the push |
 | `placeCall` and `answerCall`, first step | Create an SFU session and publish the app's offer as a local audio track; keep `sessionId` and `trackName`. The receive-a-call page says to publish the mic as a local track and save both; the exact request is in the general SFU API reference. | **[CF-doc]** |
 | `answerCall`, second step | `POST /sip/calls/{callId}/accept` with `{initialMixConfig:{inputs:[{sessionId, trackName}]}}`. A conflicting earlier decision returns `409`, which maps to `409 call_gone`. | **[CF-doc]** |
@@ -319,6 +319,8 @@ Consequences for the contract:
   P-Asserted-Identity or STIR/SHAKEN data is documented, so `from` in this API
   is only as trustworthy as the provider's headers and the backend's own lookup. **[CF-doc]**
   for the absence.
+- **Sign-in** is only with Google. The checks of the ID token are in the YAML; the client id in `aud` is
+  public, so the list of allowed users is what keeps strangers out.
 - **App token**: one opaque token per device, revocable on its own; store only a hash of it.
 - **Push key**: the backend needs `pushKey` itself to encrypt, so it is stored like the other secrets, and
   deleted with the token.

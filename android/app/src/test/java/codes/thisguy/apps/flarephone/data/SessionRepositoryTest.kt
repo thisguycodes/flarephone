@@ -19,8 +19,9 @@ class SessionRepositoryTest {
     private val backend = FakeBackend()
     private val tokens = PrefsTokenStore(context)
     private var cleared = 0
+    private var forgotten = 0
 
-    private fun repository() = DefaultSessionRepository(context, backend, tokens) { cleared++ }
+    private fun repository() = DefaultSessionRepository(context, backend, tokens, { forgotten++ }) { cleared++ }
 
     private val SessionRepository.loggedIn get() = state.value as SessionState.LoggedIn
 
@@ -29,7 +30,7 @@ class SessionRepositoryTest {
         val repository = repository()
         assertEquals(SessionState.LoggedOut, repository.state.value)
 
-        repository.login("alice", "secret")
+        repository.login("id-token")
 
         assertEquals("line1", repository.loggedIn.line?.id)
         assertEquals(LoginResponse("token", "key"), tokens.login)
@@ -39,9 +40,9 @@ class SessionRepositoryTest {
     fun `failed login stays logged out, also when only the account is missing`() = runBlocking {
         val repository = repository()
         backend.accountError = FakeBackend.networkError()
-        for (password in listOf("wrong", "secret")) {
+        for (idToken in listOf("other", "id-token")) {
             try {
-                repository.login("alice", password)
+                repository.login(idToken)
                 fail("expected BackendException")
             } catch (e: BackendException) {
                 assertEquals(SessionState.LoggedOut, repository.state.value)
@@ -53,7 +54,7 @@ class SessionRepositoryTest {
     @Test
     fun `account and selected line survive a restart`() = runBlocking {
         val first = repository()
-        first.login("alice", "secret")
+        first.login("id-token")
         first.selectLine("line2")
 
         val second = repository()
@@ -65,7 +66,7 @@ class SessionRepositoryTest {
     @Test
     fun `the backend decides which lines there are`() = runBlocking {
         val repository = repository()
-        repository.login("alice", "secret")
+        repository.login("id-token")
         repository.selectLine("line2")
         val lines = backend.account.lines
 
@@ -86,7 +87,7 @@ class SessionRepositoryTest {
     @Test
     fun `logout tells the backend, then erases the app's data, also when the backend cannot be reached`() = runBlocking {
         val repository = repository()
-        repository.login("alice", "secret")
+        repository.login("id-token")
         backend.onLogout = {
             // A push or dial request arriving now finds nobody signed in, and the token is still there.
             assertEquals(SessionState.LoggedOut, repository.state.value)
@@ -98,6 +99,7 @@ class SessionRepositoryTest {
         repository.logout()
 
         assertEquals(1, backend.logouts)
+        assertEquals(1, forgotten)
         assertEquals(1, cleared)
 
         // A sync that was under way does not sign the user in again.
@@ -107,7 +109,7 @@ class SessionRepositoryTest {
 
     @Test
     fun `an account this version cannot read is erased with everything else`() = runBlocking {
-        repository().login("alice", "secret")
+        repository().login("id-token")
         context.getSharedPreferences("session", Context.MODE_PRIVATE).edit().putString("account_json", "{}").commit()
 
         assertEquals(SessionState.LoggedOut, repository().state.value)
@@ -116,7 +118,7 @@ class SessionRepositoryTest {
 
     @Test
     fun `a sign-in without a push key is erased, since it could never ring`() = runBlocking {
-        repository().login("alice", "secret")
+        repository().login("id-token")
         context.getSharedPreferences("backend_token", Context.MODE_PRIVATE).edit().remove("push_key").commit()
 
         assertEquals(SessionState.LoggedOut, repository().state.value)

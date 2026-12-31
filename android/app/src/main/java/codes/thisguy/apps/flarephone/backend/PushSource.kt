@@ -10,9 +10,3 @@ interface PushSource {
     /** Encrypted, as in the data key [PushPayload.DATA_KEY] of an FCM message. */
     val pushes: Flow<String>
 }
-
-/** Optionally implemented by a [BackendApi] that can script an inbound call (mock flavor only). */
-interface IncomingCallSimulator {
-    /** Makes [from] call the first line; returns the new call id. */
-    fun simulateIncomingCall(from: String = "+12025550123"): String
-}

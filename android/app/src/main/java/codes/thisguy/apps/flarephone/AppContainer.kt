@@ -6,6 +6,7 @@ import android.content.Context
 import android.util.Log
 import codes.thisguy.apps.flarephone.backend.BackendApi
 import codes.thisguy.apps.flarephone.backend.BackendModule
+import codes.thisguy.apps.flarephone.backend.GoogleAccount
 import codes.thisguy.apps.flarephone.backend.PrefsTokenStore
 import codes.thisguy.apps.flarephone.backend.PushSource
 import codes.thisguy.apps.flarephone.backend.backendClient
@@ -52,7 +53,9 @@ class AppContainer(app: Application) {
     val calls: CallDao = db.callDao()
     val notifications: AppNotifications = DefaultAppNotifications(app)
     val contactNames: ContactNames = SystemContactNames(app)
-    val session: SessionRepository = DefaultSessionRepository(app, backend, tokenStore) { clearAppData(app) }
+    val session: SessionRepository = DefaultSessionRepository(
+        app, backend, tokenStore, forgetGoogleAccount = { GoogleAccount.forget(app) }, clearAppData = { clearAppData(app) },
+    )
     private val requestSync: () -> Unit = { SyncWorker.enqueue(app) }
     val messages = MessageRepository(app, db, backend, notifications, appScope, requestSync)
     val changeSync = ChangeSync(db, backend, session, notifications, contactNames, onComplete = { SyncWorker.scheduleNext(app) })

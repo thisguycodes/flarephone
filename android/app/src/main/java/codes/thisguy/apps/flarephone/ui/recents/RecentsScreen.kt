@@ -29,9 +29,7 @@ import codes.thisguy.apps.flarephone.R
 import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.data.CallRecord
 import codes.thisguy.apps.flarephone.data.PhoneNumbers
-import codes.thisguy.apps.flarephone.ui.common.ContactNamesPrompt
 import codes.thisguy.apps.flarephone.ui.common.Formatters
-import codes.thisguy.apps.flarephone.ui.common.RefreshBox
 import codes.thisguy.apps.flarephone.ui.common.appViewModel
 import codes.thisguy.apps.flarephone.ui.common.callerName
 
@@ -40,25 +38,21 @@ import codes.thisguy.apps.flarephone.ui.common.callerName
 fun RecentsScreen(
     onCall: (number: String) -> Unit,
     onMessage: (number: String) -> Unit,
-    onNotice: (Int) -> Unit,
 ) {
     val viewModel = appViewModel { RecentsViewModel(it.calls, it.contactNames) }
     val calls by viewModel.calls.collectAsStateWithLifecycle()
 
     Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.tab_recents)) }) }) { padding ->
-        RefreshBox(onNotice, Modifier.fillMaxSize().padding(padding)) {
+        Box(Modifier.fillMaxSize().padding(padding)) {
             val list = calls
             when {
                 list == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                list.isEmpty() -> LazyColumn(Modifier.fillMaxSize()) {
-                    item {
-                        Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(stringResource(R.string.recents_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
+                list.isEmpty() -> Text(
+                    stringResource(R.string.recents_empty),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.Center),
+                )
                 else -> LazyColumn(Modifier.fillMaxSize()) {
-                    item { ContactNamesPrompt() }
                     items(list, key = { it.record.callId }) { (record, name) ->
                         CallRow(record, name, onCall = { onCall(record.remoteNumber) }, onMessage = { onMessage(record.remoteNumber) })
                     }

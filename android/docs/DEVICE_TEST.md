@@ -46,33 +46,28 @@ within 5 s.
 
 Result legend: P pass, F fail (link an issue), N/A.
 
-## 1. Calling setup
+## 1. Sign-in and permissions
 
 | # | Steps | Expected |
 |---|---|---|
-| 1.1 | Fresh install, sign in | The setup checklist shows two steps: notifications and microphone. No SMS, phone or contacts permission prompt |
-| 1.2 | Do each step | One system prompt per step; the step shows as done after returning to the app |
-| 1.3 | Leave one step open, try to place a call from the dial pad, recents and a conversation | No call; the app leads to the checklist |
-| 1.4 | Leave one step open, send the adb call of section 2 | No ringing. The call is declined; one missed-call notification (none is visible while notifications are off) and a missed entry in recents |
-| 1.5 | Take one of the two away in the system settings after setup, repeat 1.3 and 1.4 | Same |
-| 1.6 | Refuse a permission until Android stops asking, tap the step again | The app's system settings page opens |
-| 1.7 | Open Recents with at least one call in it, tap Allow on the contacts line | The contacts permission is asked for here only, and the line does not come back. Allowed: names replace numbers in recents, conversations, calls and notifications. Refused: numbers are shown, everything else works |
-| 1.8 | Default apps settings; calling accounts of the stock Phone app | Flarephone is not offered as Phone app or SMS app, and is not listed as a calling account |
-| 1.9 | Install mock and prod side by side | Separate data |
-| 1.10 | Turn off full-screen notifications for the app in the system settings, lock the phone, send the adb call of section 2 | The call rings as a notification with Answer and Decline; Answer works after unlocking. Outgoing calls are not affected |
-| 1.11 | Contact button on the dial pad and in the new-message dialog, without the contacts permission | The system's contact picker opens; the chosen number is filled in |
+| 1.1 | Fresh install, sign in | One system prompt after the other: microphone, notifications, contacts. No SMS or phone permission |
+| 1.2 | Refuse the microphone or notifications, then place a call from the dial pad, recents and a conversation | No call; a message with a button that opens the app's page in the system settings. Allowed there, the call works |
+| 1.3 | As 1.2, then send the adb call of section 2 | No ringing. The call is declined; one missed-call notification (none is visible while notifications are off) and a missed entry in recents |
+| 1.4 | Open the app again after refusing once, then after refusing twice | Asked again; then not any more |
+| 1.5 | Contacts allowed, then refused | Names replace numbers in recents, conversations, calls and notifications; refused, numbers are shown and everything else works |
+| 1.6 | Default apps settings; calling accounts of the stock Phone app | Flarephone is not offered as Phone app or SMS app, and is not listed as a calling account |
+| 1.7 | Turn off full-screen notifications for the app in the system settings, lock the phone, send the adb call of section 2 | The call rings as a notification with Answer and Decline; Answer works after unlocking. Outgoing calls are not affected |
+| 1.8 | Contact button on the dial pad and in the new-message dialog, without the contacts permission | The system's contact picker opens; the chosen number is filled in |
+| 1.9 | **prod: sign in with Google**, on a debug build and on an install from Google Play | Google's account picker opens; after the choice the app is signed in |
+| 1.10 | prod: close the account picker; choose an account that the backend does not allow; airplane mode | Nothing happens; "can't use Flarephone"; a connection message |
+| 1.11 | prod: sign out, open the app, sign in | The picker offers every account again |
+| 1.12 | prod: sign in on a phone without a Google account | Record what Google offers |
+| 1.13 | The sign-in screen in light and dark mode | The button matches the mode and is readable |
 
 ## 2. Mock flavor walkthrough
 
-Build and install `mockDebug`, sign in with anything, do the calling setup. No network needed.
-
-| Number | Behaviour |
-|---|---|
-| any other valid number | far end answers after about 3 s |
-| `+12025550101` | answers; about 5 s after you hang up it calls you back |
-| `+12025550102` | busy after about 1.5 s |
-| `+12025550103` | never answers; the call times out after 30 s |
-| `+12025550104` (texted) | message fails |
+Install `mockDebug`, sign in, allow everything. No network needed. The scripted numbers are in the
+[README](../README.md#mock).
 
 Incoming call from adb:
 
@@ -129,10 +124,10 @@ If the service is still refused, record it and check those rows with prod and a 
 | 2.31 | Phone locked with a PIN, another app over the lock screen (camera, navigation). Send the adb call: (a) tap Answer on the notification, (b) tap the notification, then Answer on the screen | (a) As 2.30. (b) The call screen opens and answers without the PIN |
 | 2.32 | Press a volume key while it rings, with the app in the background, on the call screen and on the lock screen; then the power key | The volume key silences the ring; the call can still be answered. Known limit: the power key does not silence it |
 | 2.33 | **Mute for a minute, unmute; hold for a minute, resume** | Loopback audio returns each time. The mock cannot show whether silence is sent meanwhile; that is row 6.7 |
-| 2.34 | Dial `*67#`, then `555-0100` | "That isn't a valid phone number"; no call |
 | 2.35 | Send two messages in one conversation, the first with airplane mode on, then off | They arrive in order. A message that fails does not hold up the next one |
+| 2.36 | During a call, send the adb call | Nothing rings; one missed-call notification, learned from the change feed |
 
-The mock sends no push for a second incoming call while one is up; that case is row 4.10.
+The mock sends no call push while a call is up; that case is row 4.10.
 
 ## 3. Outgoing calls (prod)
 
@@ -143,11 +138,9 @@ The mock sends no push for a second incoming call while one is up; that case is 
 | 3.3 | Hang up before the callee answers | The callee's phone stops ringing |
 | 3.4 | Backend unreachable | The call fails after a few attempts and is not left dialing; the callee is not called once the backend is back |
 | 3.5 | Open a `tel:` link in a browser (`ACTION_VIEW`); then an app that uses `ACTION_DIAL` | The first can offer Flarephone: the dial pad opens filled in, nothing is dialled automatically. The second goes to the default Phone app |
-| 3.6 | Dial in the stock Phone app | An ordinary SIM call; Flarephone is not involved |
 | 3.7 | Dial a national number, and one on a line from another country | Read in the numbering plan of the line, not of the phone |
 | 3.8 | 10-minute call with the screen off | Continuous audio both ways |
 | 3.9 | Press Home during ringback | Ringback continues; after the answer the callee hears you |
-| 3.10 | Dial `*98`, and a number with `*67` in front | No call; no other number is dialled |
 
 Do not dial emergency numbers, also not to check what the app does with them. It opens the phone's own
 dialer with the number filled in; a unit test covers that.
@@ -168,11 +161,11 @@ Call the provider number from a second phone. Run 4.1 to 4.3 with the app (a) in
 | 4.6 | The caller hangs up after 5 s | Ringing stops within about 2 s; one missed-call notification |
 | 4.7 | The caller hangs up as you answer | The call ends; it does not stay connecting |
 | 4.8 | Answer at second 28 | Connects or ends; never an active call without audio |
-| 4.9 | Phone offline for a minute while called | No ringing when it comes back; the call is in recents after the next sync |
+| 4.9 | Phone offline for a minute while called | No ringing when it comes back; one missed-call notification with the time of the call, within an hour at most, and the call is in recents |
 | 4.10 | Second incoming call during a call of this app | The caller gets busy; one missed-call notification |
 | 4.11 | Push delivered with normal priority, app in the background | No crash. If Android refuses the service, the call is declined with one missed-call notification |
 | 4.12 | Two devices on one account, answer on one | The other stops ringing, without a missed-call notification |
-| 4.13 | Two devices, setup incomplete on one | Record whether that device's decline also stops the other |
+| 4.13 | Two devices, permissions missing on one | Record whether that device's decline also stops the other |
 | 4.14 | Withheld caller ID | Shown as unknown caller |
 | 4.15 | Do Not Disturb with calls allowed and not allowed; battery saver | No ringing when Do Not Disturb filters calls. Record the rest |
 | 4.16 | Do Not Disturb with calls allowed from starred contacts only: a call from a starred contact, then one from an unknown number | The first rings, the second does not |
@@ -264,18 +257,16 @@ No SMS permission is requested and the system SMS app is not involved in any of 
 | 10.11 | all | Open an `sms:` link in a browser (`ACTION_VIEW`); then an app that uses `ACTION_SENDTO` | The first can offer the app next to the system SMS app; the second goes to the default SMS app. In this app the composer opens with the recipient (and body) filled; nothing is sent automatically. Record chooser behaviour per OEM |
 | 10.12 | prod | Receive a text during an active call | Notification arrives; call audio is unaffected |
 | 10.13 | prod | Two devices on one account: read a thread on one | Known limit: the other keeps its unread count and notification |
-| 10.14 | all | Check the system SMS app | None of the app's messages appear there, and SIM texts do not appear in this app |
-| 10.15 | prod | Airplane mode on, read a thread with unread messages, airplane mode off | The badge stays cleared |
 | 10.15 | prod | Receive three texts in one conversation without opening it | One notification that lists all three |
-| 10.16 | both | New message to a valid and an invalid number | "That isn't a valid phone number"; nothing is sent to either |
 | 10.17 | both | Send a text, then `adb shell dumpsys jobscheduler codes.thisguy.apps.flarephone.mock` (or the prod id) | The job of `hourly-sync` is due an hour after the last sync; opening the app moves it |
+| 10.18 | prod | Block FCM (its hosts), receive a text and miss a call, then wait an hour, or open the app | Each is announced once, as if it had been pushed |
 
 ## 11. Build variants
 
 | # | Steps | Expected |
 |---|---|---|
 | 11.1 | Build `mockDebug` without `app/google-services.json` | Builds with a warning and runs; no Firebase crash at start; push registration skipped |
-| 11.2 | Build `prodDebug` without `google-services.json` | Builds and runs; outgoing calls and manual sync work; incoming calls and message pushes do not arrive (documented limitation) |
+| 11.2 | Build `prodDebug` without `google-services.json` | Builds and runs; outgoing calls work; the phone does not ring, and messages come in when the app is opened |
 | 11.3 | **Build `prodDebug` with `google-services.json`** | After login the backend receives `PUT /devices/{installationId}`, and a push sent to that id (`fid`) arrives. After a sign-out and a new login the id is another one |
 | 11.4 | As 11.3, but sign in while Google Play services cannot reach FCM (for example with its hosts blocked), then unblock | The registration is repeated and reaches the backend without another sign-in |
 

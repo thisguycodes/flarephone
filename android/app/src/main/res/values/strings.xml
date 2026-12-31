@@ -15,7 +15,7 @@
     <string name="error_invalid_number">That isn\'t a valid phone number.</string>
     <string name="error_no_contacts_app">This phone has no contacts app.</string>
     <string name="error_no_line">Your account has no phone number to call or text from.</string>
-    <string name="error_sync">Couldn\'t refresh. Check your connection.</string>
+    <string name="error_permissions">Calls need the microphone and notifications.</string>
 
     <!-- Tabs -->
     <string name="tab_keypad">Keypad</string>
@@ -24,29 +24,9 @@
     <string name="tab_settings">Settings</string>
 
     <!-- Login -->
-    <string name="login_title">Sign in</string>
-    <string name="login_mock_hint">Demo build: any username and password work.</string>
-    <string name="login_username">Username</string>
-    <string name="login_password">Password</string>
-    <string name="login_show_password">Show password</string>
-    <string name="login_hide_password">Hide password</string>
-    <string name="login_sign_in">Sign in</string>
-    <string name="login_error_credentials">Wrong username or password.</string>
+    <string name="login_google">Sign in with Google</string>
     <string name="login_error_network">Can\'t reach the server. Check your connection.</string>
-
-    <!-- Setup checklist -->
-    <string name="setup_title">Calling setup</string>
-    <string name="setup_intro">Finish these steps to make and receive calls. Until then, incoming calls are declined and shown as missed.</string>
-    <string name="setup_granted">Allowed</string>
-    <string name="setup_missing">Not allowed</string>
-    <string name="setup_notifications_title">Notifications</string>
-    <string name="setup_notifications_reason">Shows incoming calls, calls in progress, calls you missed and new messages.</string>
-    <string name="setup_notifications_allow">Allow notifications</string>
-    <string name="setup_microphone_title">Microphone</string>
-    <string name="setup_microphone_reason">Lets the other person hear you.</string>
-    <string name="setup_microphone_allow">Allow microphone</string>
-    <string name="setup_done">Done</string>
-    <string name="setup_later">Not now</string>
+    <string name="login_error_not_allowed">This Google account can\'t use Flarephone. Try another one.</string>
 
     <!-- Keypad -->
     <string name="dialpad_star">Star</string>
@@ -63,10 +43,6 @@
     <string name="recents_missed">Missed</string>
     <string name="recents_incoming">Incoming</string>
     <string name="recents_outgoing">Outgoing</string>
-
-    <!-- Contacts -->
-    <string name="contacts_prompt">Show names from your contacts instead of numbers</string>
-    <string name="contacts_prompt_allow">Allow</string>
 
     <!-- Messages -->
     <string name="messages_empty">No conversations yet</string>
@@ -96,9 +72,6 @@
     <string name="settings_lines">Lines</string>
     <string name="settings_no_lines">No lines on this account</string>
     <string name="settings_default_line_hint">The selected line is used for new calls and messages.</string>
-    <string name="settings_calls">Calls</string>
-    <string name="settings_calls_ready">Ready to make and receive calls</string>
-    <string name="settings_calls_missing">Not finished: %1$s</string>
     <string name="settings_developer">Developer</string>
     <string name="settings_simulate_call">Simulate incoming call</string>
     <string name="settings_logout">Sign out</string>

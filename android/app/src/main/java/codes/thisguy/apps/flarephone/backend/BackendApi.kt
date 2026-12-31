@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.Flow
  */
 interface BackendApi {
     // Auth / account
+    /** [BackendException.NOT_ALLOWED] if this Google account may not use the service. */
     suspend fun login(request: LoginRequest): LoginResponse
     /** Revokes the token and the push registration of this device. */
     suspend fun logout()

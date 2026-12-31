@@ -78,10 +78,10 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `without complete setup the user is led there and nothing is dialled`() = runTest {
+    fun `without a permission nothing is dialled and the user is told`() = runTest {
         val viewModel = viewModel(notifications = false)
         viewModel.placeCall("+442079460958")
-        assertEquals(MainEvent.ShowSetup, viewModel.events.first())
+        assertEquals(MainEvent.PermissionMissing, viewModel.events.first())
         assertNull(placed)
     }
 
@@ -105,7 +105,7 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `emergency numbers go to the phone's own dialer, also before the setup is done and during a call`() = runTest {
+    fun `emergency numbers go to the phone's own dialer, also without the permissions and during a call`() = runTest {
         knowEmergencyNumber("911")
         shadowOf(app.getSystemService(TelecomManager::class.java)).setSystemDialerPackage("com.example.dialer")
         calls.placeCall("l1", "+442079460018", null)

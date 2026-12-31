@@ -87,7 +87,7 @@ class CallActivityTest {
     fun ring() {
         shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
         installInertWorkManager(app) // signing in requests a sync
-        runBlocking { app.container.session.login("user", "password") }
+        runBlocking { app.container.session.login("id-token") }
         SilentTelecomShadow.requests.clear()
         calls.onIncomingCallPush(PushPayload.IncomingCall("c1", "line-1", "+12025550101"), null)
         service = Robolectric.buildService(CallService::class.java).create().startCommand(0, 1).get()

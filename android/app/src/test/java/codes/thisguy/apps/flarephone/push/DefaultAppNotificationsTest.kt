@@ -2,9 +2,13 @@ package codes.thisguy.apps.flarephone.push
 
 import android.Manifest
 import android.app.Application
+import android.app.Notification
 import android.app.NotificationManager
 import androidx.core.app.NotificationCompat.MessagingStyle
 import codes.thisguy.apps.flarephone.MessageNotice
+import codes.thisguy.apps.flarephone.backend.CallDirection
+import codes.thisguy.apps.flarephone.backend.CallEndReason
+import codes.thisguy.apps.flarephone.data.CallRecord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Before
@@ -49,6 +53,20 @@ class DefaultAppNotificationsTest {
         notifications.cancelMessage("a")
         show("four")
         assertEquals(listOf("four"), style("a")!!.messages.map { it.text.toString() })
+    }
+
+    @Test
+    fun `a missed call has one notification, with the time of the call`() {
+        val call = CallRecord(
+            "c1", null, "line1", CallDirection.INBOUND, "+12025550123", startedAt = 5, answeredAt = null, endedAt = 9,
+            endReason = CallEndReason.TIMEOUT,
+        )
+        notifications.showMissedCall(call, "Ada")
+        notifications.showMissedCall(call, null)
+        val posted = system.activeNotifications.single().notification
+        assertEquals("+1 202-555-0123", posted.extras.getString(Notification.EXTRA_TEXT))
+        assertEquals(5, posted.`when`)
+        assertEquals(Notification.FLAG_ONLY_ALERT_ONCE, posted.flags and Notification.FLAG_ONLY_ALERT_ONCE)
     }
 
     @Test

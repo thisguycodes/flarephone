@@ -25,11 +25,11 @@ class PushHandler(
         when (val push = decrypt(payload)) {
             is PushPayload.IncomingCall -> {
                 // FCM may deliver twice; ringing again would overwrite the record of the call.
-                if (calls.hasEnded(push.callId)) return
+                if (calls.byIds(listOf(push.callId)).isNotEmpty()) return
                 // Before the call exists: its ringing notification is posted only once.
                 ring(push, contactNames.nameFor(push.from))
             }
-            PushPayload.Message -> requestSync()
+            PushPayload.Changes -> requestSync()
             null -> Unit
         }
     }

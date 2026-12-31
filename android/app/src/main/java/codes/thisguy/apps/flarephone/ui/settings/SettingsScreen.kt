@@ -1,6 +1,5 @@
 package codes.thisguy.apps.flarephone.ui.settings
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,7 +11,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -24,11 +22,11 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -42,17 +40,15 @@ import codes.thisguy.apps.flarephone.data.PhoneNumbers
 import codes.thisguy.apps.flarephone.data.SessionState
 import codes.thisguy.apps.flarephone.telecom.CallPhase
 import codes.thisguy.apps.flarephone.ui.DevTools
-import codes.thisguy.apps.flarephone.ui.common.appViewModel
-import codes.thisguy.apps.flarephone.ui.setup.openSteps
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onNotice: (Int) -> Unit, onOpenSetup: () -> Unit) {
-    val context = LocalContext.current
-    val viewModel = appViewModel { SettingsViewModel(it.session) }
-    val session by viewModel.session.collectAsStateWithLifecycle()
-    val call by context.appContainer.callManager.call.collectAsStateWithLifecycle(null)
-    val calling by context.appContainer.callingSetup.status.collectAsStateWithLifecycle()
+fun SettingsScreen() {
+    val container = LocalContext.current.appContainer
+    val scope = rememberCoroutineScope()
+    val session by container.session.state.collectAsStateWithLifecycle()
+    val call by container.callManager.call.collectAsStateWithLifecycle(null)
     var confirmLogout by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.tab_settings)) }) }) { padding ->
@@ -61,7 +57,7 @@ fun SettingsScreen(onNotice: (Int) -> Unit, onOpenSetup: () -> Unit) {
             SectionHeader(R.string.settings_account)
             ListItem(
                 headlineContent = { Text(loggedIn?.account?.displayName.orEmpty()) },
-                supportingContent = { Text(loggedIn?.account?.userId.orEmpty()) },
+                supportingContent = { Text(loggedIn?.account?.email.orEmpty()) },
             )
 
             SectionHeader(R.string.settings_lines)
@@ -75,7 +71,7 @@ fun SettingsScreen(onNotice: (Int) -> Unit, onOpenSetup: () -> Unit) {
                     ListItem(
                         leadingContent = { RadioButton(selected = selected, onClick = null) },
                         headlineContent = { Text("${line.label} · ${PhoneNumbers.format(line.number)}") },
-                        modifier = Modifier.selectable(selected = selected, role = Role.RadioButton) { viewModel.selectLine(line.id) },
+                        modifier = Modifier.selectable(selected = selected, role = Role.RadioButton) { container.session.selectLine(line.id) },
                     )
                 }
             }
@@ -88,38 +84,10 @@ fun SettingsScreen(onNotice: (Int) -> Unit, onOpenSetup: () -> Unit) {
                 )
             }
 
-            SectionHeader(R.string.settings_calls)
-            val ready = calling.ready && lines.isNotEmpty()
-            ListItem(
-                leadingContent = {
-                    Icon(
-                        painterResource(if (ready) R.drawable.ic_check_circle else R.drawable.ic_warning),
-                        contentDescription = null,
-                        tint = if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                    )
-                },
-                headlineContent = { Text(stringResource(R.string.setup_title)) },
-                supportingContent = {
-                    Text(
-                        when {
-                            lines.isEmpty() -> stringResource(R.string.error_no_line)
-                            ready -> stringResource(R.string.settings_calls_ready)
-                            else -> stringResource(
-                                R.string.settings_calls_missing,
-                                calling.openSteps().map { stringResource(it.title) }.joinToString(),
-                            )
-                        },
-                    )
-                },
-                modifier = Modifier.clickable(role = Role.Button, onClick = onOpenSetup),
-            )
-
             if (DevTools.available) {
                 SectionHeader(R.string.settings_developer)
                 OutlinedButton(
-                    onClick = {
-                        if (!DevTools.simulateIncomingCall(context.appContainer)) onNotice(R.string.error_generic)
-                    },
+                    onClick = { DevTools.simulateIncomingCall(container) },
                     modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
                 ) {
                     Text(stringResource(R.string.settings_simulate_call))
@@ -151,7 +119,7 @@ fun SettingsScreen(onNotice: (Int) -> Unit, onOpenSetup: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     confirmLogout = false
-                    viewModel.logout()
+                    scope.launch { container.session.logout() }
                 }) { Text(stringResource(R.string.settings_logout)) }
             },
             dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text(stringResource(R.string.action_cancel)) } },

@@ -4,6 +4,7 @@ import codes.thisguy.apps.flarephone.backend.BackendException
 import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.CallEndReason
 import codes.thisguy.apps.flarephone.backend.PushPayload
+import codes.thisguy.apps.flarephone.data.CallRecord
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -227,6 +228,21 @@ class CallManagerTest {
     }
 
     @Test
+    fun `a missed call that the change feed brought first is not announced again`() = runTest {
+        val manager = manager()
+        manager.onIncomingCallPush(push(), "Ada")
+        manager.attach()
+        runCurrent()
+        log.records += CallRecord(
+            "c1", null, "line", CallDirection.INBOUND, "+12025550101", 1, null, 2, CallEndReason.CALLER_CANCELLED,
+        )
+        backend.emit(ended(CallEndReason.CALLER_CANCELLED))
+        runCurrent()
+        assertEquals(CallPhase.ENDED, manager.state.phase)
+        assertTrue(notifications.missed.isEmpty())
+    }
+
+    @Test
     fun `answered elsewhere and declined calls raise no missed notification`() = runTest {
         val manager = manager()
         manager.onIncomingCallPush(push("c1"), "Ada")
@@ -289,7 +305,7 @@ class CallManagerTest {
     }
 
     @Test
-    fun `without complete setup an incoming call is declined and announced as missed`() = runTest {
+    fun `without a permission an incoming call is declined and announced as missed`() = runTest {
         host.ready = false
         val manager = manager()
         manager.onIncomingCallPush(push(), "Ada")
@@ -302,7 +318,7 @@ class CallManagerTest {
     }
 
     @Test
-    fun `without complete setup no call is placed`() = runTest {
+    fun `without a permission no call is placed`() = runTest {
         host.ready = false
         val manager = manager()
         manager.placeCall("line", "+12025550102", null)

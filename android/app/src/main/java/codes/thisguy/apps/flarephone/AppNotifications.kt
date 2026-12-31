@@ -1,5 +1,7 @@
 package codes.thisguy.apps.flarephone
 
+import codes.thisguy.apps.flarephone.data.CallRecord
+
 /** A message to announce. [name] is the sender's contact name. */
 data class MessageNotice(val from: String, val name: String?, val text: String, val sentAt: Long)
 
@@ -9,7 +11,9 @@ interface AppNotifications {
     var openConversationId: String?
 
     fun ensureChannels()
-    fun showMissedCall(number: String, displayName: String?, callId: String)
+
+    /** Alerts once per call, also if it is called again while the notification is there. */
+    fun showMissedCall(call: CallRecord, name: String?)
 
     /** Adds [messages], oldest first, to the notification of their conversation. */
     fun showMessages(conversationId: String, messages: List<MessageNotice>, group: Boolean)

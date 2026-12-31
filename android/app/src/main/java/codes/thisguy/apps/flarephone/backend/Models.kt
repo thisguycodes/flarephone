@@ -13,7 +13,7 @@ import kotlinx.serialization.Serializable
 // ---- Auth / account -------------------------------------------------------------------------
 
 @Serializable
-data class LoginRequest(val username: String, val password: String)
+data class LoginRequest(val idToken: String)
 
 @Serializable
 data class LoginResponse(
@@ -23,7 +23,7 @@ data class LoginResponse(
 )
 
 @Serializable
-data class Account(val userId: String, val displayName: String, val lines: List<Line>)
+data class Account(val displayName: String, val email: String, val lines: List<Line>)
 
 @Serializable
 data class Line(
@@ -190,6 +190,7 @@ class BackendException(
     companion object {
         const val CALL_GONE = "call_gone"
         const val LINE_BUSY = "line_busy"
+        const val NOT_ALLOWED = "not_allowed"
         const val NOT_SUPPORTED = "not_supported"
         const val UNAUTHORIZED = "unauthorized"
         const val NETWORK = "network"

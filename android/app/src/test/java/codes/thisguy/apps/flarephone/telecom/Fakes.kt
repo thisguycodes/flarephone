@@ -20,7 +20,6 @@ import codes.thisguy.apps.flarephone.backend.SdpAnswer
 import codes.thisguy.apps.flarephone.backend.SdpOffer
 import codes.thisguy.apps.flarephone.backend.SendMessageRequest
 import codes.thisguy.apps.flarephone.data.CallDao
-import codes.thisguy.apps.flarephone.data.CallHistoryRow
 import codes.thisguy.apps.flarephone.data.CallRecord
 import codes.thisguy.apps.flarephone.media.MediaEngine
 import kotlinx.coroutines.CompletableDeferred
@@ -198,19 +197,18 @@ class FakeCallDao : CallDao {
     val records = mutableListOf<CallRecord>()
     override fun observeAll(): Flow<List<CallRecord>> = error("unused")
     override suspend fun byTelecomId(telecomId: String): CallRecord? = error("unused")
-    override suspend fun hasEnded(callId: String) = records.any { it.callId == callId && it.endedAt != null }
+    override suspend fun byIds(ids: List<String>) = records.filter { it.callId in ids }
     override suspend fun upsert(call: CallRecord) {
         records += call
     }
-    override suspend fun upsertHistory(calls: List<CallHistoryRow>) = error("unused")
 }
 
 class FakeNotifications : AppNotifications {
     val missed = mutableListOf<String>()
     override var openConversationId: String? = null
     override fun ensureChannels() = Unit
-    override fun showMissedCall(number: String, displayName: String?, callId: String) {
-        missed += callId
+    override fun showMissedCall(call: CallRecord, name: String?) {
+        missed += call.callId
     }
     override fun showMessages(conversationId: String, messages: List<MessageNotice>, group: Boolean) = Unit
     override fun cancelMessage(conversationId: String) = Unit

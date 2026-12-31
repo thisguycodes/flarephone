@@ -46,7 +46,7 @@ class PushHandlingTest {
     fun `nothing is handled while logged out`() {
         session.state.value = SessionState.LoggedOut
         handle(call)
-        handle(PushPayload.Message)
+        handle(PushPayload.Changes)
         assertTrue(rung.isEmpty())
         assertEquals(0, syncs)
     }
@@ -77,8 +77,8 @@ class PushHandlingTest {
     }
 
     @Test
-    fun `a message push only requests a sync`() {
-        handle(PushPayload.Message)
+    fun `a push about changes only requests a sync`() {
+        handle(PushPayload.Changes)
         assertEquals(1, syncs)
         assertTrue(rung.isEmpty())
     }

@@ -45,15 +45,6 @@ class CallDaoTest {
     }
 
     @Test
-    fun `only a call with an end has ended`() = runBlocking {
-        assertFalse(calls.hasEnded("c1"))
-        calls.upsert(record)
-        assertFalse(calls.hasEnded("c1"))
-        calls.upsert(record.copy(endedAt = 200))
-        assertTrue(calls.hasEnded("c1"))
-    }
-
-    @Test
     fun `unanswered inbound calls are missed unless the user or another device dealt with them`() {
         listOf(CallEndReason.CALLER_CANCELLED, CallEndReason.TIMEOUT, CallEndReason.BUSY, CallEndReason.FAILED, null)
             .forEach { assertTrue("$it", record.copy(endReason = it).missed) }

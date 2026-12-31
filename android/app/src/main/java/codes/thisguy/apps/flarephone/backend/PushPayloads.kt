@@ -23,8 +23,8 @@ sealed interface PushPayload {
 
     /** Something new in GET /changes. */
     @Serializable
-    @SerialName("message")
-    data object Message : PushPayload
+    @SerialName("changes")
+    data object Changes : PushPayload
 
     companion object {
         const val DATA_KEY = "payload"

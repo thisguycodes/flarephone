@@ -5,8 +5,6 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
@@ -63,7 +61,7 @@ class RetrofitBackendApiTest {
     }
 
     private val accountJson =
-        """{"userId":"u","displayName":"Sam","lines":[{"id":"line-1","number":"+12025550100","countryIso":"US","label":"Personal"}]}"""
+        """{"displayName":"Sam","email":"sam@example.com","lines":[{"id":"line-1","number":"+12025550100","countryIso":"US","label":"Personal"}]}"""
 
     @Test
     fun `requests carry the bearer token and parse the body`() = runBlocking {
@@ -79,15 +77,15 @@ class RetrofitBackendApiTest {
     }
 
     @Test
-    fun `login sends credentials without a bearer token`() = runBlocking {
+    fun `login sends the ID token without a bearer token`() = runBlocking {
         server.enqueue(json("""{"token":"token-2","pushKey":"key-2"}"""))
 
-        assertEquals(LoginResponse("token-2", "key-2"), api.login(LoginRequest("sam", "pw")))
+        assertEquals(LoginResponse("token-2", "key-2"), api.login(LoginRequest("id-token")))
 
         val request = take()
-        assertEquals("/v1/auth/login", request.url.encodedPath)
+        assertEquals("/v1/auth/google", request.url.encodedPath)
         assertNull(request.headers["Authorization"])
-        assertEquals(LoginRequest("sam", "pw"), BackendJson.decodeFromString(LoginRequest.serializer(), request.text()))
+        assertEquals(LoginRequest("id-token"), BackendJson.decodeFromString(LoginRequest.serializer(), request.text()))
     }
 
     @Test
@@ -184,7 +182,7 @@ class RetrofitBackendApiTest {
     @Test
     fun `wrong credentials and other errors do not count as a refused token`() = runBlocking<Unit> {
         server.enqueue(json("""{"code":"unauthorized"}""", code = 401))
-        expectError(401, BackendException.UNAUTHORIZED) { api.login(LoginRequest("sam", "wrong")) }
+        expectError(401, BackendException.UNAUTHORIZED) { api.login(LoginRequest("expired")) }
         for (status in listOf(400, 403, 404, 429, 500)) {
             server.enqueue(MockResponse.Builder().code(status).build())
             expectError(status, "http_$status") { api.getAccount() }

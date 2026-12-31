@@ -5,7 +5,6 @@ import codes.thisguy.apps.flarephone.backend.BackendException
 import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.CallEndReason
 import codes.thisguy.apps.flarephone.backend.CallInfo
-import codes.thisguy.apps.flarephone.backend.CallState
 import codes.thisguy.apps.flarephone.backend.ChangesPage
 import codes.thisguy.apps.flarephone.backend.MediaRef
 import codes.thisguy.apps.flarephone.backend.Message
@@ -184,6 +183,46 @@ class ChangeSyncTest {
         assertEquals("from", calls.getValue("c1").remoteNumber)
         assertEquals("to", calls.getValue("c2").remoteNumber)
     }
+
+    @Test
+    fun `a missed call the phone did not see is announced once, with the contact name`() = runBlocking {
+        backend.changes[null] = calls("old", cursor = "start")
+        sync.sync()
+        assertTrue(notifications.missed.isEmpty())
+
+        backend.changes["start"] = calls("c1", cursor = "2")
+        backend.changes["2"] = calls("c1", cursor = "3")
+        sync.sync()
+        sync.sync()
+        assertEquals(listOf("c1" to "Ada"), notifications.missed)
+    }
+
+    @Test
+    fun `a call that rang here, or that was not missed, is not announced`() = runBlocking {
+        synced()
+        db.callDao().upsert(CallRecord("rang", "telecom-1", "line1", CallDirection.INBOUND, REMOTE, 100, null, 130, CallEndReason.TIMEOUT))
+        backend.changes["start"] = ChangesPage(
+            calls = listOf(
+                missedCall("rang"),
+                missedCall("answered").copy(answeredAt = 110),
+                missedCall("declined").copy(endReason = CallEndReason.DECLINED),
+                missedCall("own").copy(direction = CallDirection.OUTBOUND),
+            ),
+            cursor = "2", hasMore = false,
+        )
+
+        sync.sync()
+
+        assertTrue(notifications.missed.isEmpty())
+        assertEquals(4, db.callDao().observeAll().first().size)
+    }
+
+    private fun calls(id: String, cursor: String) = ChangesPage(calls = listOf(missedCall(id)), cursor = cursor, hasMore = false)
+
+    private fun missedCall(id: String) = CallInfo(
+        id, CallDirection.INBOUND, "line1", from = REMOTE, to = FakeBackend.OWN_NUMBER,
+        endReason = CallEndReason.CALLER_CANCELLED, startedAt = 100, endedAt = 120,
+    )
 
     @Test
     fun `concurrent syncs run one after the other`() = runBlocking {

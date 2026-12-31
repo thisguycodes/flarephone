@@ -10,7 +10,7 @@ import retrofit2.http.Query
 
 /** Retrofit mapping of docs/backend-api.yaml. Paths are relative to the `/v1/` base URL. */
 internal interface BackendService {
-    @POST("auth/login")
+    @POST("auth/google")
     suspend fun login(@Body request: LoginRequest): LoginResponse
 
     @POST("auth/logout")

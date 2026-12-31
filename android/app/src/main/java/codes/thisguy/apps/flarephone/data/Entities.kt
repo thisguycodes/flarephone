@@ -12,10 +12,11 @@ import codes.thisguy.apps.flarephone.backend.MessageStatus
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
+/** An ended call. */
 @Entity(tableName = "calls", indices = [Index("telecomId"), Index("startedAt")])
 data class CallRecord(
     @PrimaryKey val callId: String,
-    /** UUID string from CallControl.getCallId(), for the system call-log CALL_BACK intent. */
+    /** UUID string from CallControl.getCallId(), for the system call-log CALL_BACK intent. Known to this device only. */
     val telecomId: String?,
     val lineId: String,
     val direction: CallDirection,
@@ -37,18 +38,6 @@ data class CallRecord(
         )
     }
 }
-
-/** A call from the change feed: everything but the column only this device knows (telecomId). */
-data class CallHistoryRow(
-    val callId: String,
-    val lineId: String,
-    val direction: CallDirection,
-    val remoteNumber: String,
-    val startedAt: Long,
-    val answeredAt: Long?,
-    val endedAt: Long?,
-    val endReason: CallEndReason?,
-)
 
 /** The people a line has a thread with. [id] stands for it in the database, routes and notifications. */
 data class Conversation private constructor(val lineId: String, val participants: List<String>) {

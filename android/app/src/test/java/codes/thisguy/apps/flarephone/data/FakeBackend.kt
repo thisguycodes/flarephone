@@ -24,15 +24,14 @@ import kotlinx.coroutines.flow.emptyFlow
 /** Scriptable in-memory [BackendApi] for the tests of this package. Call-control endpoints are unused. */
 class FakeBackend : BackendApi {
     var account = Account(
-        userId = "u1",
         displayName = "Test User",
+        email = "test@example.com",
         lines = listOf(
             Line("line1", OWN_NUMBER, "US", "Main"),
             Line("line2", "+12025550199", "US", "Second"),
         ),
     )
     var accountError: BackendException? = null
-    val logins = mutableListOf<LoginRequest>()
     var logouts = 0
     var onLogout: () -> Unit = {}
 
@@ -49,8 +48,7 @@ class FakeBackend : BackendApi {
     val sentFiles = mutableListOf<List<Pair<String?, String>>>()
 
     override suspend fun login(request: LoginRequest): LoginResponse {
-        logins += request
-        if (request.password != "secret") throw BackendException(401, BackendException.UNAUTHORIZED, "bad credentials")
+        if (request.idToken != "id-token") throw BackendException(403, BackendException.NOT_ALLOWED, "not allowed")
         return LoginResponse("token", "key")
     }
 
@@ -99,7 +97,8 @@ class FakeBackend : BackendApi {
 class FakeSession(account: Account = FakeBackend().account) : SessionRepository {
     override val state = MutableStateFlow<SessionState>(SessionState.LoggedIn(account, null))
     var refreshes = 0
-    override suspend fun login(username: String, password: String) = Unit
+    var onLogin: () -> Unit = {}
+    override suspend fun login(idToken: String) = onLogin()
     override suspend fun logout() = Unit
     override suspend fun refreshAccount() {
         refreshes++
@@ -120,9 +119,14 @@ class RecordingNotifications : AppNotifications {
     var posts = 0
     val cancelled = mutableListOf<String>()
 
+    /** Call id and contact name. */
+    val missed = mutableListOf<Pair<String, String?>>()
+
     override var openConversationId: String? = null
     override fun ensureChannels() = Unit
-    override fun showMissedCall(number: String, displayName: String?, callId: String) = Unit
+    override fun showMissedCall(call: CallRecord, name: String?) {
+        missed += call.callId to name
+    }
     override fun showMessages(conversationId: String, messages: List<MessageNotice>, group: Boolean) {
         posts++
         shown += messages.map { Shown(conversationId, it.from, it.name, it.text, group) }

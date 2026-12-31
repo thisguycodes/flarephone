@@ -14,6 +14,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
@@ -31,7 +32,9 @@ sealed interface SessionState {
 
 interface SessionRepository {
     val state: StateFlow<SessionState>
-    suspend fun login(username: String, password: String)
+
+    /** With an ID token from Google. */
+    suspend fun login(idToken: String)
 
     /** Erases the app's data, which closes the app. */
     suspend fun logout()
@@ -46,6 +49,8 @@ class DefaultSessionRepository(
     context: Context,
     private val backend: BackendApi,
     private val tokenStore: TokenStore,
+    /** Never throws. */
+    private val forgetGoogleAccount: suspend () -> Unit,
     private val clearAppData: () -> Unit,
 ) : SessionRepository {
 
@@ -54,8 +59,8 @@ class DefaultSessionRepository(
     private val _state = MutableStateFlow(restore())
     override val state: StateFlow<SessionState> = _state.asStateFlow()
 
-    override suspend fun login(username: String, password: String) {
-        tokenStore.login = backend.login(LoginRequest(username, password))
+    override suspend fun login(idToken: String) {
+        tokenStore.login = backend.login(LoginRequest(idToken))
         try {
             publish(backend.getAccount())
         } catch (e: Throwable) {
@@ -68,6 +73,7 @@ class DefaultSessionRepository(
         // First, so that no new call starts.
         _state.value = SessionState.LoggedOut
         withTimeoutOrNull(LOGOUT_LIMIT_MS) {
+            launch { forgetGoogleAccount() }
             try {
                 backend.logout()
             } catch (e: BackendException) {

@@ -24,7 +24,7 @@ private class AuthInterceptor(private val tokenStore: TokenStore, private val on
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val token = tokenStore.login?.token
-        if (token == null || request.url.encodedPath.endsWith("/auth/login")) return chain.proceed(request)
+        if (token == null || request.url.encodedPath.endsWith("/auth/google")) return chain.proceed(request)
         val response = chain.proceed(request.newBuilder().header("Authorization", "Bearer $token").build())
         if (response.code == 401) onUnauthorized()
         return response

@@ -22,8 +22,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,12 +57,12 @@ import codes.thisguy.apps.flarephone.data.SessionState
 import codes.thisguy.apps.flarephone.telecom.CallPhase
 import codes.thisguy.apps.flarephone.telecom.CallUiState
 import codes.thisguy.apps.flarephone.ui.common.AppNavHost
-import codes.thisguy.apps.flarephone.ui.common.UiPrefs
+import codes.thisguy.apps.flarephone.ui.common.RequestPermissions
+import codes.thisguy.apps.flarephone.ui.common.appSettings
 import codes.thisguy.apps.flarephone.ui.common.appViewModel
 import codes.thisguy.apps.flarephone.ui.common.callerName
-import codes.thisguy.apps.flarephone.ui.keypad.DialPadAction
 import codes.thisguy.apps.flarephone.ui.keypad.KeypadScreen
-import codes.thisguy.apps.flarephone.ui.keypad.KeypadViewModel
+import codes.thisguy.apps.flarephone.ui.keypad.dialled
 import codes.thisguy.apps.flarephone.ui.login.LoginScreen
 import codes.thisguy.apps.flarephone.ui.messages.ConversationsScreen
 import codes.thisguy.apps.flarephone.ui.messages.ConversationsViewModel
@@ -68,7 +70,6 @@ import codes.thisguy.apps.flarephone.ui.messages.NewMessageDialog
 import codes.thisguy.apps.flarephone.ui.messages.ThreadScreen
 import codes.thisguy.apps.flarephone.ui.recents.RecentsScreen
 import codes.thisguy.apps.flarephone.ui.settings.SettingsScreen
-import codes.thisguy.apps.flarephone.ui.setup.SetupScreen
 import kotlinx.coroutines.launch
 
 private object Routes {
@@ -76,7 +77,6 @@ private object Routes {
     const val RECENTS = "recents"
     const val MESSAGES = "messages"
     const val SETTINGS = "settings"
-    const val SETUP = "setup"
     const val ARG_CONVERSATION = "conversationId"
     const val ARG_DRAFT = "draft"
     const val THREAD = "thread/{$ARG_CONVERSATION}?$ARG_DRAFT={$ARG_DRAFT}"
@@ -96,20 +96,15 @@ private val TABS = listOf(
 
 @Composable
 fun PhoneApp(destination: IntentDestination?, onDestinationHandled: () -> Unit) {
-    val context = LocalContext.current
     val mainViewModel = appViewModel { MainViewModel(it.session, it.callManager, it.callingSetup, it.contactNames) }
     val session by mainViewModel.session.collectAsStateWithLifecycle()
-    val prefs = remember { UiPrefs(context) }
-    var setupSeen by remember { mutableStateOf(prefs.setupSeen) }
 
-    when {
+    if (session is SessionState.LoggedIn) {
+        RequestPermissions()
+        MainScaffold(mainViewModel, destination, onDestinationHandled)
+    } else {
         // A pending destination survives the login screen and is routed once signed in.
-        session !is SessionState.LoggedIn -> LoginScreen()
-        !setupSeen -> SetupScreen(context.appContainer.callingSetup, onClose = {
-            prefs.setupSeen = true
-            setupSeen = true
-        })
-        else -> MainScaffold(mainViewModel, destination, onDestinationHandled)
+        LoginScreen()
     }
 }
 
@@ -123,7 +118,7 @@ private fun MainScaffold(
     // Configuration-aware (unlike context.getString); read at event time inside the long-lived collector.
     val resources by rememberUpdatedState(LocalResources.current)
     val navController = rememberNavController()
-    val keypadViewModel = appViewModel { KeypadViewModel(it.session) }
+    var dialled by rememberSaveable { mutableStateOf("") }
     val conversationsViewModel = appViewModel { ConversationsViewModel(it.messages, it.contactNames) }
     val snackbar = remember { SnackbarHostState() }
     val latestCall by mainViewModel.call.collectAsStateWithLifecycle(null)
@@ -147,7 +142,14 @@ private fun MainScaffold(
                 } catch (e: ActivityNotFoundException) {
                     mainViewModel.notify(R.string.error_emergency_number)
                 }
-                MainEvent.ShowSetup -> navController.navigate(Routes.SETUP) { launchSingleTop = true }
+                MainEvent.PermissionMissing -> launch {
+                    val result = snackbar.showSnackbar(
+                        resources.getString(R.string.error_permissions),
+                        actionLabel = resources.getString(R.string.tab_settings),
+                        duration = SnackbarDuration.Long,
+                    )
+                    if (result == SnackbarResult.ActionPerformed) context.startActivity(appSettings(context))
+                }
             }
         }
     }
@@ -156,13 +158,12 @@ private fun MainScaffold(
         when (destination) {
             null -> return@LaunchedEffect
             is IntentDestination.Dial -> {
-                if (destination.number.isNotEmpty()) keypadViewModel.dispatch(DialPadAction.Replace(destination.number))
+                if (destination.number.isNotEmpty()) dialled = dialled(destination.number)
                 navController.navigateToTab(Routes.KEYPAD)
             }
             // An unknown call (e.g. app data cleared) still lands on the dial pad.
             is IntentDestination.CallBack -> {
-                val number = context.appContainer.calls.byTelecomId(destination.telecomId)?.remoteNumber.orEmpty()
-                keypadViewModel.dispatch(DialPadAction.Replace(number))
+                dialled = dialled(context.appContainer.calls.byTelecomId(destination.telecomId)?.remoteNumber.orEmpty())
                 navController.navigateToTab(Routes.KEYPAD)
             }
             is IntentDestination.Compose ->
@@ -220,13 +221,12 @@ private fun MainScaffold(
                 ),
             ) {
                 screen(Routes.KEYPAD) {
-                    KeypadScreen(keypadViewModel, onCall = mainViewModel::placeCall)
+                    KeypadScreen(dialled, onChange = { dialled = it }, onCall = mainViewModel::placeCall)
                 }
                 screen(Routes.RECENTS) {
                     RecentsScreen(
                         onCall = mainViewModel::placeCall,
                         onMessage = { mainViewModel.openThread(listOf(it)) },
-                        onNotice = mainViewModel::notify,
                     )
                 }
                 screen(Routes.MESSAGES) {
@@ -236,17 +236,10 @@ private fun MainScaffold(
                             newMessageDraft = null
                             showNewMessage = true
                         },
-                        onNotice = mainViewModel::notify,
                     )
                 }
                 screen(Routes.SETTINGS) {
-                    SettingsScreen(
-                        onNotice = mainViewModel::notify,
-                        onOpenSetup = { navController.navigate(Routes.SETUP) { launchSingleTop = true } },
-                    )
-                }
-                screen(Routes.SETUP) {
-                    SetupScreen(context.appContainer.callingSetup, onClose = { navController.popBackStack() })
+                    SettingsScreen()
                 }
                 screen(
                     route = Routes.THREAD,

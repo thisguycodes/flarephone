@@ -1,44 +1,41 @@
 package codes.thisguy.apps.flarephone.ui.common
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
-import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 
-fun Context.hasPermission(permission: String): Boolean =
-    checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
-
 /**
- * Requests a runtime permission. After repeated refusals Android shows no prompt any more and the
- * permission can only be changed on the app's settings page, which is opened instead. Either way
- * the activity resumes afterwards; re-read the permission there.
+ * Asks for what is not allowed yet, once each time the app is opened. Android leaves out what is
+ * allowed, and what the user has refused twice.
  */
 @Composable
-fun rememberPermissionRequest(): (String) -> Unit {
-    val activity = checkNotNull(LocalActivity.current)
-    // Android wants a rationale exactly while it still prompts after a refusal. True here means the
-    // user has just answered a prompt, so a refusal, even the last one, is left alone.
-    var promptExpected by rememberSaveable { mutableStateOf(false) }
-    // The multiple form reports an interrupted request as an empty result, not as a refusal.
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        val refused = result.filterValues { granted -> !granted }.keys
-        if (refused.isNotEmpty() && !promptExpected && refused.none(activity::shouldShowRequestPermissionRationale)) {
-            activity.startActivity(
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null)),
-            )
-        }
-    }
-    return { permission ->
-        promptExpected = activity.shouldShowRequestPermissionRationale(permission)
-        launcher.launch(arrayOf(permission))
+fun RequestPermissions() {
+    var asked by rememberSaveable { mutableStateOf(false) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+    LaunchedEffect(Unit) {
+        if (asked) return@LaunchedEffect
+        asked = true
+        launcher.launch(
+            arrayOf(
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.POST_NOTIFICATIONS,
+                // Only to show names instead of numbers.
+                Manifest.permission.READ_CONTACTS,
+            ),
+        )
     }
 }
+
+/** The app's page in the system settings, where a refused permission can be allowed. */
+fun appSettings(context: Context): Intent =
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))

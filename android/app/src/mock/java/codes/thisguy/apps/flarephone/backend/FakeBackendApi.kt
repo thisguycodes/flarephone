@@ -31,7 +31,7 @@ class FakeBackendApi(
     private val scope: CoroutineScope,
     /** The far side of a call's media: stands in for the SFU. */
     private val remotePeerFactory: () -> LoopbackRemotePeer,
-) : BackendApi, PushSource, IncomingCallSimulator {
+) : BackendApi, PushSource {
 
     /** What a new event stream starts with: the current state, and the offer nobody has answered yet. */
     private data class Live(val state: CallEvent.State, val offer: CallEvent.MediaOffer? = null)
@@ -62,7 +62,7 @@ class FakeBackendApi(
         Line("line-1", "+12025550100", "US", "Personal"),
         Line("line-2", "+12025550199", "US", "Work"),
     )
-    private val account = Account("user-1", "Sam Mock", lines)
+    private val account = Account("Sam Mock", "sam@example.com", lines)
 
     private val calls = LinkedHashMap<String, FakeCall>()
 
@@ -204,15 +204,16 @@ class FakeBackendApi(
     /**
      * Rings the first line from [from]. Pushes [PushPayload.IncomingCall] and ends the call with
      * `timeout` after [RING_MS] if nobody answers. While another call is up, the caller gets busy and
-     * only a missed call is recorded.
+     * the app learns of the missed call only from the change feed.
      */
-    override fun simulateIncomingCall(from: String): String {
+    fun simulateIncomingCall(from: String = "+12025550123"): String {
         val line = lines.first()
         return synchronized(lock) {
             if (activeCallLocked() != null) {
                 val missed = newCallLocked(newId(), CallDirection.INBOUND, line, from, line.number, CallState.ENDED)
                 missed.info = missed.info.copy(endReason = CallEndReason.BUSY, endedAt = missed.info.startedAt)
                 missed.seq = ++lastSeq
+                push(PushPayload.Changes)
                 return@synchronized missed.info.callId
             }
             val call = newCallLocked(newId(), CallDirection.INBOUND, line, from, line.number, CallState.RINGING)
@@ -259,6 +260,7 @@ class FakeBackendApi(
             call.info = call.info.copy(endReason = reason, endedAt = System.currentTimeMillis())
             call.live.value = Live(CallEvent.State(CallState.ENDED, reason))
             call.seq = ++lastSeq
+            push(PushPayload.Changes)
             call.script?.cancel()
             call.script = null
             call.peer.also { call.peer = null }
@@ -349,7 +351,7 @@ class FakeBackendApi(
 
     override fun mediaUrl(mediaId: String): String = synchronized(lock) { media[mediaId].orEmpty() }
 
-    /** An inbound message arrives and is announced with [PushPayload.Message]. */
+    /** An inbound message arrives and is announced with [PushPayload.Changes]. */
     private fun simulateIncomingMessage(lineId: String, participants: List<String>, text: String) = synchronized(lock) {
         storeLocked(
             Message(
@@ -379,7 +381,7 @@ class FakeBackendApi(
 
     private fun storeLocked(message: Message) {
         messages[message.id] = FakeMessage(message, ++lastSeq)
-        push(PushPayload.Message)
+        push(PushPayload.Changes)
     }
 
     /** The picture is its own address, so that Coil can show it without a server. */

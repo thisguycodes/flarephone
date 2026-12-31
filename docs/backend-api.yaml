@@ -27,7 +27,8 @@ info:
       | Status | `code` | Meaning |
       |---|---|---|
       | 400 | `invalid_request` | The request can never succeed as sent |
-      | 401 | `unauthorized` | On `login`: wrong credentials. Anywhere else: the token is not valid (any more) |
+      | 401 | `unauthorized` | On `login`: the ID token is not valid. Anywhere else: the device token is not valid (any more) |
+      | 403 | `not_allowed` | Only on `login`: this Google account may not use the service |
       | 404 | `not_found` | The addressed resource does not exist for this user |
       | 409 | `call_gone` | The call ended, or no longer allows this |
       | 409 | `line_busy` | The line already has a call |
@@ -78,15 +79,25 @@ security:
   - bearerAuth: []
 
 paths:
-  /auth/login:
+  /auth/google:
     post:
       tags: [auth]
       operationId: login
-      summary: Exchange user credentials for a device token.
+      summary: Exchange a Google ID token for a device token.
       description: |
+        The only way to sign in. The backend verifies the ID token as Google describes
+        (<https://developers.google.com/identity/gsi/web/guides/verify-google-id-token>): the signature
+        with Google's public keys, `iss` (`accounts.google.com` or `https://accounts.google.com`), `aud`
+        (exactly the server client id, the one the app is built with) and `exp`. If one of them is
+        wrong it answers `401 unauthorized`.
+
+        The user is identified by `sub`, never by the e-mail address, which can change. The backend
+        decides who may use the service; anyone else gets `403 not_allowed`, for which the app has its
+        own message.
+
         Each login issues a new opaque token for this device. There is no refresh: the token stays
-        valid until `logout` or until the backend revokes it (password change, lost device, long
-        inactivity). `401 unauthorized` here means wrong credentials.
+        valid until `logout` or until the backend revokes it (lost device, long inactivity, a user who
+        may not use the service any more).
 
         On every other operation, including the WebSocket upgrade, `401` means that the token is not
         valid any more. The app then erases all its data and closes, without another request, so the
@@ -108,6 +119,15 @@ paths:
                 $ref: '#/components/schemas/LoginResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: "`not_allowed`: this Google account may not use the service."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+              example:
+                code: not_allowed
+                message: No account for this user.
         default:
           $ref: '#/components/responses/Error'
 
@@ -320,7 +340,7 @@ paths:
         The `reason` becomes the `endReason` of the call:
         - `declined`: the user rejected the ringing call.
         - `busy`: this phone already has a call.
-        - `failed`: this phone could not present or carry the call (setup is incomplete, Android
+        - `failed`: this phone could not present or carry the call (a permission is missing, Android
           refused the call, the microphone or the foreground service, or media did not connect).
         - None: the user hung up. That is `local_hangup`, or `declined` if the call was still pending.
 
@@ -444,9 +464,14 @@ paths:
       description: |
         The only way the app reads messages and call history. The app applies each page as upserts by
         id, in one database transaction together with the new `cursor`, and asks again with that
-        cursor while `hasMore` is true. It runs at sign-in, when the app is opened, on a `message`
-        push, after `sendMessage`, when FCM reports deleted messages, when the user refreshes, and one
-        hour after the last complete read.
+        cursor while `hasMore` is true.
+
+        Pushes are only a hint to read the feed now; they can be late, repeated or lost. So every ended
+        call and every new message or change of `status` must be in the feed, whether it was pushed or
+        not. The app also reads it on its own: at sign-in, when it is opened, after `sendMessage`, when
+        FCM reports deleted messages, and one hour after the last complete read. What it learns this way
+        it announces like something pushed: new inbound messages, and inbound calls that were missed
+        and did not ring on this phone.
 
         Sequence: the backend keeps one increasing change sequence per user. Creating or changing a
         message or an ended call gives that row the next number; a row has only its latest number,
@@ -646,7 +671,7 @@ components:
           schema:
             $ref: '#/components/schemas/ApiError'
     Unauthorized:
-      description: "`unauthorized`: wrong credentials (`login`), or a token that is not valid (any more)."
+      description: "`unauthorized`: an ID token (`login`) or a device token that is not valid (any more)."
       content:
         application/json:
           schema:
@@ -702,12 +727,11 @@ components:
     # ---- Auth / account ----
     LoginRequest:
       type: object
-      required: [username, password]
+      required: [idToken]
       properties:
-        username:
+        idToken:
           type: string
-        password:
-          type: string
+          description: The Google ID token (a JWT) that Android's Credential Manager gave the app.
     LoginResponse:
       type: object
       required: [token, pushKey]
@@ -724,11 +748,12 @@ components:
           examples: [AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=]
     Account:
       type: object
-      required: [userId, displayName, lines]
+      description: The app only shows `displayName` and `email`; both come from the ID token.
+      required: [displayName, email, lines]
       properties:
-        userId:
-          type: string
         displayName:
+          type: string
+        email:
           type: string
         lines:
           type: array
@@ -1008,12 +1033,12 @@ components:
         The JSON text that a push carries encrypted (`x-fcm-messages`). Kotlin `PushPayload` (sealed).
       oneOf:
         - $ref: '#/components/schemas/PushIncomingCall'
-        - $ref: '#/components/schemas/PushMessage'
+        - $ref: '#/components/schemas/PushChanges'
       discriminator:
         propertyName: type
         mapping:
           incoming_call: '#/components/schemas/PushIncomingCall'
-          message: '#/components/schemas/PushMessage'
+          changes: '#/components/schemas/PushChanges'
     PushIncomingCall:
       type: object
       description: Kotlin `PushPayload.IncomingCall`.
@@ -1030,15 +1055,15 @@ components:
         from:
           type: string
           description: Caller number; an empty string if the caller ID is withheld.
-    PushMessage:
+    PushChanges:
       type: object
       description: |
-        Kotlin `PushPayload.Message`. No content: the app reads the change feed.
+        Kotlin `PushPayload.Changes`. No content: the app reads the change feed.
       required: [type]
       properties:
         type:
           type: string
-          const: message
+          const: changes
 
     # ---- Errors ----
     ApiError:
@@ -1090,12 +1115,11 @@ x-fcm-messages:
       cannot be presented, the app sends `hangupCall` with `failed` and shows a missed-call
       notification. That includes a push that FCM delivers with normal priority to a background app,
       because Android then refuses the service. There is no push for the end of a call.
-  message:
-    payload: '#/components/schemas/PushMessage'
-    fcm: {priority: HIGH for a new inbound message and NORMAL for a status change, ttl: default}
+  changes:
+    payload: '#/components/schemas/PushChanges'
+    fcm: {priority: HIGH for a new inbound message and NORMAL otherwise, ttl: default}
     description: |
-      There is something new in `getChanges`: an inbound message was stored, or the status of an
-      outbound message changed. Sent after the change is visible in the feed. The app enqueues one
-      job that reads the feed; it takes nothing from the push itself, so lost, repeated and
-      reordered pushes do no harm. One hour after its last complete read the app also reads the feed
-      without a push.
+      There is something new in `getChanges`: an inbound message, a new `status` of an outbound
+      one, or an ended call. Sent after the change is visible in the feed. The app enqueues one job
+      that reads the feed; it takes nothing from the push itself, so lost, repeated and reordered
+      pushes do no harm.

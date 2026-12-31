@@ -98,15 +98,15 @@ class CallManager(
             endReason = state.endReason,
         )
         // A call the user answered here and that then failed was seen, not missed.
-        if (record.missed && !session.answered) {
-            notifications.showMissedCall(state.remoteNumber, state.displayName, state.callId)
+        // One that the change feed has already brought was announced from there.
+        if (record.missed && !session.answered && calls.byIds(listOf(state.callId)).isEmpty()) {
+            notifications.showMissedCall(record, state.displayName)
         }
         store(record)
     }
 
     /** An incoming call that does not even get to ring: rejected and announced as missed. */
     private fun refuse(push: PushPayload.IncomingCall, displayName: String?, reason: HangupReason, endReason: CallEndReason) {
-        notifications.showMissedCall(push.from, displayName, push.callId)
         val now = clock()
         val record = CallRecord(
             callId = push.callId,
@@ -119,6 +119,7 @@ class CallManager(
             endedAt = now,
             endReason = endReason,
         )
+        notifications.showMissedCall(record, displayName)
         scope.launch { store(record) }
         scope.launch {
             try {

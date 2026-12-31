@@ -1,3 +1,4 @@
+import com.android.build.api.variant.BuildConfigField
 import com.google.gms.googleservices.GoogleServicesPlugin
 
 plugins {
@@ -36,8 +37,6 @@ android {
         // In-process fake backend with loopback media: runs with no server.
         create("mock") {
             dimension = "backend"
-            applicationIdSuffix = ".mock"
-            buildConfigField("String", "BACKEND_BASE_URL", "\"https://mock.invalid/v1/\"")
         }
         // Real backend implementing docs/backend-api.yaml.
         create("prod") {
@@ -48,14 +47,11 @@ android {
     }
 
     buildTypes {
+        // The private app of the Workspace, whatever the flavor: moving from mock to prod is then an
+        // ordinary update. Google Play never lets a private app become public, so it has its own id
+        // and leaves the main one free. GitHub Actions signs it.
         release {
-            isMinifyEnabled = false
-        }
-        // The private app of the Workspace. Google Play never lets a private app become public, so
-        // it has its own id and leaves the main one free. GitHub Actions signs it (docs/PUBLISHING.md).
-        create("internal") {
-            initWith(getByName("release"))
-            matchingFallbacks += "release"
+            applicationIdSuffix = ".internal"
         }
     }
     compileOptions {
@@ -66,7 +62,7 @@ android {
         compose = true
         buildConfig = true
     }
-    // The build type the unit tests run against: internal on main, where it is what gets published.
+    // The build type the unit tests run against: release on main, where it is what gets published.
     testBuildType = (project.findProperty("testBuildType") as String?) ?: "debug"
     testOptions {
         unitTests.isIncludeAndroidResources = true
@@ -81,9 +77,17 @@ android {
 }
 
 androidComponents {
-    // One id whatever the flavor: moving from mock to prod is then an ordinary update.
-    onVariants(selector().withBuildType("internal")) {
-        it.applicationId.set("codes.thisguy.apps.flarephone.internal")
+    // Beside a debug build of prod on the same phone.
+    onVariants(selector().withName("mockDebug")) {
+        it.applicationId.set("codes.thisguy.apps.flarephone.mock")
+    }
+    onVariants(selector().withFlavor("backend" to "prod")) {
+        // Runs only when prod is built; the other flavor needs no id.
+        it.buildConfigFields?.put("GOOGLE_CLIENT_ID", provider {
+            val id = project.findProperty("googleClientId")
+                ?: throw GradleException("The prod flavor needs -PgoogleClientId=<web client id>, see README.md")
+            BuildConfigField("String", "\"$id\"", null)
+        })
     }
 }
 
@@ -127,6 +131,9 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.webrtc)
+
+    // Sign in with Google; the mock flavor makes up its user.
+    "prodImplementation"(libs.googleid)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

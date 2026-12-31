@@ -1,19 +1,17 @@
 package codes.thisguy.apps.flarephone.push
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Context
-import android.content.pm.PackageManager
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
-import androidx.core.content.ContextCompat
 import codes.thisguy.apps.flarephone.AppIntents
 import codes.thisguy.apps.flarephone.AppNotifications
 import codes.thisguy.apps.flarephone.MessageNotice
 import codes.thisguy.apps.flarephone.R
+import codes.thisguy.apps.flarephone.data.CallRecord
 import codes.thisguy.apps.flarephone.data.PhoneNumbers
 
 /** Missed-call and message notifications. Call notifications live in telecom/CallNotifications. */
@@ -37,17 +35,21 @@ class DefaultAppNotifications(context: Context) : AppNotifications {
         )
     }
 
-    override fun showMissedCall(number: String, displayName: String?, callId: String) {
-        val caller = displayName?.takeIf { it.isNotBlank() } ?: number.ifBlank { context.getString(R.string.unknown_caller) }
+    override fun showMissedCall(call: CallRecord, name: String?) {
+        val caller = name ?: PhoneNumbers.format(call.remoteNumber).ifBlank { context.getString(R.string.unknown_caller) }
         val notification = NotificationCompat.Builder(context, CHANNEL_MISSED_CALLS)
             .setSmallIcon(android.R.drawable.stat_notify_missed_call)
             .setContentTitle("Missed call")
             .setContentText(caller)
             .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
             .setAutoCancel(true)
-            .setContentIntent(activity(callId.hashCode(), AppIntents.openRecents(context)))
+            .setOnlyAlertOnce(true)
+            // It may be learned from the change feed long after the call.
+            .setWhen(call.startedAt)
+            .setShowWhen(true)
+            .setContentIntent(activity(call.callId.hashCode(), AppIntents.openRecents(context)))
             .build()
-        post(callId, ID_MISSED_CALL, notification)
+        post(call.callId, ID_MISSED_CALL, notification)
     }
 
     override fun showMessages(conversationId: String, messages: List<MessageNotice>, group: Boolean) {
@@ -81,21 +83,8 @@ class DefaultAppNotifications(context: Context) : AppNotifications {
             context, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-    @SuppressLint("MissingPermission") // Checked by canPost().
-    private fun post(tag: String, id: Int, notification: android.app.Notification) {
-        if (!canPost()) return
-        try {
-            manager.notify(tag, id, notification)
-        } catch (e: SecurityException) {
-            // Permission revoked between the check and the post.
-        }
-    }
-
-    private fun canPost(): Boolean {
-        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-        return granted && manager.areNotificationsEnabled()
-    }
+    @SuppressLint("MissingPermission") // Without it Android drops the notification.
+    private fun post(tag: String, id: Int, notification: android.app.Notification) = manager.notify(tag, id, notification)
 
     companion object {
         const val CHANNEL_MISSED_CALLS = "missed_calls"

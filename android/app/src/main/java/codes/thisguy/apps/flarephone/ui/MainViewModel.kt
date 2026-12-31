@@ -26,8 +26,8 @@ sealed interface MainEvent {
     data class Notice(@StringRes val message: Int) : MainEvent
     /** A call exists (just placed, or already ongoing): bring up the call screen. */
     data object ShowCall : MainEvent
-    /** Calls need something from the user first. */
-    data object ShowSetup : MainEvent
+    /** Calls need a permission that the user has refused. */
+    data object PermissionMissing : MainEvent
 }
 
 /** Cross-screen actions: placing calls and opening message threads from anywhere. */
@@ -58,9 +58,8 @@ class MainViewModel(
             _events.trySend(MainEvent.ShowCall)
             return
         }
-        callingSetup.refresh()
-        if (!callingSetup.status.value.ready) {
-            _events.trySend(MainEvent.ShowSetup)
+        if (!callingSetup.isReady()) {
+            _events.trySend(MainEvent.PermissionMissing)
             return
         }
         val line = line() ?: return notify(R.string.error_no_line)

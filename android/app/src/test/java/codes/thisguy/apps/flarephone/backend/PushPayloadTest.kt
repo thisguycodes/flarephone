@@ -27,12 +27,12 @@ class PushPayloadTest {
         }
         assertThrows(GeneralSecurityException::class.java) { PushPayload.decrypt(payload, key.replaceFirst("AAEC", "AAED")) }
         assertThrows(IllegalArgumentException::class.java) { PushPayload.decrypt("AAAA", key) }
-        assertThrows(IllegalArgumentException::class.java) { PushPayload.decrypt("""{"type":"message"}""", key) }
+        assertThrows(IllegalArgumentException::class.java) { PushPayload.decrypt("""{"type":"changes"}""", key) }
     }
 
     @Test
     fun `a payload must have a known type and every property, and may have more`() {
-        assertEquals(PushPayload.Message, parse("""{"type":"message","future":1}"""))
+        assertEquals(PushPayload.Changes, parse("""{"type":"changes","future":1}"""))
         assertEquals(
             PushPayload.IncomingCall("c1", "l1", from = ""),
             parse("""{"type":"incoming_call","callId":"c1","lineId":"l1","from":"","future":1}"""),

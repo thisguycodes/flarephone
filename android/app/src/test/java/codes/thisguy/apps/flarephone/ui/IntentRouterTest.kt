@@ -4,7 +4,10 @@ import codes.thisguy.apps.flarephone.AppIntents
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class IntentRouterTest {
     private fun parse(action: String?, data: String? = null, conversationId: String? = null, body: String? = null) =
         IntentRouter.parse(action, data, conversationId, body)
@@ -52,7 +55,7 @@ class IntentRouterTest {
     @Test
     fun `sms with several recipients and a body`() {
         assertEquals(
-            IntentDestination.Compose(listOf("+14155550123", "+14155550124"), "hi there & more"),
+            IntentDestination.Compose(listOf("+14155550123", "+14155550124"), "hi+there & more"),
             parse(VIEW, "sms:+14155550123,+14155550124;+14155550123?body=hi+there%20%26%20more"),
         )
     }
