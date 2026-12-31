@@ -47,8 +47,8 @@ class AppNavHostTest {
     fun `back looks the same whichever tab came before and however soon it starts`() {
         show()
         val expected = trace(listOf(KEYPAD, OTHER, TOP), wait = SETTLED) { swipe() }
-        // The top screen has shrunk in place, with the dial pad visible at the edge.
-        assertEquals(Pixels(center = GREEN, edge = RED), expected[expected.lastIndex - 1])
+        // The top screen has shrunk away from the finger, with the dial pad visible behind it.
+        assertEquals(Pixels(left = RED, center = GREEN, right = GREEN), expected[expected.lastIndex - 1])
 
         for (wait in listOf(0L, 16L, 50L, 200L, 650L, SETTLED)) {
             for (path in listOf(listOf(KEYPAD, TOP), listOf(KEYPAD, OTHER, TOP), listOf(KEYPAD, TOP, KEYPAD, TOP))) {
@@ -69,7 +69,7 @@ class AppNavHostTest {
         for ((color, step) in steps) {
             rule.runOnUiThread { step() }
             repeat(DRAWN_FRAMES) { rule.mainClock.advanceTimeByFrame() }
-            assertEquals(Pixels(color, color), pixels())
+            assertEquals(Pixels(color, color, color), pixels())
         }
     }
 
@@ -80,10 +80,22 @@ class AppNavHostTest {
         val seen = trace(listOf(KEYPAD, TOP), SETTLED) {
             swipe(complete = false)
             settle()
-            assertEquals(Pixels(GREEN, GREEN), pixels())
+            assertEquals(Pixels(GREEN, GREEN, GREEN), pixels())
             swipe()
         }
         assertEquals(expected, seen)
+    }
+
+    @Test
+    fun `the screen shrinks away from the side of the swipe, also after a cancelled one`() {
+        show()
+        trace(listOf(KEYPAD, TOP), SETTLED) {
+            swipe(complete = false)
+            settle()
+            val seen = swipe(edge = BackEventCompat.EDGE_RIGHT)
+            assertEquals(Pixels(left = GREEN, center = GREEN, right = RED), seen.last())
+            seen
+        }
     }
 
     private fun show() {
@@ -113,11 +125,11 @@ class AppNavHostTest {
         return seen + pixels()
     }
 
-    private fun swipe(complete: Boolean = true): List<Pixels> {
+    private fun swipe(complete: Boolean = true, edge: Int = BackEventCompat.EDGE_LEFT): List<Pixels> {
         val dispatcher = rule.activity.onBackPressedDispatcher
-        rule.runOnUiThread { dispatcher.dispatchOnBackStarted(event(0f)) }
+        rule.runOnUiThread { dispatcher.dispatchOnBackStarted(event(0f, edge)) }
         val seen = listOf(0.1f, 0.3f, 0.5f, 0.9f).map { progress ->
-            rule.runOnUiThread { dispatcher.dispatchOnBackProgressed(event(progress)) }
+            rule.runOnUiThread { dispatcher.dispatchOnBackProgressed(event(progress, edge)) }
             repeat(DRAWN_FRAMES) { rule.mainClock.advanceTimeByFrame() }
             pixels()
         }
@@ -131,17 +143,17 @@ class AppNavHostTest {
         rule.waitForIdle()
     }
 
-    private fun event(progress: Float) = BackEventCompat(100f * progress, 400f, progress, BackEventCompat.EDGE_LEFT)
+    private fun event(progress: Float, edge: Int) = BackEventCompat(100f * progress, 400f, progress, edge)
 
     private fun pixels(): Pixels = rule.runOnUiThread {
         val view = rule.activity.window.decorView
         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         view.draw(Canvas(bitmap))
-        Pixels(center = bitmap.getPixel(200, 400), edge = bitmap.getPixel(6, 400))
+        Pixels(bitmap.getPixel(6, 400), bitmap.getPixel(200, 400), bitmap.getPixel(393, 400))
     }
 
-    private data class Pixels(val center: Int, val edge: Int) {
-        override fun toString() = "%08x/%08x".format(center, edge)
+    private data class Pixels(val left: Int, val center: Int, val right: Int) {
+        override fun toString() = "%08x/%08x/%08x".format(left, center, right)
     }
 
     private companion object {
