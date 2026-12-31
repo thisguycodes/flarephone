@@ -57,6 +57,10 @@ class TestPhone(
     /** Of the backup. */
     var time = 1_000L
 
+    /** Since the phone was started. */
+    var uptime = 0L
+    var restoreRequests = 0
+
     private val onUpToDate = {
         upToDates++
         upToDate()
@@ -73,6 +77,7 @@ class TestPhone(
 
     val backup = Backup(context, db, identity, backend, keys, drive, clock = { time })
     val restore = Restore(context, db, identity, backend, keys, drive, backup, notifications, requestSync = { syncRequests++ })
+    val keyTransfer = KeyTransfer(db, identity, keys, drive, restore, requestRestore = { restoreRequests++ }, clock = { uptime })
 
     init {
         runBlocking { db.stateDao().save(AppState("1", "thisguy@example.com", "ThisGuy", restored = restored, lastBackup = 0)) }

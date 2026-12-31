@@ -18,6 +18,7 @@ import codes.thisguy.apps.flarephone.data.Backup
 import codes.thisguy.apps.flarephone.data.CallDao
 import codes.thisguy.apps.flarephone.data.ContactNames
 import codes.thisguy.apps.flarephone.data.DefaultSessionRepository
+import codes.thisguy.apps.flarephone.data.KeyTransfer
 import codes.thisguy.apps.flarephone.data.MessageRepository
 import codes.thisguy.apps.flarephone.data.QueueStore
 import codes.thisguy.apps.flarephone.data.Restore
@@ -75,6 +76,7 @@ class AppContainer(private val app: Application) {
     val sync = Sync(app, db, backend, identity, tokens, queue, upToDate)
     val backup = Backup(app, db, identity, backend, backupKeys, drive)
     val restore = Restore(app, db, identity, backend, backupKeys, drive, backup, notifications, requestSync)
+    val keyTransfer = KeyTransfer(db, identity, backupKeys, drive, restore, requestRestore = ::backUpNow)
     val callingSetup = CallingSetup(app, session)
     val callHost = AndroidCallHost(app, callingSetup)
 

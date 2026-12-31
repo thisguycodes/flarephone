@@ -65,6 +65,13 @@
                 <data android:scheme="sms" />
                 <data android:scheme="smsto" />
             </intent-filter>
+            <!-- The code of another phone that asks for the backup key, scanned with a camera app. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="flarephone.app" android:path="/pair" />
+            </intent-filter>
             <!-- System call log "call back". -->
             <intent-filter>
                 <action android:name="android.telecom.action.CALL_BACK" />

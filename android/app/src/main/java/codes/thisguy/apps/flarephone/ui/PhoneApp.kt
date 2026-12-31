@@ -61,6 +61,7 @@ import androidx.navigation.navArgument
 import codes.thisguy.apps.flarephone.AppIntents
 import codes.thisguy.apps.flarephone.R
 import codes.thisguy.apps.flarephone.appContainer
+import codes.thisguy.apps.flarephone.backend.CodeScanner
 import codes.thisguy.apps.flarephone.data.BackupProblem
 import codes.thisguy.apps.flarephone.data.SessionState
 import codes.thisguy.apps.flarephone.telecom.CallPhase
@@ -77,6 +78,9 @@ import codes.thisguy.apps.flarephone.ui.messages.ConversationsScreen
 import codes.thisguy.apps.flarephone.ui.messages.ConversationsViewModel
 import codes.thisguy.apps.flarephone.ui.messages.NewMessageDialog
 import codes.thisguy.apps.flarephone.ui.messages.ThreadScreen
+import codes.thisguy.apps.flarephone.ui.pair.ReceiveKeyScreen
+import codes.thisguy.apps.flarephone.ui.pair.SendKeyDialog
+import codes.thisguy.apps.flarephone.ui.pair.SendKeyViewModel
 import codes.thisguy.apps.flarephone.ui.recents.RecentsScreen
 import codes.thisguy.apps.flarephone.ui.settings.SettingsScreen
 import java.io.IOException
@@ -87,6 +91,7 @@ private object Routes {
     const val RECENTS = "recents"
     const val MESSAGES = "messages"
     const val SETTINGS = "settings"
+    const val RECEIVE_KEY = "receiveKey"
     const val ARG_CONVERSATION = "conversationId"
     const val ARG_DRAFT = "draft"
     const val THREAD = "thread/{$ARG_CONVERSATION}?$ARG_DRAFT={$ARG_DRAFT}"
@@ -136,6 +141,7 @@ private fun MainScaffold(
     val navController = rememberNavController()
     var dialled by rememberSaveable { mutableStateOf("") }
     val conversationsViewModel = appViewModel { ConversationsViewModel(it.messages, it.contactNames) }
+    val sendKey = appViewModel { SendKeyViewModel(CodeScanner::scan, it.keyTransfer::send, it::checkBackup) }
     val snackbar = remember { SnackbarHostState() }
     val backupProblem by context.appContainer.backup.problem.collectAsStateWithLifecycle()
     val latestCall by mainViewModel.call.collectAsStateWithLifecycle(null)
@@ -189,6 +195,8 @@ private fun MainScaffold(
             is IntentDestination.Conversation ->
                 navController.navigate(Routes.thread(destination.conversationId, null)) { launchSingleTop = true }
             IntentDestination.Recents -> navController.navigateToTab(Routes.RECENTS)
+            IntentDestination.GetKey -> navController.navigate(Routes.RECEIVE_KEY) { launchSingleTop = true }
+            is IntentDestination.SendKey -> sendKey.ask(destination.link)
         }
         onDestinationHandled()
     }
@@ -259,7 +267,13 @@ private fun MainScaffold(
                     )
                 }
                 screen(Routes.SETTINGS) {
-                    SettingsScreen()
+                    SettingsScreen(
+                        onReceiveKey = { navController.navigate(Routes.RECEIVE_KEY) { launchSingleTop = true } },
+                        onSendKey = { sendKey.scan(context) },
+                    )
+                }
+                screen(Routes.RECEIVE_KEY) {
+                    ReceiveKeyScreen(onBack = { navController.popBackStack() })
                 }
                 screen(
                     route = Routes.THREAD,
@@ -284,6 +298,7 @@ private fun MainScaffold(
         }
     }
 
+    SendKeyDialog(sendKey)
     if (showNewMessage) {
         NewMessageDialog(
             onDismiss = { showNewMessage = false },

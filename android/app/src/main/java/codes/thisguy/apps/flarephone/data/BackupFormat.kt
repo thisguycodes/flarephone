@@ -44,16 +44,22 @@ class BackedUpMessage(val message: Message, val read: Boolean)
 class BackupCipher(key: ByteArray) {
     private val fileKey = SecretKeySpec(hmac(key, "file".toByteArray()), "AES")
     private val compareKey = hmac(key, "compare".toByteArray())
-    private val prefix = hmac(key, "id".toByteArray()).copyOf(8).toHexString()
 
-    fun keysName(deviceId: String) = "$prefix.$deviceId.keys"
-    fun monthName(deviceId: String, month: String) = "$prefix.$deviceId.$month"
-    fun pictureName(messageId: String, position: Int) = "$prefix.file.$messageId.$position"
+    /** Of the key. The names of all its files start with it. */
+    val id = hmac(key, "id".toByteArray()).copyOf(8).toHexString()
 
-    fun owns(name: String) = name.startsWith("$prefix.")
+    fun keysName(deviceId: String) = "$id.$deviceId.keys"
+    fun monthName(deviceId: String, month: String) = "$id.$deviceId.$month"
+    fun pictureName(messageId: String, position: Int) = "$id.file.$messageId.$position"
+
+    /** Holds the key of [other], which this phone or another one has used before. */
+    fun olderKeyName(other: BackupCipher) = "$id.${other.id}.older"
+
+    fun owns(name: String) = name.startsWith("$id.")
 
     /** The device of a [keysName] of this key. */
     fun deviceOfKeys(name: String): String? = if (owns(name) && name.endsWith(".keys")) name.split('.')[1] else null
+    fun isOlderKey(name: String) = owns(name) && name.endsWith(".older")
     fun isMonth(name: String) = owns(name) && MONTH.matches(name)
 
     /** Tells whether two contents differ. Not a plain hash, against which guesses could be tested. */
@@ -77,7 +83,7 @@ class BackupCipher(key: ByteArray) {
         return if (isPicture(name)) plain else GZIPInputStream(plain.inputStream()).use { it.readBytes() }
     }
 
-    private fun isPicture(name: String) = name.startsWith("$prefix.file.")
+    private fun isPicture(name: String) = name.startsWith("$id.file.")
 
     private fun cipher(mode: Int, name: String, nonce: ByteArray) = Cipher.getInstance("AES/GCM/NoPadding").apply {
         init(mode, fileKey, GCMParameterSpec(128, nonce))

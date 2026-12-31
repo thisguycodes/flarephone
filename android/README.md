@@ -51,14 +51,37 @@ The backend keeps what is new, encrypted for the phone, only until it is in ther
 
 - The backup runs while the phone is charging, typically at night. If something is in its way, a bar at the top
   says so: no screen lock, no permission for Drive, or four days without a backup.
-- The key is in Android's Block Store, whose copy in Google's backup is encrypted with the screen lock. It is
-  neither in Drive nor at the backend. **Without a screen lock there is no backup.** Texts arrive all the same.
-- **Set up a new phone from the old one or from Google's backup.** Only that brings the key along. Otherwise the
-  phone starts without the history, which stays in Drive, unreadable, and begins a backup of its own.
+- The key is in Android's Block Store, whose copy in Google's backup is encrypted with the screen lock. The backend
+  never has it, and Drive only an earlier one, encrypted with the one that replaced it. **Without a screen lock there is no backup.** Texts arrive all the same.
+- **Set up a new phone from the old one or from Google's backup.** That brings the key along. Otherwise the
+  phone starts without the history, which stays in Drive, unreadable, and begins a backup of its own, until it gets
+  the key from a phone that has it (below).
 - **To leave a phone, sign out in the app; do not clear its storage.** Signing out backs up, deletes the messages
   from the phone and closes the app; after signing in again on this phone they come back. Clearing the storage can
   delete the key as well.
 - "Disconnect from Drive" or "Delete hidden app data" in the settings of Google Drive deletes the backup.
+
+**The key from another phone.** The new phone shows a QR code (Settings > Get messages from another phone), the
+other one scans it (Settings > Set up another phone, or any camera app) and sends the key once the user agrees. Both
+must use the same Google account.
+
+- The new phone puts a public key into Drive. The code has the hash of that key and a secret that never gets to Drive.
+  The other phone encrypts the backup key for both. So neither Drive nor a picture of the code is enough to get it.
+- The code is valid for one answer. It ends after 5 minutes, or earlier when the user goes back. Its screen cannot be
+  captured.
+- From then on both phones use the same key. What the new phone had backed up before stays readable for both. A
+  phone that has already restored does not fetch it, though; it shows after the next sign-in.
+- If somebody can write to the user's Drive and shows a code of their own, only the question before sending stops them.
+- Somebody who has a picture of the code and can also write to the user's Drive within the 5 minutes can answer first,
+  with a key of their own. They can then read what the new phone has backed up, and what it backs up from then on. Two
+  signs: the other phone says that the code is not valid, and no old messages appear.
+- The scanner is part of Google Play services, so the app needs no camera permission. The images stay on the phone.
+  Google does get [usage data](https://developers.google.com/ml-kit/android-data-disclosure): phone model, Android and
+  app version, an identifier, speed, errors, and how the scanner zoomed. The data safety form in the Play Console has
+  to say so.
+- The code is a link to `flarephone.app`, which opens the app once Android has checked the
+  [website](../web/README.md); before that, it opens a page that points to the scanner in the app. A camera app of
+  the personal profile opens that page, too, if Flarephone is in the work profile.
 
 Not tried on a phone yet, and not known: whether Block Store brings the key to a new phone from a **work profile**.
 Other things to know about a work profile: while it is paused, the app does not ring; after a restart it rings only
@@ -72,7 +95,12 @@ once the work lock has been entered; do not install the app in both profiles, or
 
 The sign-in button needs no Google account here, and the mock needs no screen lock. Folders of the app stand in for
 Drive and Block Store. The first sign-in finds a backup there with some calls and texts. Signing out deletes these
-folders, too, so what you add does not come back. Scripted numbers:
+folders, too, so what you add does not come back.
+
+"Set up another phone" opens no camera here: the mock plays the new phone and answers with its code. "Get messages from
+another phone" shows a real code, but nothing can answer it, because two phones with the mock share no Drive.
+
+Scripted numbers:
 
 | Dial or text | What happens |
 |---|---|
@@ -176,7 +204,8 @@ sign-in, Firebase, the Android OAuth clients and the website's `assetlinks.json`
 
 The store listing is in [`store/`](store), one folder per language: name, descriptions, icon and banner. The
 screenshots are taken in each run, on an emulator, of the very bundle that is published;
-[`store/screenshots.py`](store/screenshots.py) names the screens. The listing is published together with the app,
+[`store/screenshots.py`](store/screenshots.py) names the screens. It then sends the backup key to a new phone that the
+mock plays. The listing is published together with the app,
 and overwrites changes made in the Play Console. Category, tags and contact details can only be set there.
 
 The workflow signs the bundle with the upload key in the secrets `UPLOAD_KEYSTORE` and

@@ -126,6 +126,10 @@ interface StateDao {
     @Query("UPDATE state SET restored = 1, last = 0")
     suspend fun setRestored()
 
+    /** There is more to fetch from the backups. */
+    @Query("UPDATE state SET restored = 0")
+    suspend fun setNotRestored()
+
     @Query("UPDATE state SET lastBackup = :time")
     suspend fun setLastBackup(time: Long)
 

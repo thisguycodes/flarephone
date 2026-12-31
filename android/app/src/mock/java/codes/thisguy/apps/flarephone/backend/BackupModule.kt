@@ -46,9 +46,15 @@ class FolderDrive(private val folder: File, private val seed: suspend (DriveFile
     override suspend fun read(id: String): ByteArray =
         File(folder, id).takeIf { it.isFile }?.readBytes() ?: throw IOException("no such file")
 
-    override suspend fun write(id: String?, name: String, mac: String, content: ByteArray) {
+    override suspend fun write(id: String?, name: String, mac: String, content: ByteArray): String {
         macs.mkdirs()
         File(macs, name).writeText(mac)
         File(folder, name).writeBytes(content)
+        return name
+    }
+
+    override suspend fun delete(id: String) {
+        File(folder, id).delete()
+        File(macs, id).delete()
     }
 }

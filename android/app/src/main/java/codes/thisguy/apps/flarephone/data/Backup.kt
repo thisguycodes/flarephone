@@ -75,6 +75,9 @@ class Backup(
         result
     }
 
+    /** Runs [block] while there is no backup in progress. */
+    suspend fun <T> pausedFor(block: suspend () -> T): T = lock.withLock { block() }
+
     /**
      * Looks for a [problem] without backing up. True if that should follow at once: what was missing is
      * there again, or the screen lock is gone, and then [run] takes the key out of the cloud.

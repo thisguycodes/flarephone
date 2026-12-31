@@ -8,6 +8,7 @@ and MMS relayed by a backend.
 | Path | What |
 |---|---|
 | [`android/`](android/README.md) | The Android app. Runs without a server in its `mock` flavor. |
+| [`web/`](web/README.md) | The website flarephone.app: the page behind the link in a pairing code |
 | [`docs/backend-api.yaml`](docs/backend-api.yaml) | OpenAPI 3.1: the contract between the app and the backend (normative) |
 | [`docs/backend-api.md`](docs/backend-api.md) | Call and message flows, and what the backend does at Cloudflare and the phone provider |
 

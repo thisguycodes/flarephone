@@ -278,12 +278,31 @@ at once: `adb shell cmd jobscheduler run -f <application id> <job id>`; the ids 
 | 10.20 | **Sign in, receive texts and a picture, leave the phone on the charger overnight** | The backend gets `POST /queue/confirm` once, and its queue for this device is empty |
 | 10.21 | **Sign out, sign in again on the same phone** | All texts, pictures and calls come back, nothing is announced; texts that arrived in between come, too, and are announced once |
 | 10.22 | **Set up a second phone from the first one, sign in**; the same from Google's backup after the first phone was reset | As 10.21 |
-| 10.23 | As 10.22, but set the second phone up as new | No history; one notification that an earlier backup could not be opened. The first phone goes on with its own backup |
+| 10.23 | As 10.22, but set the second phone up as new | No history; one notification that an earlier backup could not be opened, which opens the code of row 10.29 when tapped. The first phone goes on with its own backup |
 | 10.24 | **10.21 and 10.22 in a work profile** | Record whether Block Store brings the key along: Google does not document it |
 | 10.25 | Remove the screen lock, open the app; set one again | A bar asks for a screen lock and opens the settings; it goes when there is one again, and the backup goes on with the same files |
 | 10.26 | Take the access to Drive away in the Google account, open the app | A bar asks for it, one tap opens Google's question. Texts arrive meanwhile |
 | 10.27 | The day after the sign-in, with the app closed: does the backup job get an access token without a question? | Yes |
 | 10.28 | Pause the work profile for a weekend | Missed calls and texts appear by themselves after it; no new sign-in |
+
+### The backup key from another phone (prod)
+
+Two phones with the same Google account, A with the messages, B set up as new. Release build: nothing else shows that
+the shrunk scanner works.
+
+| # | Steps | Expected |
+|---|---|---|
+| 10.29 | **B: Settings > Get messages from another phone. A: Settings > Set up another phone, scan, Send** | A asks before it sends, then says "Key sent"; within a few seconds B says that it has the key, and the messages, pictures and calls of A appear. B's own are still there |
+| 10.30 | 10.29 with brightness low, dark mode, and with several phones as A | The code is read at arm's length. B is at full brightness while it shows the code, and back to normal after it |
+| 10.31 | **10.29 with the camera app of A instead** | The link opens Flarephone with the question. `adb shell pm get-app-links codes.thisguy.apps.flarephone.internal` shows `flarephone.app: verified`. Record camera apps that lose the part after `#` ("not a Flarephone code") |
+| 10.32 | Screenshot, screen recording and recent apps while B shows the code | No code in any of them. B does not turn its screen off |
+| 10.33 | Turn B while it shows the code; go to another app and come back; leave the screen and open it again | The same code; the same code; a new one, and the old one is "not valid" |
+| 10.34 | Wait 5 minutes; then scan the old code | "This code has expired" on B, "not valid" on A. Record whether it is the same with B on its home screen for these 5 minutes |
+| 10.35 | Close the scanner without scanning; scan some other QR code; choose Cancel in the question | Nothing; "not a Flarephone code"; nothing is sent, and the code can still be used |
+| 10.36 | Different Google accounts on A and B | "Not valid" on A |
+| 10.37 | Airplane mode on A, then on B, before and while the code is shown | A message and Try again. B goes on once it is connected again |
+| 10.38 | First scan ever on A, with Google Play services just installed or without a network | Record whether the scanner opens |
+| 10.39 | 10.29 and 10.31 with the app in a work profile, also with its camera switched off by the administrator | Record what works. The personal camera app opens the website |
 
 ## 11. Build variants
 

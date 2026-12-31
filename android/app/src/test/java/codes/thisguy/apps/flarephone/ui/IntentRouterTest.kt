@@ -81,12 +81,24 @@ class IntentRouterTest {
         )
         assertNull(parse(AppIntents.ACTION_OPEN_CONVERSATION))
         assertEquals(IntentDestination.Recents, parse(AppIntents.ACTION_OPEN_RECENTS))
+        assertEquals(IntentDestination.GetKey, parse(AppIntents.ACTION_GET_KEY))
     }
 
     @Test
     fun `call back from the system call log`() {
         assertEquals(IntentDestination.CallBack("t1"), IntentRouter.parse(CALL_BACK, null, null, null, telecomId = "t1"))
         assertEquals(IntentDestination.Dial(""), parse(CALL_BACK))
+    }
+
+    @Test
+    fun `the link of a pairing code is kept whole, but not in a log`() {
+        for (link in listOf("https://flarephone.app/pair#0123", "https://flarephone.app/pair")) {
+            assertEquals(IntentDestination.SendKey(link), parse(VIEW, link))
+        }
+        assertEquals("SendKey", IntentDestination.SendKey("https://flarephone.app/pair#0123").toString())
+        assertNull(parse(SENDTO, "https://flarephone.app/pair#0123"))
+        assertNull(parse(VIEW, "https://flarephone.app/other#0123"))
+        assertNull(parse(VIEW, "https://example.com/pair#0123"))
     }
 
     @Test

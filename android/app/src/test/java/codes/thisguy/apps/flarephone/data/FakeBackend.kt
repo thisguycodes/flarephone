@@ -229,6 +229,6 @@ class RecordingNotifications : AppNotifications {
     }
 
     override fun cancelNotice(notice: Notice) {
-        notices -= notice
+        notices.removeAll { it == notice }
     }
 }

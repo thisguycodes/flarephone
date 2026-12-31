@@ -10,6 +10,7 @@ object AppIntents {
 
     const val ACTION_OPEN_CONVERSATION = "codes.thisguy.apps.flarephone.action.OPEN_CONVERSATION"
     const val ACTION_OPEN_RECENTS = "codes.thisguy.apps.flarephone.action.OPEN_RECENTS"
+    const val ACTION_GET_KEY = "codes.thisguy.apps.flarephone.action.GET_KEY"
     const val EXTRA_CONVERSATION_ID = "conversation_id"
     const val EXTRA_ANSWER_CALL_ID = "answer_call_id"
 
@@ -37,6 +38,12 @@ object AppIntents {
 
     fun openRecents(context: Context): Intent =
         Intent(ACTION_OPEN_RECENTS)
+            .setClassName(context, MAIN_ACTIVITY)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+    /** Shows the code with which another phone hands over its backup key. */
+    fun getKey(context: Context): Intent =
+        Intent(ACTION_GET_KEY)
             .setClassName(context, MAIN_ACTIVITY)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 }

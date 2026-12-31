@@ -87,6 +87,7 @@ class DefaultAppNotifications(context: Context) : AppNotifications {
 
     override fun showNotice(notice: Notice, time: Long) {
         val text = context.getString(notice.text)
+        val target = if (notice == Notice.OTHER_BACKUP) AppIntents.getKey(context) else AppIntents.openApp(context)
         val notification = NotificationCompat.Builder(context, CHANNEL_NOTICES)
             .setSmallIcon(android.R.drawable.stat_notify_error)
             .setContentTitle(context.getString(notice.title, DateUtils.formatDateTime(context, time, WITH_DATE)))
@@ -94,7 +95,7 @@ class DefaultAppNotifications(context: Context) : AppNotifications {
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setCategory(NotificationCompat.CATEGORY_ERROR)
             .setAutoCancel(true)
-            .setContentIntent(activity(notice.ordinal, AppIntents.openApp(context)))
+            .setContentIntent(activity(notice.ordinal, target))
             .build()
         post(notice.name, ID_NOTICE, notification)
     }
