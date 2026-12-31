@@ -1,3 +1,5 @@
+<img src="docs/logo.png" alt="" width="128">
+
 # Flarephone
 
 A phone app for Android whose calls run over Cloudflare Realtime (SIP dial-in and WebRTC), with SMS
