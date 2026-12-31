@@ -7,7 +7,8 @@ routing, Bluetooth, FCM wake-up and lock-screen behaviour can only be checked on
 
 Pixel 11, Android 17, mock flavor, 2026-12-22. "Live" means that the system reported the app's recording
 as not silenced; it says nothing about the sound at the far end. **These runs used the build before the current WebRTC
-library, change feed and contact picker, so repeat them once.**
+library, change feed and contact picker, and before the app talked to Telecom without
+`androidx.core.telecom`, so repeat them once, and with them all of sections 5 and 6.**
 
 | Checked | Result | Related rows |
 |---|---|---|
@@ -38,6 +39,7 @@ Keep a log of every run: `adb logcat -s FlareCall`. Besides the phases it shows:
 | `call screen resumed` | The call screen is in front; only now can the service take the microphone |
 | `microphone foreground ok` | The service has the microphone; media and the backend come after this |
 | `microphone foreground refused` | Android refused; the call ends as failed |
+| `accepted by Telecom` | Telecom has the call. `Telecom refused the call` ends it; `Telecom refused a request` names a code of `CallException` |
 
 An answered call with no `microphone foreground` line ended because the call screen did not come up
 within 5 s.
@@ -175,8 +177,8 @@ Call the provider number from a second phone. Run 4.1 to 4.3 with the app (a) in
 | 4.15 | Do Not Disturb with calls allowed and not allowed; battery saver | No ringing when Do Not Disturb filters calls. Record the rest |
 | 4.16 | Do Not Disturb with calls allowed from starred contacts only: a call from a starred contact, then one from an unknown number | The first rings, the second does not |
 | 4.17 | Two devices on one account, the event stream blocked on the second. Answer on the first, then on the second while it still rings | The second shows the call as ended; the first stays connected |
-| 4.17 | A push that arrives after the caller hung up | Rings for a moment at most, until the event stream reports the end |
 | 4.18 | A call from a number in the contacts, and one from a number that is not | The first shows the contact's name in the notification, on the call screen and in recents |
+| 4.19 | A push that arrives after the caller hung up | Rings for a moment at most, until the event stream reports the end |
 
 ## 5. Audio routing
 
@@ -197,6 +199,7 @@ communication device.
 | 5.10 | Volume keys during a call | They change the call volume |
 | 5.11 | Android Auto, car kit, watch, if available | Record the behaviour, including the microphone after answering there |
 | 5.12 | Mute an app call, answer a SIM call, come back | The screen shows whether the microphone is really muted: Telecom may have ended the mute |
+| 5.13 | Open the audio picker with a wired headset plugged in, and with two Bluetooth devices | Every device once, in a fixed order, and the one in use is marked |
 
 ## 6. SIM calls and other calling apps
 
@@ -227,7 +230,7 @@ communication device.
 | 8.3 | Rotate, switch dark mode, change the font scale during a call | The call survives |
 | 8.4 | Swipe the app away during a call | The call continues with audio both ways |
 | 8.5 | Tap a missed-call notification | Opens recents; calling back from there works |
-| 8.6 | Wi-Fi to mobile data during a call | Audio continues after at most a short gap, with no new `offerMedia` request. If the call ends after about 20 s, the SFU did not accept the new address |
+| 8.6 | Wi-Fi to mobile data during a call | Audio continues after at most a short gap, with no new request to the backend. If the call ends after about 20 s, the SFU did not accept the new address |
 | 8.7 | Airplane mode for 15 s during a call | As 8.6 |
 | 8.8 | **Sign out, then call the number** | The app closes. This device does not ring; no notification of the app is left. Opened again, the app shows the login, and asks for its permissions after it. Also sign out in airplane mode |
 | 8.9 | Open Settings during a call, and while a call rings | Sign out is disabled until the call is over |
@@ -265,6 +268,7 @@ No SMS permission is requested and the system SMS app is not involved in any of 
 | 10.15 | prod | Airplane mode on, read a thread with unread messages, airplane mode off | The badge stays cleared |
 | 10.15 | prod | Receive three texts in one conversation without opening it | One notification that lists all three |
 | 10.16 | both | New message to a valid and an invalid number | "That isn't a valid phone number"; nothing is sent to either |
+| 10.17 | both | Send a text, then `adb shell dumpsys jobscheduler codes.thisguy.apps.flarephone.mock` (or the prod id) | The job of `hourly-sync` is due an hour after the last sync; opening the app moves it |
 
 ## 11. Build variants
 

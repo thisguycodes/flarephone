@@ -23,25 +23,16 @@ internal interface BackendService {
     suspend fun registerDevice(@Path("installationId") installationId: String)
 
     @PUT("calls/{callId}")
-    suspend fun placeCall(@Path("callId") callId: String, @Body request: PlaceCallRequest): CallInfo
-
-    @GET("calls/{callId}")
-    suspend fun getCall(@Path("callId") callId: String): CallInfo
-
-    @POST("calls/{callId}/media")
-    suspend fun offerMedia(@Path("callId") callId: String, @Body request: MediaOfferRequest): MediaAnswerResponse
-
-    @POST("calls/{callId}/media/renegotiate")
-    suspend fun renegotiateMedia(@Path("callId") callId: String, @Body request: RenegotiateRequest)
+    suspend fun placeCall(@Path("callId") callId: String, @Body request: PlaceCallRequest): SdpAnswer
 
     @POST("calls/{callId}/answer")
-    suspend fun answerCall(@Path("callId") callId: String): CallInfo
+    suspend fun answerCall(@Path("callId") callId: String, @Body offer: SdpOffer): SdpAnswer
 
-    @POST("calls/{callId}/decline")
-    suspend fun declineCall(@Path("callId") callId: String, @Body request: DeclineRequest)
+    @POST("calls/{callId}/media/answer")
+    suspend fun answerMedia(@Path("callId") callId: String, @Body answer: SdpAnswer)
 
     @POST("calls/{callId}/hangup")
-    suspend fun hangupCall(@Path("callId") callId: String)
+    suspend fun hangupCall(@Path("callId") callId: String, @Body request: HangupRequest)
 
     @POST("calls/{callId}/dtmf")
     suspend fun sendDtmf(@Path("callId") callId: String, @Body request: DtmfRequest)

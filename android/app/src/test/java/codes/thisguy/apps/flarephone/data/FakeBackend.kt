@@ -6,18 +6,16 @@ import codes.thisguy.apps.flarephone.backend.Account
 import codes.thisguy.apps.flarephone.backend.BackendApi
 import codes.thisguy.apps.flarephone.backend.BackendException
 import codes.thisguy.apps.flarephone.backend.CallEvent
-import codes.thisguy.apps.flarephone.backend.CallInfo
 import codes.thisguy.apps.flarephone.backend.ChangesPage
-import codes.thisguy.apps.flarephone.backend.DeclineRequest
 import codes.thisguy.apps.flarephone.backend.DtmfRequest
+import codes.thisguy.apps.flarephone.backend.HangupRequest
 import codes.thisguy.apps.flarephone.backend.Line
 import codes.thisguy.apps.flarephone.backend.LoginRequest
 import codes.thisguy.apps.flarephone.backend.LoginResponse
-import codes.thisguy.apps.flarephone.backend.MediaAnswerResponse
-import codes.thisguy.apps.flarephone.backend.MediaOfferRequest
 import codes.thisguy.apps.flarephone.backend.MessageFile
 import codes.thisguy.apps.flarephone.backend.PlaceCallRequest
-import codes.thisguy.apps.flarephone.backend.RenegotiateRequest
+import codes.thisguy.apps.flarephone.backend.SdpAnswer
+import codes.thisguy.apps.flarephone.backend.SdpOffer
 import codes.thisguy.apps.flarephone.backend.SendMessageRequest
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,7 +51,7 @@ class FakeBackend : BackendApi {
     override suspend fun login(request: LoginRequest): LoginResponse {
         logins += request
         if (request.password != "secret") throw BackendException(401, BackendException.UNAUTHORIZED, "bad credentials")
-        return LoginResponse("token")
+        return LoginResponse("token", "key")
     }
 
     override suspend fun logout() {
@@ -68,13 +66,10 @@ class FakeBackend : BackendApi {
 
     override suspend fun registerDevice(installationId: String) = Unit
 
-    override suspend fun placeCall(callId: String, request: PlaceCallRequest): CallInfo = unused()
-    override suspend fun getCall(callId: String): CallInfo = unused()
-    override suspend fun offerMedia(callId: String, request: MediaOfferRequest): MediaAnswerResponse = unused()
-    override suspend fun renegotiateMedia(callId: String, request: RenegotiateRequest): Unit = unused()
-    override suspend fun answerCall(callId: String): CallInfo = unused()
-    override suspend fun declineCall(callId: String, request: DeclineRequest): Unit = unused()
-    override suspend fun hangupCall(callId: String): Unit = unused()
+    override suspend fun placeCall(callId: String, request: PlaceCallRequest): SdpAnswer = unused()
+    override suspend fun answerCall(callId: String, offer: SdpOffer): SdpAnswer = unused()
+    override suspend fun answerMedia(callId: String, answer: SdpAnswer): Unit = unused()
+    override suspend fun hangupCall(callId: String, request: HangupRequest): Unit = unused()
     override suspend fun sendDtmf(callId: String, request: DtmfRequest): Unit = unused()
     override fun callEvents(callId: String): Flow<CallEvent> = emptyFlow()
 

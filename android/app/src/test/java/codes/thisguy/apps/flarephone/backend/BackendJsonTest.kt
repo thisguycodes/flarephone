@@ -26,19 +26,19 @@ class BackendJsonTest {
 
         val offer = BackendJson.decodeFromString(
             CallEvent.serializer(),
-            """{"type":"media_offer","session":"subscribe","sdpOffer":"v=0\r\n","future":1}""",
+            """{"type":"media_offer","sdpOffer":"v=0\r\n","future":1}""",
         )
-        assertEquals(CallEvent.MediaOffer("subscribe", "v=0\r\n"), offer)
+        assertEquals(CallEvent.MediaOffer("v=0\r\n"), offer)
     }
 
     @Test
     fun `unknown keys are ignored and unknown optional enum values fall back`() {
         val info = BackendJson.decodeFromString(
             CallInfo.serializer(),
-            """{"callId":"c","direction":"outbound","lineId":"l","from":"+1","to":"+2","state":"ended",
+            """{"callId":"c","direction":"outbound","lineId":"l","from":"+1","to":"+2",
                "endReason":"abducted_by_aliens","startedAt":5,"recordingUrl":"https://x"}""",
         )
-        assertEquals(CallState.ENDED, info.state)
+        assertEquals(CallDirection.OUTBOUND, info.direction)
         assertNull(info.endReason)
         assertNull(info.answeredAt)
         assertEquals(

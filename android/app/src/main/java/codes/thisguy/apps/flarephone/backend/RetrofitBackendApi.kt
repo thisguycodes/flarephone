@@ -28,23 +28,14 @@ class RetrofitBackendApi internal constructor(
 
     override suspend fun registerDevice(installationId: String) = call { service.registerDevice(installationId) }
 
-    override suspend fun placeCall(callId: String, request: PlaceCallRequest): CallInfo =
+    override suspend fun placeCall(callId: String, request: PlaceCallRequest): SdpAnswer =
         call { service.placeCall(callId, request) }
 
-    override suspend fun getCall(callId: String): CallInfo = call { service.getCall(callId) }
+    override suspend fun answerCall(callId: String, offer: SdpOffer): SdpAnswer = call { service.answerCall(callId, offer) }
 
-    override suspend fun offerMedia(callId: String, request: MediaOfferRequest): MediaAnswerResponse =
-        call { service.offerMedia(callId, request) }
+    override suspend fun answerMedia(callId: String, answer: SdpAnswer) = call { service.answerMedia(callId, answer) }
 
-    override suspend fun renegotiateMedia(callId: String, request: RenegotiateRequest) =
-        call { service.renegotiateMedia(callId, request) }
-
-    override suspend fun answerCall(callId: String): CallInfo = call { service.answerCall(callId) }
-
-    override suspend fun declineCall(callId: String, request: DeclineRequest) =
-        call { service.declineCall(callId, request) }
-
-    override suspend fun hangupCall(callId: String) = call { service.hangupCall(callId) }
+    override suspend fun hangupCall(callId: String, request: HangupRequest) = call { service.hangupCall(callId, request) }
 
     override suspend fun sendDtmf(callId: String, request: DtmfRequest) = call { service.sendDtmf(callId, request) }
 

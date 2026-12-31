@@ -11,7 +11,6 @@ import codes.thisguy.apps.flarephone.data.PhoneNumbers
 import codes.thisguy.apps.flarephone.data.SessionRepository
 import codes.thisguy.apps.flarephone.data.SessionState
 import codes.thisguy.apps.flarephone.telecom.CallManager
-import codes.thisguy.apps.flarephone.telecom.CallPhase
 import codes.thisguy.apps.flarephone.telecom.CallUiState
 import codes.thisguy.apps.flarephone.telecom.CallingSetup
 import kotlinx.coroutines.channels.Channel
@@ -39,7 +38,7 @@ class MainViewModel(
     private val contactNames: ContactNames,
 ) : ViewModel() {
     val session: StateFlow<SessionState> = sessionRepository.state
-    val activeCall: StateFlow<CallUiState?> = callManager.call
+    val call: Flow<CallUiState?> = callManager.call
 
     private val _events = Channel<MainEvent>(Channel.BUFFERED)
     val events: Flow<MainEvent> = _events.receiveAsFlow()
@@ -54,8 +53,7 @@ class MainViewModel(
             _events.trySend(MainEvent.OpenDialer(dialer))
             return
         }
-        val current = callManager.call.value
-        if (current != null && current.phase != CallPhase.ENDED) {
+        if (callManager.active != null) {
             // One call at a time: surface the existing call instead of stacking a second one.
             _events.trySend(MainEvent.ShowCall)
             return

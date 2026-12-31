@@ -23,7 +23,7 @@ fun backendClient(tokenStore: TokenStore, logging: Boolean = false, onUnauthoriz
 private class AuthInterceptor(private val tokenStore: TokenStore, private val onUnauthorized: () -> Unit) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val token = tokenStore.token
+        val token = tokenStore.login?.token
         if (token == null || request.url.encodedPath.endsWith("/auth/login")) return chain.proceed(request)
         val response = chain.proceed(request.newBuilder().header("Authorization", "Bearer $token").build())
         if (response.code == 401) onUnauthorized()

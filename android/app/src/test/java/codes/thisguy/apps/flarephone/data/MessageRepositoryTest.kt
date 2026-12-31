@@ -56,7 +56,7 @@ class MessageRepositoryTest {
     /** [messages] arrive through the change feed. */
     private suspend fun receive(vararg messages: Message) {
         backend.changes[db.syncStateDao().get()?.cursor] = ChangesPage(messages.toList(), cursor = "c${now++}", hasMore = false)
-        ChangeSync(db, backend, FakeSession(), notifications, FakeContactNames()).sync()
+        ChangeSync(db, backend, FakeSession(), notifications, FakeContactNames(), onComplete = {}).sync()
     }
 
     private fun inbound(id: String, text: String?, vararg media: MediaRef) = Message(

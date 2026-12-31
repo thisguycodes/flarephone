@@ -2,6 +2,7 @@ package codes.thisguy.apps.flarephone.data
 
 import android.content.Context
 import codes.thisguy.apps.flarephone.backend.BackendException
+import codes.thisguy.apps.flarephone.backend.LoginResponse
 import codes.thisguy.apps.flarephone.backend.PrefsTokenStore
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -31,7 +32,7 @@ class SessionRepositoryTest {
         repository.login("alice", "secret")
 
         assertEquals("line1", repository.loggedIn.line?.id)
-        assertEquals("token", tokens.token)
+        assertEquals(LoginResponse("token", "key"), tokens.login)
     }
 
     @Test
@@ -44,7 +45,7 @@ class SessionRepositoryTest {
                 fail("expected BackendException")
             } catch (e: BackendException) {
                 assertEquals(SessionState.LoggedOut, repository.state.value)
-                assertNull(tokens.token)
+                assertNull(tokens.login)
             }
         }
     }
@@ -89,7 +90,7 @@ class SessionRepositoryTest {
         backend.onLogout = {
             // A push or dial request arriving now finds nobody signed in, and the token is still there.
             assertEquals(SessionState.LoggedOut, repository.state.value)
-            assertEquals("token", tokens.token)
+            assertEquals(LoginResponse("token", "key"), tokens.login)
             assertEquals(0, cleared)
             throw FakeBackend.networkError()
         }
@@ -108,6 +109,15 @@ class SessionRepositoryTest {
     fun `an account this version cannot read is erased with everything else`() = runBlocking {
         repository().login("alice", "secret")
         context.getSharedPreferences("session", Context.MODE_PRIVATE).edit().putString("account_json", "{}").commit()
+
+        assertEquals(SessionState.LoggedOut, repository().state.value)
+        assertEquals(1, cleared)
+    }
+
+    @Test
+    fun `a sign-in without a push key is erased, since it could never ring`() = runBlocking {
+        repository().login("alice", "secret")
+        context.getSharedPreferences("backend_token", Context.MODE_PRIVATE).edit().remove("push_key").commit()
 
         assertEquals(SessionState.LoggedOut, repository().state.value)
         assertEquals(1, cleared)

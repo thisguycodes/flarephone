@@ -22,6 +22,8 @@ class ChangeSync(
     private val session: SessionRepository,
     private val notifications: AppNotifications,
     private val contactNames: ContactNames,
+    /** The feed has been read to its end. */
+    private val onComplete: () -> Unit,
 ) {
     private val mutex = Mutex()
 
@@ -33,6 +35,7 @@ class ChangeSync(
             val page = backend.getChanges(state?.cursor)
             apply(page, news = state?.caughtUp == true)
         } while (page.hasMore)
+        onComplete()
     }
 
     /**

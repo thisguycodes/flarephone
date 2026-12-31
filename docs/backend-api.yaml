@@ -40,8 +40,8 @@ info:
       been applied. Every other failure is definite: nothing was applied.
     - Client-chosen ids: the app names an outbound call or message with a new random UUID (version
       4, lower case, with hyphens) and creates it with `PUT`. Repeating the `PUT` is always safe:
-      the first request that arrives decides, later ones with the same id create nothing and their
-      body is ignored. (A repeat for a message that has failed sends that message again, see
+      the first request that arrives decides, later ones with the same id create nothing and are
+      answered like the first. (A repeat for a message that has failed sends that message again, see
       `sendMessage`.) Ids the backend chooses (inbound calls and messages, media) are 1 to 64
       characters of `A-Z a-z 0-9 . _ ~ -` and never collide with others of the same user. An id
       that already exists for another user is answered `400 invalid_request`.
@@ -183,15 +183,17 @@ paths:
       operationId: placeCall
       summary: Start an outbound call under an id chosen by the app.
       description: |
-        `callId` is a new UUID. The first request creates the call in state `dialing` and has the
-        provider dial. A repeat returns the call as it is now, also when it has ended, and dials
-        nothing. The app then publishes its microphone with `offerMedia` and opens the
-        `callEvents` stream; the call is active once a `state` event with `connected` arrives.
+        `callId` is a new UUID. The first request creates the call, publishes the app's microphone
+        (`sdpOffer`, see `SdpOffer`), has the provider dial, and returns the SDP answer of the media
+        server. The app then opens the `callEvents` stream; the call is active once a `state` event
+        with `connected` arrives.
 
-        The app repeats the request after a temporary failure (up to three attempts). When it
-        gives up, or the user does, or the answer is any other failure than `line_busy`, it sends
-        `hangupCall` for the same id. The two can overtake each other: if `hangupCall` for an id arrives first, a later `placeCall` with that id is
-        answered `409 call_gone`, dials nothing and creates no call.
+        A repeat dials nothing and returns the same `sdpAnswer`, or `409 call_gone` if the call has
+        ended. The app repeats the identical request after a temporary failure (up to three attempts
+        in all). When it gives up, or the user does, or the answer is any other failure than
+        `line_busy` and `call_gone`, it sends `hangupCall` for the same id. The two can overtake each
+        other: if `hangupCall` for an id arrives first, a later `placeCall` with that id is answered
+        `409 call_gone`, dials nothing and creates no call.
 
         Emergency numbers are answered `400 invalid_request`.
       requestBody:
@@ -202,11 +204,11 @@ paths:
               $ref: '#/components/schemas/PlaceCallRequest'
       responses:
         '200':
-          description: The call; new ones have `direction` `outbound` and `state` `dialing`.
+          description: The call is `dialing`, now or by an earlier request with this id.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/CallInfo'
+                $ref: '#/components/schemas/SdpAnswer'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -214,7 +216,7 @@ paths:
         '409':
           description: |
             `line_busy`: the line already has a call in progress; no call was created.
-            `call_gone`: `hangupCall` for this id arrived first.
+            `call_gone`: `hangupCall` for this id arrived first, or the call has ended.
           content:
             application/json:
               schema:
@@ -222,106 +224,6 @@ paths:
               example:
                 code: line_busy
                 message: The line already has an active call.
-        default:
-          $ref: '#/components/responses/Error'
-    get:
-      tags: [calls]
-      operationId: getCall
-      summary: Current state of one call.
-      description: |
-        The app reads it for the `endReason` after `offerMedia`, `renegotiateMedia` or `answerCall`
-        was answered `409 call_gone`. If the call has not ended, another device answered it.
-        Everything else about a live call comes from the event stream. Ended calls stay readable
-        for at least one hour.
-      responses:
-        '200':
-          description: The call.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CallInfo'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        default:
-          $ref: '#/components/responses/Error'
-
-  /calls/{callId}/media:
-    parameters:
-      - $ref: '#/components/parameters/CallId'
-    post:
-      tags: [calls]
-      operationId: offerMedia
-      summary: Offer one WebRTC session of the call.
-      description: |
-        `session` is an opaque key naming one PeerConnection of this call on this device. The
-        app publishes its microphone on session `publish`: one audio transceiver, send-only,
-        Opus. The backend creates (or reuses) the media session behind that key, applies the
-        offer and returns the SDP answer for the same `session`.
-
-        The app calls this only when the user has answered (inbound) or right after `placeCall`
-        (outbound), because a published track that carries no media is discarded by the media
-        server after 30 s.
-
-        The offer need not contain ICE candidates and the app does not signal any later: the media
-        server learns the device's address from its connectivity checks, including after a change
-        of network during the call. Candidates that do appear in the offer may be used, but there can
-        be none. Each session is offered once; there is no renegotiation. The app ends the call as
-        `failed` when media stays unconnected for 20 s.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/MediaOfferRequest'
-      responses:
-        '200':
-          description: SDP answer for the offered session.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MediaAnswerResponse'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/CallGone'
-        default:
-          $ref: '#/components/responses/Error'
-
-  /calls/{callId}/media/renegotiate:
-    parameters:
-      - $ref: '#/components/parameters/CallId'
-    post:
-      tags: [calls]
-      operationId: renegotiateMedia
-      summary: Send the app's SDP answer to a `media_offer` event.
-      description: |
-        Reply to a `CallEventMediaOffer` received on the event stream, for the same `session`.
-        The offered remote audio (the phone caller) is G.711 PCMA or PCMU.
-
-        A session is answered once. The app repeats the request once after a temporary failure, and
-        again if the event stream repeats the offer. A repeat with the identical `sdpAnswer` is
-        answered `204` and changes nothing: the backend must absorb it and not pass it on, because
-        the SFU can refuse a second answer. A different answer for a session that has been answered
-        is `400 invalid_request`.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RenegotiateRequest'
-      responses:
-        '204':
-          description: Answer applied.
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/CallGone'
         default:
           $ref: '#/components/responses/Error'
 
@@ -333,26 +235,34 @@ paths:
       operationId: answerCall
       summary: Answer a ringing inbound call.
       description: |
-        The app calls this after `offerMedia` for session `publish` succeeded, so the backend
-        can connect the caller to the app's microphone track. No request body. On success the
-        call is `connecting` or `connected`; a `media_offer` event for the caller's audio
-        follows on the event stream.
+        The backend publishes the app's microphone (`sdpOffer`), answers the caller with that track
+        and returns the SDP answer of the media server. The call is then `connecting` or `connected`; a
+        `media_offer` event for the caller's audio follows on the event stream. The app sends this only
+        when the user has answered, because the media server discards a track that carries no media
+        after 30 s.
 
-        Idempotent per device: a repeat with the token that answered the call returns the call as
-        it is now while the call is not over. The app repeats the request once after a temporary
-        failure; if that fails too, it sends `hangupCall`.
+        A repeat with the token that answered the call returns the same `sdpAnswer` while the call is
+        not over. The app repeats the identical request once after a temporary failure; if that fails
+        too, it sends `hangupCall`. After a temporary failure of its own (`5xx`) the backend starts
+        over with a repeat, unless the call was accepted.
 
-        `409 call_gone`: the call no longer rings (caller cancelled, the answer window passed,
-        or another device answered). The app ends the call on this device and reads `getCall` for
-        the reason. It does the same when `offerMedia` or `renegotiateMedia` is answered
-        `call_gone`, and never sends `hangupCall` then: the call may be live on another device.
+        `409 call_gone`: the call no longer rings (caller cancelled, the answer window passed, or
+        another device answered). The app then ends the call on this device at once, for `answerMedia`
+        as well, and never sends `hangupCall`: the call may be live on another device. The call's
+        record in `getChanges` later corrects the app's history.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SdpOffer'
       responses:
         '200':
-          description: The call after the answer was accepted.
+          description: The call was answered, now or by an earlier request of this device.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/CallInfo'
+                $ref: '#/components/schemas/SdpAnswer'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -362,29 +272,29 @@ paths:
         default:
           $ref: '#/components/responses/Error'
 
-  /calls/{callId}/decline:
+  /calls/{callId}/media/answer:
     parameters:
       - $ref: '#/components/parameters/CallId'
     post:
       tags: [calls]
-      operationId: declineCall
-      summary: Decline a ringing inbound call.
+      operationId: answerMedia
+      summary: Send the app's SDP answer to the `media_offer` event.
       description: |
-        `declined`: the user rejected the call. `busy`: the app already has a call. `failed`: the
-        phone could not present the call (setup is incomplete, or Android refused the call or its
-        foreground service). The call ends with the `endReason` of the same name; the app shows
-        `busy` and `failed` as missed.
-        Declining a call that already ended is not an error for the user; the server may
-        answer `204` or `409 call_gone` and the app ignores the latter.
+        The offered audio (the phone caller) is G.711 PCMA or PCMU.
+
+        The offer is answered once. The app repeats the request once after a temporary failure, and
+        again if the event stream repeats the offer. A repeat with the identical `sdpAnswer` is
+        answered `204` and changes nothing: the backend must absorb it and not pass it on, because
+        the SFU can refuse a second answer. A different answer is `400 invalid_request`.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/DeclineRequest'
+              $ref: '#/components/schemas/SdpAnswer'
       responses:
         '204':
-          description: Declined.
+          description: Answer applied.
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -400,22 +310,31 @@ paths:
     post:
       tags: [calls]
       operationId: hangupCall
-      summary: End a call in any state.
+      summary: End or decline a call in any state.
       description: |
-        No request body. Ends an answered call or cancels an outbound call that is still
-        `dialing`. Idempotent: hanging up a call that already ended returns `204`.
+        Ends an answered call, cancels an outbound call that is still `dialing`, and rejects an
+        inbound call that is still pending (`ringing`, or `connecting` before the backend accepted it).
+        The backend also releases the media sessions of the call. Idempotent: `204` also for a call that
+        has already ended.
+
+        The `reason` becomes the `endReason` of the call:
+        - `declined`: the user rejected the ringing call.
+        - `busy`: this phone already has a call.
+        - `failed`: this phone could not present or carry the call (setup is incomplete, Android
+          refused the call, the microphone or the foreground service, or media did not connect).
+        - None: the user hung up. That is `local_hangup`, or `declined` if the call was still pending.
+
+        The app shows an unanswered inbound call that ended with `busy` or `failed` as missed.
 
         A `callId` the backend does not know is also answered `204`, and remembered for this user
         for at least one hour: the `placeCall` for it may still be on its way and must then not
         dial.
-
-        An inbound call that is still pending (`ringing`, or `connecting` before the backend
-        accepted it) is rejected, exactly as `declineCall` with reason `declined` would, and
-        ends with `endReason` `declined`. The app relies on this: when the user answers and
-        then hangs up, or setting up media fails, before `answerCall` has reached the backend,
-        it sends `hangupCall` and expects the caller to stop hearing ringback. The backend also
-        releases whatever media session `offerMedia` created for the call. For an untouched
-        ringing call the app uses `declineCall`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HangupRequest'
       responses:
         '204':
           description: The call is ended or ending.
@@ -479,13 +398,13 @@ paths:
         - After a `state` event with `ended` the server closes the socket (1000). A connect for a
           call that has already ended gets that one frame and the close, for at least one hour
           after the end; only an unknown call is refused with `404`.
-        - Each media session is offered once. A `media_offer` that `renegotiateMedia` has not
-          answered yet is sent again after a reconnect, after the first frame, with the same
-          `session` and the identical `sdpOffer`. An answered one is not sent again.
+        - There is one `media_offer` per call. If `answerMedia` has not answered it yet, it is sent
+          again after a reconnect, after the first frame, with the identical `sdpOffer`. An answered
+          one is not sent again.
         - The app opens the stream as soon as an inbound call starts ringing (and right after
           `placeCall` for an outbound call), so the server must accept it for a call in state
           `ringing`. A `state` event with `ended` is what stops the ringing; there is no push for
-          it. A device that cannot open the stream rings until `ttlMs` has passed.
+          it. A device that cannot open the stream rings for the whole answer window.
         - `answered_elsewhere` is sent to the devices that did not answer.
         - If the socket breaks, the client reconnects. An answered call is given up (`hangupCall`)
           when that has not worked for 15 s.
@@ -526,7 +445,8 @@ paths:
         The only way the app reads messages and call history. The app applies each page as upserts by
         id, in one database transaction together with the new `cursor`, and asks again with that
         cursor while `hasMore` is true. It runs at sign-in, when the app is opened, on a `message`
-        push, after `sendMessage`, when FCM reports deleted messages, and when the user refreshes.
+        push, after `sendMessage`, when FCM reports deleted messages, when the user refreshes, and one
+        hour after the last complete read.
 
         Sequence: the backend keeps one increasing change sequence per user. Creating or changing a
         message or an ended call gives that row the next number; a row has only its latest number,
@@ -790,11 +710,18 @@ components:
           type: string
     LoginResponse:
       type: object
-      required: [token]
+      required: [token, pushKey]
       properties:
         token:
           type: string
           description: Opaque; the app only stores it and sends it back.
+        pushKey:
+          type: string
+          contentEncoding: base64
+          description: |
+            256 random bits, new for every sign-in. The backend encrypts every push to the device
+            registered with this token with it (`x-fcm-messages`), and forgets it with the token.
+          examples: [AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=]
     Account:
       type: object
       required: [userId, displayName, lines]
@@ -844,7 +771,8 @@ components:
         - `local_hangup`: this user hung up.
         - `remote_hangup`: the other party hung up.
         - `caller_cancelled`: the caller hung up before the call was answered.
-        - `timeout`: nobody answered inside the answer window (30 s by default).
+        - `timeout`: nobody answered inside the answer window. That is 30 s from the
+          `incoming_call` push: the app rings for exactly that long, on its monotonic clock.
         - `declined`, `busy`: the callee (this user for inbound) declined, or was busy.
         - `answered_elsewhere`: another device of the same user answered. Only in call events; the
           call's record in `getChanges` has the reason the answered call ended with.
@@ -862,7 +790,8 @@ components:
         - unknown
     CallInfo:
       type: object
-      required: [callId, direction, lineId, from, to, state, startedAt]
+      description: An ended call.
+      required: [callId, direction, lineId, from, to, startedAt]
       properties:
         callId:
           $ref: '#/components/schemas/Id'
@@ -877,13 +806,10 @@ components:
         to:
           type: string
           description: Number of the called party.
-        state:
-          $ref: '#/components/schemas/CallState'
         endReason:
           oneOf:
             - $ref: '#/components/schemas/CallEndReason'
             - type: 'null'
-          description: Present once `state` is `ended`.
         startedAt:
           type: integer
           format: int64
@@ -895,48 +821,41 @@ components:
           format: int64
     PlaceCallRequest:
       type: object
-      required: [lineId, to]
+      required: [lineId, to, sdpOffer]
       properties:
         lineId:
           type: string
         to:
           $ref: '#/components/schemas/PhoneNumber'
-    MediaOfferRequest:
-      type: object
-      required: [session, sdpOffer]
-      properties:
-        session:
-          type: string
-          description: Opaque PeerConnection key; the app publishes its microphone on `publish`.
         sdpOffer:
           type: string
-    MediaAnswerResponse:
+          description: As in `SdpOffer`.
+    SdpOffer:
       type: object
-      required: [session, sdpAnswer]
+      description: |
+        The app's offer for its microphone: one audio transceiver, send-only, Opus. It need not contain
+        ICE candidates and the app does not signal any later: the media server learns the device's
+        address from its connectivity checks, also after a change of network during the call.
+        Candidates that do appear in the offer may be used, but there can be none. There is no
+        renegotiation. The app ends the call as `failed` when media stays unconnected for 20 s.
+      required: [sdpOffer]
       properties:
-        session:
+        sdpOffer:
           type: string
-          description: Echo of the request's `session`.
+    SdpAnswer:
+      type: object
+      required: [sdpAnswer]
+      properties:
         sdpAnswer:
           type: string
-    RenegotiateRequest:
-      type: object
-      required: [session, sdpAnswer]
-      properties:
-        session:
-          type: string
-          description: The `session` of the `media_offer` event being answered.
-        sdpAnswer:
-          type: string
-    DeclineReason:
+    HangupReason:
       type: string
       enum: [declined, busy, failed]
-    DeclineRequest:
+    HangupRequest:
       type: object
-      required: [reason]
       properties:
         reason:
-          $ref: '#/components/schemas/DeclineReason'
+          $ref: '#/components/schemas/HangupReason'
     DtmfRequest:
       type: object
       required: [digits]
@@ -974,17 +893,14 @@ components:
     CallEventMediaOffer:
       type: object
       description: |
-        Kotlin `CallEvent.MediaOffer`. The backend offers remote audio on `session`, a key it
-        chooses (not `publish`). The app creates a PeerConnection for it and replies with
-        `renegotiateMedia` for the same `session`. If the app has answered this session before, it
+        Kotlin `CallEvent.MediaOffer`. The backend offers the audio of the other party. The app opens a
+        second PeerConnection for it and replies with `answerMedia`. If it has answered before, it
         sends the same answer again.
-      required: [type, session, sdpOffer]
+      required: [type, sdpOffer]
       properties:
         type:
           type: string
           const: media_offer
-        session:
-          type: string
         sdpOffer:
           type: string
 
@@ -1012,7 +928,6 @@ components:
         calls:
           type: array
           default: []
-          description: Ended calls only.
           items:
             $ref: '#/components/schemas/CallInfo'
         cursor:
@@ -1090,7 +1005,7 @@ components:
     # ---- Push ----
     PushPayload:
       description: |
-        The JSON text in the data key `payload` of an FCM message. Kotlin `PushPayload` (sealed).
+        The JSON text that a push carries encrypted (`x-fcm-messages`). Kotlin `PushPayload` (sealed).
       oneOf:
         - $ref: '#/components/schemas/PushIncomingCall'
         - $ref: '#/components/schemas/PushMessage'
@@ -1102,32 +1017,19 @@ components:
     PushIncomingCall:
       type: object
       description: Kotlin `PushPayload.IncomingCall`.
-      required: [type, callId, userId, lineId, from, ttlMs]
+      required: [type, callId, lineId, from]
       properties:
         type:
           type: string
           const: incoming_call
         callId:
           $ref: '#/components/schemas/Id'
-        userId:
-          type: string
-          description: |
-            `Account.userId` of the user who is called. The app drops the push if somebody else is
-            signed in. It does not check `lineId`, which may be newer than the account it has read.
         lineId:
           type: string
+          description: The app does not check it; it may be newer than the account the app has read.
         from:
           type: string
           description: Caller number; an empty string if the caller ID is withheld.
-        ttlMs:
-          type: integer
-          format: int64
-          minimum: 1
-          description: |
-            Milliseconds for which the call can still be answered, measured when the push is sent.
-            The app rings for at most this long (and never longer than 60 s) from the moment the
-            push arrives, on its monotonic clock, so a device whose wall clock is wrong still rings
-            for the right time.
     PushMessage:
       type: object
       description: |
@@ -1153,11 +1055,30 @@ components:
           description: Human-readable detail; not shown to the user verbatim.
 
 # FCM messages sent by the backend to every registered device of the user, addressed by `fid`.
-# Data messages only (no `notification` block). The data map has one key, `payload`, whose value is
-# the JSON text of a PushPayload. The app decodes it like every other JSON of this API (unknown
-# properties are ignored) and drops a payload with an unknown `type` or a missing property.
-# `fcm` below is the `android` block of the FCM HTTP v1 message.
+# Data messages only (no `notification` block). `fcm` below is the `android` block of the FCM HTTP v1
+# message.
 x-fcm-messages:
+  encryption:
+    description: |
+      The data map has exactly one key, `payload`, in every push:
+
+          payload = base64( nonce (12 bytes) || ciphertext || tag (16 bytes) )
+
+      It is AES-256-GCM over the UTF-8 JSON text of a `PushPayload`, with the `pushKey` that `login`
+      returned to that device, without additional data, in standard base64 with padding. The nonce is
+      random and new for every push: one nonce must never be used twice with the same key.
+
+      The app ignores a payload that does not decrypt with the key of its sign-in, has an unknown
+      `type` or lacks a property. That also covers a push meant for a user who has signed out on this
+      phone. Unknown properties are ignored, as in every other JSON of this API.
+
+      Google can still see which device gets a push, when, its size, its priority and its ttl, but
+      no number, id or text. Priority and ttl do tell calls from messages.
+    example:
+      pushKey: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
+      nonce: oKGio6Slpqeoqaqr
+      json: '{"type":"incoming_call","callId":"c_01JFD3","lineId":"line_1","from":"+12025550123"}'
+      payload: oKGio6SlpqeoqaqrnToIVDWuIIVADOmwaBepsBfzOnH+22BAvm1H6hPiESPoVCSgnxMZexuvJuQrFuqXIlIialjydhcvO1Rvhlyn1sbT6E0Kh8/RxtLNLbr7/Iv/OInZ1tfqGZyiThHWdE1tLO1+lQ==
   incoming_call:
     payload: '#/components/schemas/PushIncomingCall'
     fcm: {priority: HIGH, ttl: 0s}
@@ -1166,12 +1087,9 @@ x-fcm-messages:
       makes FCM deliver it now or never, so a device that comes online later does not ring for an
       old call. The app starts its call service, registers the call with Android Telecom, rings and
       opens `callEvents`, whose first frame tells it if the call is already over. If the call
-      cannot be presented, the app sends `declineCall` and shows a missed-call notification. That
-      includes a push that FCM delivers with normal priority to a background app, because Android
-      then refuses the service. There is no push for the end of a call.
-    example:
-      data:
-        payload: '{"type":"incoming_call","callId":"c_01JFD3","userId":"u_1","lineId":"line_1","from":"+12025550123","ttlMs":27000}'
+      cannot be presented, the app sends `hangupCall` with `failed` and shows a missed-call
+      notification. That includes a push that FCM delivers with normal priority to a background app,
+      because Android then refuses the service. There is no push for the end of a call.
   message:
     payload: '#/components/schemas/PushMessage'
     fcm: {priority: HIGH for a new inbound message and NORMAL for a status change, ttl: default}
@@ -1179,7 +1097,5 @@ x-fcm-messages:
       There is something new in `getChanges`: an inbound message was stored, or the status of an
       outbound message changed. Sent after the change is visible in the feed. The app enqueues one
       job that reads the feed; it takes nothing from the push itself, so lost, repeated and
-      reordered pushes do no harm.
-    example:
-      data:
-        payload: '{"type":"message"}'
+      reordered pushes do no harm. One hour after its last complete read the app also reads the feed
+      without a push.

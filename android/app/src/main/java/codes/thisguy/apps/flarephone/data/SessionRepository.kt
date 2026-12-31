@@ -55,11 +55,11 @@ class DefaultSessionRepository(
     override val state: StateFlow<SessionState> = _state.asStateFlow()
 
     override suspend fun login(username: String, password: String) {
-        tokenStore.token = backend.login(LoginRequest(username, password)).token
+        tokenStore.login = backend.login(LoginRequest(username, password))
         try {
             publish(backend.getAccount())
         } catch (e: Throwable) {
-            tokenStore.token = null
+            tokenStore.login = null
             throw e
         }
     }
@@ -95,12 +95,14 @@ class DefaultSessionRepository(
     }
 
     private fun restore(): SessionState {
-        val stored = prefs.getString(KEY_ACCOUNT, null)
-        if (tokenStore.token == null || stored == null) return SessionState.LoggedOut
+        val stored = prefs.getString(KEY_ACCOUNT, null) ?: return SessionState.LoggedOut
         val account = try {
-            BackendJson.decodeFromString<Account>(stored)
+            BackendJson.decodeFromString<Account>(stored).takeIf { tokenStore.login != null }
         } catch (e: SerializationException) {
-            // Written by a version with another format. Nobody may sign in on top of this user's data.
+            null
+        }
+        if (account == null) {
+            // Written by a version that stored it differently. Nobody may sign in on top of this user's data.
             clearAppData()
             return SessionState.LoggedOut
         }

@@ -36,7 +36,8 @@ class ChangeSyncTest {
     private val backend = FakeBackend()
     private val session = FakeSession()
     private val notifications = RecordingNotifications()
-    private val sync = ChangeSync(db, backend, session, notifications, FakeContactNames(mapOf(REMOTE to "Ada")))
+    private val sync =
+        ChangeSync(db, backend, session, notifications, FakeContactNames(mapOf(REMOTE to "Ada")), onComplete = {})
 
     @After
     fun tearDown() = db.close()
@@ -167,7 +168,7 @@ class ChangeSyncTest {
         val dao = db.callDao()
         dao.upsert(CallRecord("c1", "telecom-1", "line1", CallDirection.INBOUND, REMOTE, 100, null, null, null))
         fun call(id: String, direction: CallDirection) = CallInfo(
-            id, direction, "line1", from = "from", to = "to", state = CallState.ENDED,
+            id, direction, "line1", from = "from", to = "to",
             endReason = CallEndReason.REMOTE_HANGUP, startedAt = 100, answeredAt = 110, endedAt = 160,
         )
         backend.changes[null] = ChangesPage(

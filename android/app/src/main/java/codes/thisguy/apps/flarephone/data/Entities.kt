@@ -15,7 +15,7 @@ import kotlinx.serialization.json.Json
 @Entity(tableName = "calls", indices = [Index("telecomId"), Index("startedAt")])
 data class CallRecord(
     @PrimaryKey val callId: String,
-    /** UUID string from CallControlScope.getCallId(), for the system call-log CALL_BACK intent. */
+    /** UUID string from CallControl.getCallId(), for the system call-log CALL_BACK intent. */
     val telecomId: String?,
     val lineId: String,
     val direction: CallDirection,

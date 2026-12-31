@@ -12,9 +12,9 @@ import kotlinx.coroutines.runBlocking
 class PhoneMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
-        val push = PushPayload.decode(message.data) ?: return
+        val payload = message.data[PushPayload.DATA_KEY] ?: return
         // FCM keeps the process awake only until this returns. Nothing in there uses the network.
-        runBlocking { applicationContext.appContainer.pushHandler.handle(push) }
+        runBlocking { applicationContext.appContainer.pushHandler.handle(payload) }
     }
 
     /** FCM dropped pushes that waited too long. */

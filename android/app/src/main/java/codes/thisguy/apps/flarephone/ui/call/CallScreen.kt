@@ -60,7 +60,7 @@ import kotlinx.coroutines.delay
 
 class CallActions(
     val onAnswer: () -> Unit,
-    val onDecline: () -> Unit,
+    /** Also declines a ringing call. */
     val onHangup: () -> Unit,
     val onMute: (Boolean) -> Unit,
     val onHold: (Boolean) -> Unit,
@@ -83,7 +83,7 @@ fun quickRouteToggle(current: AudioRoute?, available: List<AudioRoute>): String?
 /** Screen off against the ear: on the earpiece, from dialling until the call ends or is held. */
 fun usesProximitySensor(call: CallUiState?): Boolean =
     call?.currentRoute?.type == AudioRouteType.EARPIECE &&
-        call.phase in setOf(CallPhase.DIALING, CallPhase.CONNECTING, CallPhase.ACTIVE)
+        !call.held && call.phase in setOf(CallPhase.DIALING, CallPhase.CONNECTING, CallPhase.ACTIVE)
 
 @Composable
 fun CallScreen(call: CallUiState, actions: CallActions) {
@@ -132,7 +132,7 @@ private fun CallHeader(call: CallUiState) {
         style = MaterialTheme.typography.titleMedium,
         color = if (call.phase == CallPhase.ENDED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
         // The ticking timer must not be announced every second.
-        modifier = if (call.phase == CallPhase.ACTIVE) Modifier else Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        modifier = if (call.phase == CallPhase.ACTIVE && !call.held) Modifier else Modifier.semantics { liveRegion = LiveRegionMode.Polite },
     )
 }
 
@@ -142,10 +142,11 @@ private fun statusText(call: CallUiState): String = when (call.phase) {
         stringResource(if (call.direction == CallDirection.INBOUND) R.string.call_incoming else R.string.call_dialing)
     CallPhase.DIALING -> stringResource(R.string.call_dialing)
     CallPhase.CONNECTING -> stringResource(R.string.call_connecting)
-    CallPhase.HELD -> stringResource(R.string.call_on_hold)
     CallPhase.ACTIVE -> {
         val connectedAt = call.connectedAt
-        if (connectedAt == null) {
+        if (call.held) {
+            stringResource(R.string.call_on_hold)
+        } else if (connectedAt == null) {
             stringResource(R.string.call_active)
         } else {
             val now by produceState(System.currentTimeMillis(), connectedAt) {
@@ -173,7 +174,7 @@ private fun statusText(call: CallUiState): String = when (call.phase) {
 @Composable
 private fun IncomingControls(actions: CallActions) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-        RoundAction(R.drawable.ic_call_end, R.string.call_decline, hangUpColors(), actions.onDecline)
+        RoundAction(R.drawable.ic_call_end, R.string.call_decline, hangUpColors(), actions.onHangup)
         RoundAction(R.drawable.ic_call, R.string.call_answer, IconButtonDefaults.filledIconButtonColors(), actions.onAnswer)
     }
 }
@@ -205,10 +206,10 @@ private fun InCallControls(call: CallUiState, actions: CallActions) {
     var showKeypad by rememberSaveable { mutableStateOf(false) }
     var showRoutes by rememberSaveable { mutableStateOf(false) }
     var dtmfDigits by rememberSaveable { mutableStateOf("") }
-    val established = call.phase == CallPhase.ACTIVE || call.phase == CallPhase.HELD
-    val held = call.phase == CallPhase.HELD
+    val established = call.phase == CallPhase.ACTIVE
+    val held = call.held
     // Digits are only sent during an active call.
-    val keypadEnabled = call.dtmfSupported && call.phase == CallPhase.ACTIVE
+    val keypadEnabled = call.dtmfSupported && established && !held
     val route = call.currentRoute
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {

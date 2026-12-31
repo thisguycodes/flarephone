@@ -126,7 +126,7 @@ private fun MainScaffold(
     val keypadViewModel = appViewModel { KeypadViewModel(it.session) }
     val conversationsViewModel = appViewModel { ConversationsViewModel(it.messages, it.contactNames) }
     val snackbar = remember { SnackbarHostState() }
-    val activeCall by mainViewModel.activeCall.collectAsStateWithLifecycle()
+    val latestCall by mainViewModel.call.collectAsStateWithLifecycle(null)
     val conversations by conversationsViewModel.conversations.collectAsStateWithLifecycle()
     val unread = conversations.orEmpty().sumOf { it.item.unreadCount }
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -207,7 +207,7 @@ private fun MainScaffold(
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-            val call = activeCall?.takeIf { it.phase != CallPhase.ENDED }
+            val call = latestCall?.takeIf { it.phase != CallPhase.ENDED }
             if (call != null) {
                 ReturnToCallBar(call, onClick = { context.startActivity(AppIntents.callScreen(context)) })
             }

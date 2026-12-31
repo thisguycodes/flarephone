@@ -16,7 +16,11 @@ import kotlinx.serialization.Serializable
 data class LoginRequest(val username: String, val password: String)
 
 @Serializable
-data class LoginResponse(val token: String)
+data class LoginResponse(
+    val token: String,
+    /** 256 random bits, base64: the key of every push to this sign-in. */
+    val pushKey: String,
+)
 
 @Serializable
 data class Account(val userId: String, val displayName: String, val lines: List<Line>)
@@ -66,6 +70,7 @@ enum class CallEndReason {
     @SerialName("unknown") UNKNOWN,
 }
 
+/** An ended call. */
 @Serializable
 data class CallInfo(
     val callId: String,
@@ -73,40 +78,35 @@ data class CallInfo(
     val lineId: String,
     val from: String,
     val to: String,
-    val state: CallState,
     val endReason: CallEndReason? = null,
     val startedAt: Long,
     val answeredAt: Long? = null,
     val endedAt: Long? = null,
 )
 
+/** [sdpOffer] is the app's offer for its microphone. */
 @Serializable
-data class PlaceCallRequest(val lineId: String, val to: String)
-
-/**
- * SDP offer for one WebRTC session of a call. [session] is an opaque key naming the
- * PeerConnection; the app publishes its microphone on session "publish".
- */
-@Serializable
-data class MediaOfferRequest(val session: String, val sdpOffer: String)
+data class PlaceCallRequest(val lineId: String, val to: String, val sdpOffer: String)
 
 @Serializable
-data class MediaAnswerResponse(val session: String, val sdpAnswer: String)
-
-/** The app's SDP answer to a [CallEvent.MediaOffer] for the same [session]. */
-@Serializable
-data class RenegotiateRequest(val session: String, val sdpAnswer: String)
+data class SdpOffer(val sdpOffer: String)
 
 @Serializable
-enum class DeclineReason {
+data class SdpAnswer(val sdpAnswer: String)
+
+@Serializable
+enum class HangupReason {
+    /** The user rejected a ringing call. */
     @SerialName("declined") DECLINED,
+    /** This phone already has a call; it counts as missed. */
     @SerialName("busy") BUSY,
-    /** This phone could not present the call; it counts as missed. */
+    /** This phone could not present or carry the call. */
     @SerialName("failed") FAILED,
 }
 
+/** Without a [reason] the user hung up. */
 @Serializable
-data class DeclineRequest(val reason: DeclineReason)
+data class HangupRequest(val reason: HangupReason? = null)
 
 @Serializable
 data class DtmfRequest(val digits: String)
@@ -119,14 +119,10 @@ sealed interface CallEvent {
     @SerialName("state")
     data class State(val state: CallState, val endReason: CallEndReason? = null) : CallEvent
 
-    /**
-     * The backend (on behalf of the SFU) offers remote audio. If [session] names a session the
-     * app has not seen, the app creates a new PeerConnection for it. Reply with
-     * POST /calls/{callId}/media/renegotiate.
-     */
+    /** The far end's audio, offered on behalf of the SFU. The reply is [BackendApi.answerMedia]. */
     @Serializable
     @SerialName("media_offer")
-    data class MediaOffer(val session: String, val sdpOffer: String) : CallEvent
+    data class MediaOffer(val sdpOffer: String) : CallEvent
 }
 
 // ---- Change feed and messaging ----------------------------------------------------------------
@@ -151,7 +147,6 @@ enum class MessageStatus {
 @Serializable
 data class ChangesPage(
     val messages: List<Message> = emptyList(),
-    /** Ended calls only. */
     val calls: List<CallInfo> = emptyList(),
     val cursor: String,
     val hasMore: Boolean,

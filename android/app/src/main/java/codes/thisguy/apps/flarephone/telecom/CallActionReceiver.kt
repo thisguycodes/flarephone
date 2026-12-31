@@ -8,10 +8,11 @@ import codes.thisguy.apps.flarephone.appContainer
 /** Decline / Hang up buttons of the call notification (Answer opens the call screen). Not exported. */
 class CallActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val calls = context.appContainer.callManager
+        val call = context.appContainer.callManager.active ?: return
         when (intent.action) {
-            ACTION_DECLINE -> calls.decline()
-            ACTION_HANGUP -> calls.hangup()
+            // The button of a ringing call; it can be pressed just after the call was answered.
+            ACTION_DECLINE -> if (call.state.value.phase == CallPhase.RINGING) call.hangup()
+            ACTION_HANGUP -> call.hangup()
         }
     }
 

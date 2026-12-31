@@ -18,14 +18,14 @@ import codes.thisguy.apps.flarephone.data.MessageRepository
 import codes.thisguy.apps.flarephone.data.SessionRepository
 import codes.thisguy.apps.flarephone.data.SessionState
 import codes.thisguy.apps.flarephone.data.SystemContactNames
-import codes.thisguy.apps.flarephone.media.WebRtcMediaEngineFactory
+import codes.thisguy.apps.flarephone.media.WebRtcMediaEngine
 import codes.thisguy.apps.flarephone.push.DefaultAppNotifications
 import codes.thisguy.apps.flarephone.push.PushHandler
 import codes.thisguy.apps.flarephone.push.RegisterDeviceWorker
 import codes.thisguy.apps.flarephone.push.SyncWorker
+import codes.thisguy.apps.flarephone.telecom.AndroidCallHost
 import codes.thisguy.apps.flarephone.telecom.CallManager
 import codes.thisguy.apps.flarephone.telecom.CallingSetup
-import codes.thisguy.apps.flarephone.telecom.DefaultCallManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
 /** The object graph, in dependency order. Created once in [PhoneApplication]. */
@@ -54,11 +55,21 @@ class AppContainer(app: Application) {
     val session: SessionRepository = DefaultSessionRepository(app, backend, tokenStore) { clearAppData(app) }
     private val requestSync: () -> Unit = { SyncWorker.enqueue(app) }
     val messages = MessageRepository(app, db, backend, notifications, appScope, requestSync)
-    val changeSync = ChangeSync(db, backend, session, notifications, contactNames)
+    val changeSync = ChangeSync(db, backend, session, notifications, contactNames, onComplete = { SyncWorker.scheduleNext(app) })
     val callingSetup = CallingSetup(app, session)
-    val callManager: CallManager =
-        DefaultCallManager(app, appScope, backend, WebRtcMediaEngineFactory(app), calls, callingSetup, notifications)
-    val pushHandler = PushHandler(session, callManager, calls, contactNames, requestSync)
+    val callHost = AndroidCallHost(app, callingSetup)
+
+    /** Main thread only. */
+    val callManager = CallManager(
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), backend, { WebRtcMediaEngine(app) }, calls,
+        notifications, callHost,
+    )
+    val pushHandler = PushHandler(
+        session, tokenStore, calls, contactNames,
+        // Returns once the call service has been started: FCM keeps the process awake only that long.
+        ring = { push, name -> withContext(Dispatchers.Main.immediate) { callManager.onIncomingCallPush(push, name) } },
+        requestSync,
+    )
 
     init {
         (backend as? PushSource)?.let { source ->

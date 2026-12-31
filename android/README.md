@@ -3,7 +3,7 @@
 An Android softphone for a phone number that lives at a telephony provider. Calls reach the app
 through [Cloudflare Realtime SFU SIP dial-in](https://developers.cloudflare.com/realtime/sfu/features/sip/index.md)
 (beta) and plain WebRTC; SMS and MMS are relayed by a backend over REST and FCM. The app has its own
-call screens and is integrated with Android Telecom through `androidx.core.telecom`.
+call screens and is integrated with Android Telecom (`TelecomManager.addCall`).
 
 This directory contains the Android app. The specification of the backend it talks to is in
 [`../docs`](../docs).
@@ -112,7 +112,9 @@ needs the sign-in and calling setup to have been done once. The walkthrough is s
 
 ### Firebase (`google-services.json`)
 
-Incoming calls and incoming messages are delivered by FCM data messages.
+Incoming calls and incoming messages are delivered by FCM data messages, encrypted with a key that the
+backend gives the app at sign-in. A lost push is made up for by reading the change feed: whenever the app
+is opened, and one hour after the last read.
 
 1. Create a Firebase project and add an Android app for each application id you install
    (`codes.thisguy.apps.flarephone`, and `codes.thisguy.apps.flarephone.mock` if you want the mock flavor to
@@ -167,11 +169,11 @@ docs/
 app/                 The app, package codes.thisguy.apps.flarephone
   src/main/java/codes/thisguy/apps/flarephone/
     backend/         BackendApi + wire models (mirror of backend-api.yaml), Retrofit/OkHttp client,
-                     call-event WebSocket, token store
-    telecom/         CallManager, call state machine (CallSession), CallService (foreground service,
-                     hosts androidx.core.telecom), call notification (rings), setup check
-                     (CallingSetup)
-    media/           WebRTC engine (one PeerConnection per media session), loopback peer for the mock
+                     call-event WebSocket, encrypted pushes, token store
+    telecom/         CallManager (one call at a time), call state machine (CallSession), TelecomCall
+                     (Android Telecom), CallService (foreground service), call notification (rings),
+                     setup check (CallingSetup)
+    media/           WebRTC engine (one PeerConnection per direction), loopback peer for the mock
     push/            FCM service, push registration, notifications, the job that sends and syncs
     data/            Room database, messages, change feed, session, contact names, phone numbers
     ui/              Compose screens: login, calling setup, dial pad, recents, call,
@@ -187,25 +189,26 @@ gradle/libs.versions.toml   Dependency versions
 Inbound: the provider sends a SIP INVITE to Cloudflare; Cloudflare holds the call pending (30 s by
 default) and notifies the backend by webhook; the backend pushes `incoming_call` to the app; the
 app starts its call service, whose notification rings, and registers the call with Telecom
-(`CallsManager.addCall`). When the user answers, the ringing stops, the call screen opens, and the
-call service takes the microphone. Only then does the app publish it (`POST /calls/{id}/media`) and
-call `POST /calls/{id}/answer`; the backend accepts the SIP call with the microphone track and offers
-the caller's audio back over the call's WebSocket.
+(`TelecomManager.addCall`). When the user answers, the ringing stops, the call screen opens, and the
+call service takes the microphone. Only then does the app offer it with `POST /calls/{id}/answer`; the
+backend accepts the SIP call with the microphone track and offers the caller's audio back over the
+call's WebSocket.
 
 Outbound: the user dials in the app, which opens the call screen and registers the call with
 Telecom. Once Telecom has accepted it and the call service has the microphone, the app sends
-`PUT /calls/{id}` with an id of its own; the backend has the provider originate the PSTN leg and
+`PUT /calls/{id}` with an id of its own and the microphone's offer; the backend has the provider originate the PSTN leg and
 bridge it into the same Cloudflare dial-in address. The backend part is a design inference, not a
 documented Cloudflare recipe.
 
 There is one way to do each step and no fallback:
 
 - If the call service cannot start or Telecom refuses the call, an outgoing call ends as failed. An
-  incoming call is declined on the backend, with one missed-call notification.
+  incoming call is rejected at the backend, with one missed-call notification.
 - If the call service does not get the microphone within 5 s of the answer (or of Telecom accepting
   an outgoing call), the call ends as failed and the backend is told.
 - One call at a time. A second incoming call is declined as busy and recorded as missed.
 - If media stays unconnected for 20 s, the call ends as failed.
+- If the backend says that a call is gone, it ends on this phone only: another device may have it.
 
 ## Telecom, microphone and ringtone
 

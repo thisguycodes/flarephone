@@ -9,7 +9,7 @@ import org.webrtc.RtpTransceiver
 
 /**
  * In-process stand-in for the SFU, used only by the mock backend: one PeerConnection that receives
- * the app's "publish" session and one that offers a "subscribe" session back to it.
+ * the app's microphone and one that offers the far end's audio back to it.
  *
  * Both ends live on the same PeerConnectionFactory and therefore share its single audio device
  * module, so received audio cannot be forwarded between the two connections without native glue.

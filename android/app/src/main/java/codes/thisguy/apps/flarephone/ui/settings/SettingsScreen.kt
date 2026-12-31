@@ -51,7 +51,7 @@ fun SettingsScreen(onNotice: (Int) -> Unit, onOpenSetup: () -> Unit) {
     val context = LocalContext.current
     val viewModel = appViewModel { SettingsViewModel(it.session) }
     val session by viewModel.session.collectAsStateWithLifecycle()
-    val call by context.appContainer.callManager.call.collectAsStateWithLifecycle()
+    val call by context.appContainer.callManager.call.collectAsStateWithLifecycle(null)
     val calling by context.appContainer.callingSetup.status.collectAsStateWithLifecycle()
     var confirmLogout by rememberSaveable { mutableStateOf(false) }
 

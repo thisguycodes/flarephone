@@ -40,10 +40,11 @@ The app holds at most one call at a time: a second inbound call is declined as `
 
 ## 2. Rules for media and pushes
 
-- **Two sessions.** `publish` carries the microphone and is created by the app; the backend offers the
-  other one (this document calls it `subscribe`) with the caller's audio, through a `media_offer` event.
-  Cloudflare documents the two directions as separate sessions.
-- **Repeated answers.** The backend must not forward a repeated `renegotiateMedia`: "a repeated answer can
+- **Two sessions.** The app offers the one with the microphone in `placeCall` or `answerCall`; the backend
+  offers the other one, with the caller's audio, through a `media_offer` event. Cloudflare documents the two
+  directions as separate sessions.
+- **Repeated requests.** The backend keeps the SDP answer of `placeCall` and `answerCall` and returns it to a
+  repeat. It must not forward a repeated `answerMedia`: "a repeated answer can
   fail after the first succeeds". **[CF-doc]**
   <https://developers.cloudflare.com/realtime/sfu/concepts/negotiation/>
 - **Addresses.** The app signals no ICE candidates and uses no STUN or TURN server, so the media server
@@ -98,19 +99,17 @@ sequenceDiagram
     BE->>CF: GET /sip/calls/{cfCallId}
     CF-->>BE: sipFrom, sipTo, status
     BE->>FCM: incoming_call (high priority, ttl 0)
-    FCM->>App: incoming_call {callId, userId, lineId, from, ttlMs}
+    FCM->>App: incoming_call {callId, lineId, from}, encrypted
     Note over App: start call service, Telecom addCall (incoming), then ring
     App->>BE: GET /calls/{callId}/events (WebSocket)
     BE-->>App: state ringing (first frame: the current state)
     Note over App: user answers on the app's screen or notification
-    App->>BE: POST /calls/{callId}/media {session publish, sdpOffer}
+    App->>BE: POST /calls/{callId}/answer {sdpOffer}
     BE->>CF: create session, publish the mic as a local track
     CF-->>BE: SDP answer, sessionId, trackName
-    BE-->>App: {session publish, sdpAnswer}
-    App->>BE: POST /calls/{callId}/answer
     BE->>CF: POST /sip/calls/{cfCallId}/accept with initialMixConfig = mic track
     CF-->>BE: call state (ACCEPTED or CONNECTED)
-    BE-->>App: 200 CallInfo (connecting)
+    BE-->>App: 200 {sdpAnswer}
     CF->>Prov: 200 OK
     Prov->>CF: ACK, caller audio as G.711 RTP
     CF->>BE: webhook sip.call_connected
@@ -120,8 +119,8 @@ sequenceDiagram
     BE->>CF: POST /sessions/new
     BE->>CF: POST /sessions/{subId}/tracks/new (remote callsIngress track)
     CF-->>BE: SDP offer
-    BE-->>App: event media_offer {session subscribe, sdpOffer}
-    App->>BE: POST /calls/{callId}/media/renegotiate {session subscribe, sdpAnswer}
+    BE-->>App: event media_offer {sdpOffer}
+    App->>BE: POST /calls/{callId}/media/answer {sdpAnswer}
     BE->>CF: PUT /sessions/{subId}/renegotiate (answer)
     Note over App: two-way audio
 ```
@@ -158,20 +157,18 @@ sequenceDiagram
 
     Note over App: start call service, Telecom addCall (outgoing), then local ringback
     Note over App: callId is a new UUID
-    App->>BE: PUT /calls/{callId} {lineId, to}
-    BE-->>App: 200 CallInfo (dialing)
-    App->>BE: GET /calls/{callId}/events (WebSocket)
-    App->>BE: POST /calls/{callId}/media {session publish, sdpOffer}
+    App->>BE: PUT /calls/{callId} {lineId, to, sdpOffer}
     BE->>CF: create session, publish the mic as a local track
-    BE-->>App: {session publish, sdpAnswer}
+    BE-->>App: 200 {sdpAnswer}
+    App->>BE: GET /calls/{callId}/events (WebSocket)
     BE->>Prov: originate call to the callee, bridge to sipUri with destination = callId
     Prov->>Callee: ring
     Prov->>CF: INVITE to sipUri with destination = callId
     CF->>BE: webhook sip.incoming_call (destination = callId)
     BE->>CF: POST /sip/calls/{cfCallId}/accept with initialMixConfig = mic track
     BE->>CF: subscribe a new session to callsIngress
-    BE-->>App: event media_offer {session subscribe, sdpOffer}
-    App->>BE: POST /calls/{callId}/media/renegotiate
+    BE-->>App: event media_offer {sdpOffer}
+    App->>BE: POST /calls/{callId}/media/answer {sdpAnswer}
     Callee-->>Prov: answers
     Prov-->>BE: provider call-status callback (answered)
     BE-->>App: event state connected
@@ -195,8 +192,8 @@ sequenceDiagram
 | `pending_timeout` | `timeout` |
 | `caller_bye` | `remote_hangup` |
 | `ack_timeout`, `setup_failed` | `failed` |
-| backend terminated after `hangupCall` | `local_hangup` |
-| backend rejected after `declineCall` | `declined`, `busy` or `failed`, as sent |
+| `hangupCall` with a `reason` | `declined`, `busy` or `failed`, as sent |
+| `hangupCall` without one | `local_hangup`; `declined` if the call was still pending |
 | another device answered | `answered_elsewhere` (for the devices that did not answer) |
 
 The mapping is **[inferred]**; the reasons are **[CF-doc]**
@@ -204,7 +201,8 @@ The mapping is **[inferred]**; the reasons are **[CF-doc]**
 
 - **Decline**: `reject` takes `statusCode` (400 to 699) and a single-line `reason`, both required.
   **[CF-doc]** <https://developers.cloudflare.com/realtime/static/realtime-api-2024-05-21.yaml>
-  This project uses `603` for `declined`, `486` for `busy` and `480` for `failed`. **[inferred]**
+  This project uses `603` for `declined` (and without a reason), `486` for `busy` and `480` for `failed`.
+  **[inferred]**
 - **Hang up**: `terminate` requires a `reason` and answers `409` on a call that is still pending; that one must
   be rejected instead. **[CF-doc]** (same page) For an outbound call that is still `dialing`, `hangupCall`
   cancels the provider leg, and terminates or rejects the Cloudflare call if it exists. **[inferred]**
@@ -249,15 +247,14 @@ One-time setup, outside the app-facing API **[CF-doc]**:
 |---|---|---|
 | `login`, `logout`, `getAccount`, `registerDevice` | None. Backend's own user, line and device store. | n/a |
 | FCM `incoming_call` | Triggered by webhook `sip.incoming_call`; `GET /sip/calls/{callId}` for `sipFrom` / `sipTo`; map `sipTo` or `destination` to a user and line. | **[CF-doc]** for the calls, **[inferred]** for the push |
-| `offerMedia` (`publish`) | Create an SFU session and publish the app's offer as a local audio track; keep `sessionId` and `trackName`. The receive-a-call page says to publish the mic as a local track and save both; the exact request is in the general SFU API reference. | **[CF-doc]** |
-| `answerCall` | `POST /sip/calls/{callId}/accept` with `{initialMixConfig:{inputs:[{sessionId, trackName}]}}`. A conflicting earlier decision returns `409`, which maps to `409 call_gone`. | **[CF-doc]** |
+| `placeCall` and `answerCall`, first step | Create an SFU session and publish the app's offer as a local audio track; keep `sessionId` and `trackName`. The receive-a-call page says to publish the mic as a local track and save both; the exact request is in the general SFU API reference. | **[CF-doc]** |
+| `answerCall`, second step | `POST /sip/calls/{callId}/accept` with `{initialMixConfig:{inputs:[{sessionId, trackName}]}}`. A conflicting earlier decision returns `409`, which maps to `409 call_gone`. | **[CF-doc]** |
 | event `media_offer` | Once the call is CONNECTED (`sip.call_connected`, or polling), read `callsIngress {sessionId, trackName}` from `GET /sip/calls/{callId}`; `POST /sessions/new`; `POST /sessions/{subId}/tracks/new` with `{tracks:[{location:"remote", sessionId, trackName}]}`; forward the returned offer. | **[CF-doc]** |
-| `renegotiateMedia` | `PUT /sessions/{subId}/renegotiate` with `{sessionDescription:{type:"answer", sdp}}`, once per session; a repeated answer from the app is not forwarded. | **[CF-doc]** |
-| `declineCall` | `POST /sip/calls/{callId}/reject` with `{statusCode, reason}`. | **[CF-doc]**; the 603/486 choice is **[inferred]** |
-| `hangupCall` | `POST /sip/calls/{callId}/terminate` with `{reason}` (connected call); `reject` if still pending (the app does send `hangupCall` for a pending inbound call it began to answer); cancel the provider leg for an outbound call that has not reached Cloudflare. | **[CF-doc]** for terminate/reject, **[inferred]** for the provider leg |
+| `answerMedia` | `PUT /sessions/{subId}/renegotiate` with `{sessionDescription:{type:"answer", sdp}}`, once per call; a repeated answer from the app is not forwarded. | **[CF-doc]** |
+| `hangupCall` | Pending: `POST /sip/calls/{callId}/reject` with `{statusCode, reason}`. Connected: `POST /sip/calls/{callId}/terminate` with `{reason}`. An outbound call that has not reached Cloudflare: cancel the provider leg. | **[CF-doc]** for reject and terminate, **[inferred]** for the status codes and the provider leg |
 | `sendDtmf` | Provider call-control API on the PSTN leg, or `501`. Nothing at Cloudflare. | **[inferred]** |
-| `placeCall` | Provider originates the PSTN leg and bridges it to `sipUri;destination=<callId>`; then as inbound with immediate accept. | **[inferred]**; `destination` itself is **[CF-doc]** |
-| `getCall`, calls in `getChanges` | Backend's own call records, reconciled with `GET /sip/calls/{callId}` (`status`, `answeredAtMs`, `connectedAtMs`, `terminatedAtMs`, `terminatedReason`). | **[CF-doc]** for the fields |
+| `placeCall`, second step | Provider originates the PSTN leg and bridges it to `sipUri;destination=<callId>`; then as inbound with immediate accept. | **[inferred]**; `destination` itself is **[CF-doc]** |
+| calls in `getChanges` | Backend's own call records, reconciled with `GET /sip/calls/{callId}` (`status`, `answeredAtMs`, `connectedAtMs`, `terminatedAtMs`, `terminatedReason`). | **[CF-doc]** for the fields |
 | event `state` | Webhooks `sip.call_connected` and `sip.call_ended` (optional `reason`), plus provider call-status callbacks for the PSTN leg of outbound calls. | **[CF-doc]** for webhooks, **[inferred]** for provider callbacks |
 | `sendMessage`, `downloadMedia`, messages in `getChanges` | Provider messaging HTTP API and webhooks only. Cloudflare is not involved. | provider docs, section 3.4 |
 
@@ -288,25 +285,23 @@ read `GET /sip/calls/{callId}` before retrying; the first decision wins.
 | Webhook timestamp tolerance | Cloudflare's sample verifier rejects timestamps more than 300 s off | same page |
 | Call without a sign of life from the app | ended by the backend after 90 s. The app pings every 20 s, notices a dead stream within 40 s and gives up 15 s later | `callEvents` in the YAML |
 | Telecom `addCall` to CallStyle notification | 5 s | <https://developer.android.com/develop/connectivity/telecom/voip-app/telecom> |
-| Telecom callbacks (`onAnswer`, `onDisconnect`, `onSetActive`, `onSetInactive`) | 5 s each | <https://developer.android.com/reference/kotlin/androidx/core/telecom/CallsManager> |
+| Telecom callbacks (`onAnswer`, `onDisconnect`, `onSetActive`, `onSetInactive`) | 5 s each | <https://developer.android.com/reference/android/telecom/CallControlCallback> |
 
 Consequences for the contract:
 
 - The 30 s window is the whole budget for webhook delivery, the call-state lookup, FCM delivery,
-  device wake-up, the start of the call service, ringing, the user's reaction, `offerMedia` and
-  `answerCall`. The backend sets `ttlMs` in `incoming_call` to the time left in the window when
-  it sends the push, minus its own safety margin for the accept round trip.
-  **[inferred]**
+  device wake-up, the start of the call service, ringing, the user's reaction and `answerCall`. The app
+  rings for a fixed 30 s from the arrival of the push, so it can ring a little longer than Cloudflare waits;
+  the `ended` event stops it. **[inferred]**
 - The app publishes the microphone at answer time, not at ring time, to stay clear of the idle
-  track limit. The cost is that `offerMedia` plus `answerCall` happen after the user's tap, inside
-  the same window.
+  track limit. The cost is that creating the session happens after the user's tap, inside the same window.
 - The backend must answer the webhook quickly (5 s timeout) and do the FCM send without blocking
   the acknowledgement.
 
 ## 6. Security notes
 
 - **App Secret**: lives only in the backend. The app never talks to the SFU HTTP API; it only
-  exchanges SDP through `offerMedia` / `renegotiateMedia`. **[CF-doc]**
+  exchanges SDP through `placeCall`, `answerCall` and `answerMedia`. **[CF-doc]**
   <https://developers.cloudflare.com/realtime/sfu/features/sip/api/index.md>
 - **Webhook authenticity**: verify every Cloudflare webhook. HMAC-SHA256 over
   `<Webhook-Id>.<Webhook-Timestamp>.` followed by the raw body; the key is the UTF-8 text of the
@@ -325,8 +320,10 @@ Consequences for the contract:
   is only as trustworthy as the provider's headers and the backend's own lookup. **[CF-doc]**
   for the absence.
 - **App token**: one opaque token per device, revocable on its own; store only a hash of it.
+- **Push key**: the backend needs `pushKey` itself to encrypt, so it is stored like the other secrets, and
+  deleted with the token.
 - **Phone numbers** are in response bodies and in the `incoming_call` push, because the app must ring without a
-  round trip. They are never in a URL or in a `message` push.
+  round trip. The push is encrypted, so Google does not see them. They are never in a URL.
 - **Provider webhooks** (messaging, call status) need the provider's own signature check. The
   schemes were not verified for this project.
 
@@ -347,8 +344,8 @@ Of this design:
 
 - Outbound calling, DTMF through the provider, ringing on several devices and the reason mappings are
   inferred and untested against a real backend.
-- A phone that receives the push but cannot open the event stream rings until `ttlMs` has passed, also
-  when the caller has given up.
+- A phone that receives the push but cannot open the event stream rings for the whole 30 s, also when the
+  caller has given up.
 - Emergency calls are not supported. The app never sends the numbers Android reports as emergency numbers,
   but a device without telephony reports none, so the backend must refuse them as well.
 - Voicemail, call transfer, conference calls and RCS are out of scope.
@@ -370,10 +367,9 @@ Parking the call at Telnyx moves ringing off Cloudflare, so the 30 s Cloudflare 
    Control command from your back end."
    <https://developers.telnyx.com/docs/voice/webrtc/guides/server-call-control.md>
 3. The backend creates the call record and sends the `incoming_call` push with caller ID taken
-   from the Telnyx webhook. `ttlMs` is the backend's own ring policy, not
-   Cloudflare's window. **[inferred]**
-4. The app answers: `POST /calls/{callId}/media`, then `POST /calls/{callId}/answer`.
-5. On `answer`, the backend issues Telnyx `transfer` on the parked leg to the SFU `sipUri` with
+   from the Telnyx webhook, and ends the ringing itself after 30 s. **[inferred]**
+4. The app answers: `POST /calls/{callId}/answer` with its SDP offer.
+5. The backend publishes the microphone, then issues Telnyx `transfer` on the parked leg to the SFU `sipUri` with
    `;destination=<callId>`. Parameters: `sip_auth_username`, `sip_auth_password`,
    `sip_transport_protocol: "TLS"`, `media_encryption: "disabled"`,
    `preferred_codecs: "PCMU,PCMA"`, `timeout_secs`.

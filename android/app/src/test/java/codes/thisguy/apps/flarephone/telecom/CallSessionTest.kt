@@ -1,15 +1,11 @@
 package codes.thisguy.apps.flarephone.telecom
 
 import codes.thisguy.apps.flarephone.backend.BackendException
+import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.CallEndReason
 import codes.thisguy.apps.flarephone.backend.CallEvent
-import codes.thisguy.apps.flarephone.backend.CallState
-import codes.thisguy.apps.flarephone.media.MediaConnectionState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
@@ -26,26 +22,23 @@ class CallSessionTest {
     private val backend = FakeBackend()
     private val media = FakeMedia()
     private val telecom = FakeTelecom()
-    private val screen = FakeCallScreen()
+    private val screen = FakeCallHost()
     private var mediaCreated = 0
 
-    private fun TestScope.incoming(expiresIn: Long = 30_000, attach: Boolean = true): CallSession =
-        CallSession.incoming(
-            "c1", "line", "+12025550101", "Ada", expiresIn, backend,
+    private fun TestScope.session(direction: CallDirection, number: String, phase: CallPhase, attach: Boolean) =
+        CallSession(
+            CallUiState("c1", direction, "line", number, null, phase), backend,
             { mediaCreated++; media }, screen, backgroundScope, { currentTime },
         ).also {
             it.start()
             if (attach) it.attachTelecom(telecom)
         }
 
-    private fun TestScope.outgoing(attach: Boolean = true): CallSession =
-        CallSession.outgoing(
-            "c1", "line", "+12025550102", null, backend,
-            { mediaCreated++; media }, screen, backgroundScope, { currentTime },
-        ).also {
-            it.start()
-            if (attach) it.attachTelecom(telecom)
-        }
+    private fun TestScope.incoming(attach: Boolean = true) =
+        session(CallDirection.INBOUND, "+12025550101", CallPhase.RINGING, attach)
+
+    private fun TestScope.outgoing(attach: Boolean = true) =
+        session(CallDirection.OUTBOUND, "+12025550102", CallPhase.DIALING, attach)
 
     /** An answered, connected inbound call. */
     private fun TestScope.activeCall(): CallSession = incoming().also {
@@ -72,18 +65,15 @@ class CallSessionTest {
     }
 
     @Test
-    fun `answer publishes media, answers on the backend and becomes active when connected`() = runTest {
+    fun `answer sends the offer to the backend and becomes active when connected`() = runTest {
         val session = incoming()
         session.answer()
         runCurrent()
 
         assertEquals(listOf("answer"), telecom.log)
         assertEquals(CallPhase.CONNECTING, session.phase)
-        assertEquals(listOf("createPublishOffer:publish", "setPublishAnswer:answer-for-offer"), media.log)
-        assertEquals(
-            listOf("callEvents:c1", "offerMedia:c1/publish/offer", "answerCall:c1"),
-            backend.log,
-        )
+        assertEquals(listOf("createPublishOffer", "setPublishAnswer:answer-for-offer"), media.log)
+        assertEquals(listOf("callEvents:c1", "answerCall:c1/offer"), backend.log)
         assertNull(session.state.value.connectedAt)
 
         advanceTimeBy(1_000)
@@ -92,22 +82,13 @@ class CallSessionTest {
         assertEquals(CallPhase.ACTIVE, session.phase)
         assertEquals(1_000L, session.state.value.connectedAt)
 
-        backend.emit(CallEvent.MediaOffer("subscribe", "remote-offer"))
+        backend.emit(CallEvent.MediaOffer("remote-offer"))
         runCurrent()
-        assertTrue("acceptRemoteOffer:subscribe/remote-offer" in media.log)
-        assertTrue("renegotiateMedia:subscribe/answer-to-remote-offer" in backend.log)
+        assertTrue("acceptRemoteOffer:remote-offer" in media.log)
+        assertTrue("answerMedia:answer-to-remote-offer" in backend.log)
         assertEquals(1, mediaCreated)
         // Inbound calls are activated by answer(), never by setActive().
         assertEquals(listOf("answer"), telecom.log)
-    }
-
-    @Test
-    fun `answer result already connected activates without waiting for the event`() = runTest {
-        backend.serverCall = backend.serverCall.copy(state = CallState.CONNECTED)
-        val session = incoming()
-        session.answer()
-        runCurrent()
-        assertEquals(CallPhase.ACTIVE, session.phase)
     }
 
     @Test
@@ -132,7 +113,7 @@ class CallSessionTest {
         session.answer()
         runCurrent()
         assertEquals(CallEndReason.FAILED, session.endReason)
-        assertEquals("hangupCall:c1", backend.log.last())
+        assertEquals("hangupCall:c1/FAILED", backend.log.last())
         assertEquals(0, backend.count("answerCall"))
         assertEquals(0, mediaCreated)
     }
@@ -165,7 +146,7 @@ class CallSessionTest {
         advanceTimeBy(CallSession.MICROPHONE_LIMIT_MS + 1)
         assertEquals(CallEndReason.FAILED, session.endReason)
         assertEquals(listOf("disconnect:LOCAL"), telecom.log)
-        assertEquals(listOf("callEvents:c1", "hangupCall:c1"), backend.log)
+        assertEquals(listOf("callEvents:c1", "hangupCall:c1/FAILED"), backend.log)
         assertEquals(0, mediaCreated)
 
         screen.resumed.value = true
@@ -181,7 +162,7 @@ class CallSessionTest {
         runCurrent()
         assertEquals(CallEndReason.FAILED, session.endReason)
         assertEquals(listOf("disconnect:LOCAL"), telecom.log)
-        assertEquals(listOf("callEvents:c1", "hangupCall:c1"), backend.log)
+        assertEquals(listOf("callEvents:c1", "hangupCall:c1/FAILED"), backend.log)
         assertEquals(0, mediaCreated)
     }
 
@@ -211,12 +192,12 @@ class CallSessionTest {
     }
 
     @Test
-    fun `ringing call telecom does not take is declined`() = runTest {
+    fun `ringing call telecom does not take is hung up as failed`() = runTest {
         val session = incoming(attach = false)
-        session.onTelecomClosed()
+        session.fail()
         runCurrent()
         assertEquals(CallEndReason.FAILED, session.endReason)
-        assertEquals("declineCall:c1/FAILED", backend.log.last())
+        assertEquals("hangupCall:c1/FAILED", backend.log.last())
     }
 
     @Test
@@ -232,7 +213,7 @@ class CallSessionTest {
     @Test
     fun `unreachable backend while ringing does not end the call before the ring timeout`() = runTest {
         backend.streamsBroken = true
-        val session = incoming(expiresIn = 30_000)
+        val session = incoming()
         advanceTimeBy(CallSession.STREAM_LOSS_LIMIT_MS + 5_000)
         assertEquals(CallPhase.RINGING, session.phase)
         advanceTimeBy(30_000)
@@ -298,21 +279,12 @@ class CallSessionTest {
     @Test
     fun `decline rejects on backend and telecom`() = runTest {
         val session = incoming()
-        session.decline()
+        session.hangup()
         runCurrent()
         assertEquals(CallPhase.ENDED, session.phase)
         assertEquals(CallEndReason.DECLINED, session.endReason)
-        assertEquals(listOf("declineCall:c1/DECLINED"), backend.log.filter { "Call:" in it })
+        assertEquals(listOf("hangupCall:c1/DECLINED"), backend.log.filter { it.startsWith("hangupCall") })
         assertEquals(listOf("disconnect:REJECTED"), telecom.log)
-    }
-
-    @Test
-    fun `hangup while ringing is a decline`() = runTest {
-        val session = incoming()
-        session.hangup()
-        runCurrent()
-        assertEquals(CallEndReason.DECLINED, session.endReason)
-        assertEquals(listOf("declineCall:c1/DECLINED"), backend.log.filter { "Call:" in it })
     }
 
     @Test
@@ -323,12 +295,12 @@ class CallSessionTest {
         runCurrent()
         assertEquals(CallEndReason.ANSWERED_ELSEWHERE, session.endReason)
         assertEquals(listOf("disconnect:REMOTE"), telecom.log)
-        assertEquals(0, backend.count("declineCall"))
+        assertEquals(0, backend.count("hangupCall"))
     }
 
     @Test
     fun `ringing expires locally after the ring timeout`() = runTest {
-        val session = incoming(expiresIn = 30_000)
+        val session = incoming()
         advanceTimeBy(29_999)
         assertEquals(CallPhase.RINGING, session.phase)
         advanceTimeBy(2)
@@ -341,71 +313,37 @@ class CallSessionTest {
 
     @Test
     fun `answering does not expire the call`() = runTest {
-        val session = incoming(expiresIn = 5_000)
+        val session = incoming()
+        advanceTimeBy(29_000)
         session.answer()
-        runCurrent()
         advanceTimeBy(6_000)
         assertEquals(CallPhase.CONNECTING, session.phase)
     }
 
     @Test
-    fun `call_gone on answer ends with the server's reason and no hangup`() = runTest {
+    fun `call_gone on answer ends the call here and leaves it to the device that answered it`() = runTest {
         backend.failures["answerCall"] = callGone()
-        backend.serverCall = backend.serverCall.copy(state = CallState.ENDED, endReason = CallEndReason.CALLER_CANCELLED)
         val session = incoming()
         session.answer()
         runCurrent()
         assertEquals(CallPhase.ENDED, session.phase)
-        assertEquals(CallEndReason.CALLER_CANCELLED, session.endReason)
+        assertEquals(CallEndReason.UNKNOWN, session.endReason)
         assertTrue(media.closed)
         // Telecom already answered, so the call ends as a remote disconnect.
         assertEquals(listOf("answer", "disconnect:REMOTE"), telecom.log)
+        assertEquals(1, backend.count("answerCall"))
         assertEquals(0, backend.count("hangupCall"))
     }
 
     @Test
-    fun `call_gone because another device answered`() = runTest {
-        backend.failures["answerCall"] = callGone()
-        backend.serverCall = backend.serverCall.copy(state = CallState.CONNECTED, endReason = CallEndReason.ANSWERED_ELSEWHERE)
-        val session = incoming()
-        session.answer()
-        runCurrent()
-        assertEquals(CallEndReason.ANSWERED_ELSEWHERE, session.endReason)
-    }
-
-    @Test
-    fun `call_gone while publishing leaves the call to the device that answered it`() = runTest {
-        backend.failures["offerMedia"] = callGone()
-        backend.serverCall = backend.serverCall.copy(state = CallState.CONNECTED)
-        val session = incoming()
-        session.answer()
-        runCurrent()
-        assertEquals(CallEndReason.ANSWERED_ELSEWHERE, session.endReason)
-        assertEquals(listOf("answer", "disconnect:REMOTE"), telecom.log)
-        assertEquals(0, backend.count("answerCall"))
-        assertEquals(0, backend.count("hangupCall"))
-    }
-
-    @Test
-    fun `call_gone on the answer to a media offer is a normal end`() = runTest {
+    fun `call_gone on the answer to a media offer ends the call without a hangup`() = runTest {
         val session = activeCall()
-        backend.failures["renegotiateMedia"] = callGone()
-        backend.serverCall = backend.serverCall.copy(state = CallState.ENDED, endReason = CallEndReason.REMOTE_HANGUP)
-        backend.emit(CallEvent.MediaOffer("subscribe", "remote-offer"))
+        backend.failures["answerMedia"] = callGone()
+        backend.emit(CallEvent.MediaOffer("remote-offer"))
         runCurrent()
-        assertEquals(CallEndReason.REMOTE_HANGUP, session.endReason)
-        assertEquals(1, backend.count("renegotiateMedia"))
+        assertEquals(CallEndReason.UNKNOWN, session.endReason)
+        assertEquals(1, backend.count("answerMedia"))
         assertEquals(0, backend.count("hangupCall"))
-    }
-
-    @Test
-    fun `call_gone with unreachable backend defaults to caller cancelled`() = runTest {
-        backend.failures["answerCall"] = callGone()
-        backend.failures["getCall"] = networkError()
-        val session = incoming()
-        session.answer()
-        runCurrent()
-        assertEquals(CallEndReason.CALLER_CANCELLED, session.endReason)
     }
 
     @Test
@@ -417,7 +355,6 @@ class CallSessionTest {
         assertEquals(CallEndReason.FAILED, session.endReason)
         assertTrue(session.answered)
         assertEquals(0, backend.count("answerCall"))
-        // hangupCall rejects a call that is still pending (docs/backend-api.yaml).
         assertEquals(1, backend.count("hangupCall"))
         assertEquals(listOf("answer", "disconnect:LOCAL"), telecom.log)
     }
@@ -429,7 +366,6 @@ class CallSessionTest {
         session.answer()
         advanceTimeBy(CallSession.RETRY_MS + 1)
         assertEquals(CallEndReason.FAILED, session.endReason)
-        assertEquals(0, backend.count("getCall"))
         assertEquals(CallSession.ATTEMPTS, backend.count("answerCall"))
         assertEquals(1, backend.count("hangupCall"))
     }
@@ -437,29 +373,26 @@ class CallSessionTest {
     @Test
     fun `answer whose response was lost is repeated and continues`() = runTest {
         backend.failTimes["answerCall"] = 1
-        backend.serverCall = backend.serverCall.copy(state = CallState.CONNECTED)
         val session = incoming()
         session.answer()
         advanceTimeBy(CallSession.RETRY_MS + 1)
-        assertEquals(CallPhase.ACTIVE, session.phase)
-        assertEquals(2, backend.count("answerCall"))
+        assertEquals(CallPhase.CONNECTING, session.phase)
+        assertEquals(listOf("answerCall:c1/offer", "answerCall:c1/offer"), backend.log.takeLast(2))
+        assertEquals("setPublishAnswer:answer-for-offer", media.log.last())
         assertEquals(0, backend.count("hangupCall"))
     }
 
     // ---- Outgoing -------------------------------------------------------------------------------
 
     @Test
-    fun `outgoing call dials, publishes media immediately and activates on connected`() = runTest {
+    fun `outgoing call dials with its offer and activates on connected`() = runTest {
         val session = outgoing()
         assertEquals(CallPhase.DIALING, session.phase)
         runCurrent()
 
         assertEquals(listOf("c1"), backend.placedIds)
-        assertEquals(
-            setOf("placeCall:+12025550102", "callEvents:c1", "offerMedia:c1/publish/offer"),
-            backend.log.toSet(),
-        )
-        assertEquals(3, backend.log.size)
+        assertEquals(listOf("placeCall:+12025550102/offer", "callEvents:c1"), backend.log)
+        assertEquals(listOf("createPublishOffer", "setPublishAnswer:answer-for-offer"), media.log)
         assertEquals(CallPhase.DIALING, session.phase)
         assertTrue(telecom.log.isEmpty())
 
@@ -496,6 +429,15 @@ class CallSessionTest {
     }
 
     @Test
+    fun `outgoing call without media is never placed`() = runTest {
+        media.failOffer = true
+        val session = outgoing()
+        runCurrent()
+        assertEquals(CallEndReason.FAILED, session.endReason)
+        assertEquals(0, backend.count("placeCall"))
+    }
+
+    @Test
     fun `outgoing call without the call screen or the microphone fails and is never placed`() = runTest {
         screen.resumed.value = false
         val unseen = outgoing()
@@ -515,7 +457,7 @@ class CallSessionTest {
     @Test
     fun `outgoing call telecom does not take fails and is never placed`() = runTest {
         val session = outgoing(attach = false)
-        session.onTelecomClosed()
+        session.fail()
         runCurrent()
         assertEquals(CallEndReason.FAILED, session.endReason)
         assertEquals(0, backend.count("placeCall"))
@@ -586,7 +528,7 @@ class CallSessionTest {
         advanceTimeBy(5_000)
         assertEquals(CallEndReason.FAILED, session.endReason)
         assertEquals(CallSession.PLACE_ATTEMPTS, backend.count("placeCall"))
-        assertEquals("hangupCall:c1", backend.log.last())
+        assertEquals("hangupCall:c1/FAILED", backend.log.last())
         assertEquals(1, backend.count("hangupCall"))
     }
 
@@ -599,7 +541,10 @@ class CallSessionTest {
         runCurrent()
         assertEquals(CallEndReason.LOCAL_HANGUP, session.endReason)
         assertEquals("hangupCall:c1", backend.log.last())
-        assertEquals(0, mediaCreated)
+        assertTrue(media.closed)
+        backend.placeGate!!.complete(Unit)
+        runCurrent()
+        assertEquals(0, backend.count("placeCall"))
     }
 
     // ---- In call --------------------------------------------------------------------------------
@@ -643,14 +588,14 @@ class CallSessionTest {
         session.onTelecomDisconnect()
         runCurrent()
         assertEquals(CallEndReason.DECLINED, session.endReason)
-        assertEquals(listOf("declineCall:c1/DECLINED"), backend.log.filter { "Call:" in it })
+        assertEquals(listOf("hangupCall:c1/DECLINED"), backend.log.filter { it.startsWith("hangupCall") })
         assertTrue(telecom.log.isEmpty())
     }
 
     @Test
     fun `telecom dropping a live call fails it and hangs up`() = runTest {
         val session = activeCall()
-        session.onTelecomClosed()
+        session.fail()
         runCurrent()
         assertEquals(CallEndReason.FAILED, session.endReason)
         assertEquals(1, backend.count("hangupCall"))
@@ -659,14 +604,14 @@ class CallSessionTest {
     @Test
     fun `hold through telecom set inactive and resume through set active`() = runTest {
         val session = activeCall()
-        session.onTelecomSetInactive()
+        session.onTelecomHeld(true)
         // Mic and playback are off before the callback returns.
-        assertEquals(CallPhase.HELD, session.phase)
+        assertTrue(session.state.value.held)
         assertFalse(media.micEnabled)
         assertFalse(media.remoteEnabled)
 
-        session.onTelecomSetActive()
-        assertEquals(CallPhase.ACTIVE, session.phase)
+        session.onTelecomHeld(false)
+        assertFalse(session.state.value.held)
         assertTrue(media.micEnabled)
         assertTrue(media.remoteEnabled)
         runCurrent()
@@ -678,12 +623,12 @@ class CallSessionTest {
         val session = activeCall()
         session.setHeld(true)
         runCurrent()
-        assertEquals(CallPhase.HELD, session.phase)
+        assertTrue(session.state.value.held)
         assertEquals("setInactive", telecom.log.last())
 
         session.setHeld(false)
         runCurrent()
-        assertEquals(CallPhase.ACTIVE, session.phase)
+        assertFalse(session.state.value.held)
         assertEquals("setActive", telecom.log.last())
     }
 
@@ -695,7 +640,7 @@ class CallSessionTest {
         telecom.grant = false
         session.setHeld(false)
         runCurrent()
-        assertEquals(CallPhase.HELD, session.phase)
+        assertTrue(session.state.value.held)
         assertFalse(media.micEnabled)
     }
 
@@ -706,8 +651,8 @@ class CallSessionTest {
         assertTrue(session.state.value.muted)
         assertFalse(media.micEnabled)
 
-        session.onTelecomSetInactive()
-        session.onTelecomSetActive()
+        session.onTelecomHeld(true)
+        session.onTelecomHeld(false)
         assertFalse(media.micEnabled)
 
         session.onTelecomMuted(false)
@@ -727,6 +672,9 @@ class CallSessionTest {
     @Test
     fun `dtmf is sent to the backend in order`() = runTest {
         val session = activeCall()
+        session.onTelecomHeld(true)
+        session.sendDtmf("9")
+        session.onTelecomHeld(false)
         session.sendDtmf("1")
         session.sendDtmf("2#x")
         runCurrent()
@@ -780,7 +728,6 @@ class CallSessionTest {
         backend.breakStream()
         advanceTimeBy(CallSession.EVENT_BACKOFF_MIN_MS + 1)
         assertEquals(2, backend.count("callEvents"))
-        assertEquals(0, backend.count("getCall"))
 
         // The first event repeats the current state.
         backend.emit(connected)
@@ -821,11 +768,8 @@ class CallSessionTest {
     @Test
     fun `media that stays disconnected fails the call after the limit`() = runTest {
         val session = activeCall()
-        media.state.value = MediaConnectionState.DISCONNECTED
-        advanceTimeBy(CallSession.MEDIA_LOSS_LIMIT_MS / 2)
-        // Another state without a connection in between does not extend the limit.
-        media.state.value = MediaConnectionState.CONNECTING
-        advanceTimeBy(CallSession.MEDIA_LOSS_LIMIT_MS / 2 - 1)
+        media.connected.value = false
+        advanceTimeBy(CallSession.MEDIA_LOSS_LIMIT_MS - 1)
         assertEquals(CallPhase.ACTIVE, session.phase)
         advanceTimeBy(2)
         assertEquals(CallEndReason.FAILED, session.endReason)
@@ -834,29 +778,40 @@ class CallSessionTest {
     }
 
     @Test
+    fun `media that never connects fails the call after the limit`() = runTest {
+        media.connects = false
+        val session = incoming()
+        session.answer()
+        advanceTimeBy(CallSession.MEDIA_LOSS_LIMIT_MS - 1)
+        assertEquals(CallPhase.CONNECTING, session.phase)
+        advanceTimeBy(2)
+        assertEquals(CallEndReason.FAILED, session.endReason)
+    }
+
+    @Test
     fun `network change that webrtc survives keeps the call without a new negotiation`() = runTest {
         val session = activeCall()
-        val offers = backend.count("offerMedia")
+        val negotiated = media.log.size
         repeat(3) {
-            media.state.value = MediaConnectionState.DISCONNECTED
+            media.connected.value = false
             advanceTimeBy(CallSession.MEDIA_LOSS_LIMIT_MS - 1)
-            media.state.value = MediaConnectionState.CONNECTED
+            media.connected.value = true
             advanceTimeBy(60_000)
         }
         assertEquals(CallPhase.ACTIVE, session.phase)
-        assertEquals(offers, backend.count("offerMedia"))
+        assertEquals(negotiated, media.log.size)
     }
 
     @Test
     fun `offer that comes again gets the same answer without a new negotiation`() = runTest {
         val session = activeCall()
         repeat(2) {
-            backend.emit(CallEvent.MediaOffer("subscribe", "o"))
+            backend.emit(CallEvent.MediaOffer("o"))
             runCurrent()
         }
         assertEquals(1, media.log.count { it.startsWith("acceptRemoteOffer") })
         assertEquals(
-            listOf("renegotiateMedia:subscribe/answer-to-o", "renegotiateMedia:subscribe/answer-to-o"),
+            listOf("answerMedia:answer-to-o", "answerMedia:answer-to-o"),
             backend.log.takeLast(2),
         )
         assertEquals(CallPhase.ACTIVE, session.phase)
@@ -866,7 +821,7 @@ class CallSessionTest {
     fun `media offer that cannot be answered fails the call`() = runTest {
         val session = activeCall()
         media.failRemoteOffer = true
-        backend.emit(CallEvent.MediaOffer("subscribe", "o1"))
+        backend.emit(CallEvent.MediaOffer("o1"))
         runCurrent()
         assertEquals(CallEndReason.FAILED, session.endReason)
     }
@@ -878,17 +833,17 @@ class CallSessionTest {
         runCurrent()
         assertEquals(CallPhase.CONNECTING, session.phase)
 
-        session.onTelecomSetInactive()
+        session.onTelecomHeld(true)
         assertFalse(media.micEnabled)
         assertFalse(media.remoteEnabled)
         backend.emit(connected)
         runCurrent()
 
-        assertEquals(CallPhase.HELD, session.phase)
+        assertTrue(session.state.value.held)
         assertFalse(media.micEnabled)
         assertFalse(media.remoteEnabled)
 
-        session.onTelecomSetActive()
+        session.onTelecomHeld(false)
         runCurrent()
         assertEquals(CallPhase.ACTIVE, session.phase)
         assertTrue(media.micEnabled)
@@ -898,10 +853,10 @@ class CallSessionTest {
     fun `telecom hold while dialing connects held without asking telecom to activate`() = runTest {
         val session = outgoing()
         runCurrent()
-        session.onTelecomSetInactive()
+        session.onTelecomHeld(true)
         backend.emit(connected)
         runCurrent()
-        assertEquals(CallPhase.HELD, session.phase)
+        assertTrue(session.state.value.held)
         assertFalse(telecom.log.contains("setActive"))
     }
 
@@ -913,54 +868,24 @@ class CallSessionTest {
         assertFalse(media.micEnabled)
 
         session.setMuted(false)
+        runCurrent()
         assertFalse(session.state.value.muted)
         assertTrue(media.micEnabled)
-        assertEquals("micMute:false", telecom.log.last())
-
-        session.setMuted(true)
-        assertEquals("micMute:true", telecom.log.last())
-        session.hangup()
-        runCurrent()
-        // The system mute must not outlive the call.
-        assertEquals("micMute:false", telecom.log.last { it.startsWith("micMute") })
-    }
-
-    @Test
-    fun `flows that never complete do not keep the telecom call hosted after its disconnect`() = runTest {
-        val released = CompletableDeferred<Unit>()
-        val muted = MutableStateFlow(false)
-        val seen = mutableListOf<Boolean>()
-        val hosting = backgroundScope.launch {
-            withCollectors { collectors ->
-                // Like addCall: returns once its block's own coroutines and the disconnect are done.
-                coroutineScope { collectors.launch { muted.collect { seen += it } } }
-                released.await()
-            }
-        }
-        runCurrent()
-        assertEquals(listOf(false), seen)
-        assertTrue(hosting.isActive)
-
-        released.complete(Unit)
-        runCurrent()
-        assertTrue(hosting.isCompleted)
-        muted.value = true
-        runCurrent()
-        assertEquals(listOf(false), seen)
+        assertEquals("setMuted:false", telecom.log.last())
     }
 
     @Test
     fun `answer to a media offer is sent once more after a temporary failure`() = runTest {
         val session = activeCall()
-        backend.failTimes["renegotiateMedia"] = 1
-        backend.emit(CallEvent.MediaOffer("subscribe", "o"))
+        backend.failTimes["answerMedia"] = 1
+        backend.emit(CallEvent.MediaOffer("o"))
         advanceTimeBy(CallSession.RETRY_MS + 1)
-        assertEquals(2, backend.count("renegotiateMedia"))
+        assertEquals(2, backend.count("answerMedia"))
         assertEquals(CallPhase.ACTIVE, session.phase)
     }
 
     @Test
-    fun `telecom attached after the call ended is disconnected with the pending cause`() = runTest {
+    fun `telecom attached after the call ended is disconnected with the cause of the end`() = runTest {
         val session = incoming(attach = false)
         runCurrent()
         backend.emit(ended(CallEndReason.CALLER_CANCELLED))
@@ -977,13 +902,13 @@ class CallSessionTest {
         runCurrent()
         val backendCalls = backend.log.size
         session.answer()
-        session.decline()
+        session.hangup()
         session.hangup()
         session.setHeld(true)
         session.sendDtmf("1")
-        session.onTelecomSetInactive()
+        session.onTelecomHeld(true)
         session.onTelecomDisconnect()
-        session.onTelecomClosed()
+        session.fail()
         advanceTimeBy(60_000)
         assertEquals(CallEndReason.LOCAL_HANGUP, session.endReason)
         assertEquals(backendCalls, backend.log.size)

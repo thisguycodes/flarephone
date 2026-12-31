@@ -17,7 +17,7 @@ internal class SdpException(message: String) : RuntimeException(message)
 /**
  * One PeerConnection. Local candidates are never signalled, so no STUN or TURN server is needed: the SFU
  * is publicly reachable and learns the device's addresses from its connectivity checks.
- * Apart from [state], use only from the WebRTC thread ([WebRtcRuntime.dispatcher]).
+ * Apart from [connected], use only from the WebRTC thread ([WebRtcRuntime.dispatcher]).
  */
 internal class PeerSession(
     factory: PeerConnectionFactory,
@@ -25,13 +25,13 @@ internal class PeerSession(
     private val onStateChanged: () -> Unit = {},
 ) {
     @Volatile
-    var state: MediaConnectionState = MediaConnectionState.NEW
+    var connected = false
         private set
 
     // Callbacks arrive on libwebrtc's signaling thread: they only record state, never call back in.
     private val observer = object : PeerConnection.Observer {
         override fun onConnectionChange(newState: PeerConnection.PeerConnectionState?) {
-            state = newState.toMediaState()
+            connected = newState == PeerConnection.PeerConnectionState.CONNECTED
             onStateChanged()
         }
 
@@ -78,10 +78,7 @@ internal class PeerSession(
         }
     }
 
-    fun dispose() {
-        pc.dispose()
-        state = MediaConnectionState.CLOSED
-    }
+    fun dispose() = pc.dispose()
 
     /** WebRTC creates the offer or answer itself. */
     private suspend fun setLocal(): String {

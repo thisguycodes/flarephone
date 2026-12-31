@@ -1,6 +1,7 @@
 package codes.thisguy.apps.flarephone
 
 import android.app.Application
+import codes.thisguy.apps.flarephone.telecom.registerPhoneAccount
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -14,7 +15,7 @@ class PhoneApplication : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         container = AppContainer(this)
         container.notifications.ensureChannels()
-        container.callManager.register()
+        registerPhoneAccount(this)
     }
 
     /** Pictures come from the backend, which wants the device token, or from files on this device. */

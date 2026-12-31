@@ -1,30 +1,27 @@
 package codes.thisguy.apps.flarephone.telecom
 
+import android.telecom.DisconnectCause
 import codes.thisguy.apps.flarephone.AppNotifications
 import codes.thisguy.apps.flarephone.MessageNotice
 import codes.thisguy.apps.flarephone.backend.Account
 import codes.thisguy.apps.flarephone.backend.BackendApi
 import codes.thisguy.apps.flarephone.backend.BackendException
-import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.CallEndReason
 import codes.thisguy.apps.flarephone.backend.CallEvent
-import codes.thisguy.apps.flarephone.backend.CallInfo
 import codes.thisguy.apps.flarephone.backend.CallState
 import codes.thisguy.apps.flarephone.backend.ChangesPage
-import codes.thisguy.apps.flarephone.backend.DeclineRequest
 import codes.thisguy.apps.flarephone.backend.DtmfRequest
+import codes.thisguy.apps.flarephone.backend.HangupRequest
 import codes.thisguy.apps.flarephone.backend.LoginRequest
 import codes.thisguy.apps.flarephone.backend.LoginResponse
-import codes.thisguy.apps.flarephone.backend.MediaAnswerResponse
-import codes.thisguy.apps.flarephone.backend.MediaOfferRequest
 import codes.thisguy.apps.flarephone.backend.MessageFile
 import codes.thisguy.apps.flarephone.backend.PlaceCallRequest
-import codes.thisguy.apps.flarephone.backend.RenegotiateRequest
+import codes.thisguy.apps.flarephone.backend.SdpAnswer
+import codes.thisguy.apps.flarephone.backend.SdpOffer
 import codes.thisguy.apps.flarephone.backend.SendMessageRequest
 import codes.thisguy.apps.flarephone.data.CallDao
 import codes.thisguy.apps.flarephone.data.CallHistoryRow
 import codes.thisguy.apps.flarephone.data.CallRecord
-import codes.thisguy.apps.flarephone.media.MediaConnectionState
 import codes.thisguy.apps.flarephone.media.MediaEngine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
@@ -49,10 +46,6 @@ class FakeBackend : BackendApi {
     var streamsBroken = false
     var placeGate: CompletableDeferred<Unit>? = null
     val placedIds = mutableListOf<String>()
-    var serverCall = CallInfo(
-        callId = "c1", direction = CallDirection.INBOUND, lineId = "line", from = "+12025550101",
-        to = "+12025550102", state = CallState.CONNECTING, startedAt = 0,
-    )
 
     private fun record(name: String, arg: Any? = null) {
         log += if (arg == null) name else "$name:$arg"
@@ -74,35 +67,22 @@ class FakeBackend : BackendApi {
         streams.last().close(networkError())
     }
 
-    override suspend fun placeCall(callId: String, request: PlaceCallRequest): CallInfo {
+    override suspend fun placeCall(callId: String, request: PlaceCallRequest): SdpAnswer {
         placeGate?.await()
         placedIds += callId
-        record("placeCall", request.to)
-        return serverCall.copy(callId = callId, direction = CallDirection.OUTBOUND, state = CallState.DIALING)
+        record("placeCall", "${request.to}/${request.sdpOffer}")
+        return SdpAnswer("answer-for-${request.sdpOffer}")
     }
 
-    override suspend fun getCall(callId: String): CallInfo {
-        record("getCall", callId)
-        return serverCall
+    override suspend fun answerCall(callId: String, offer: SdpOffer): SdpAnswer {
+        record("answerCall", "$callId/${offer.sdpOffer}")
+        return SdpAnswer("answer-for-${offer.sdpOffer}")
     }
 
-    override suspend fun offerMedia(callId: String, request: MediaOfferRequest): MediaAnswerResponse {
-        record("offerMedia", "$callId/${request.session}/${request.sdpOffer}")
-        return MediaAnswerResponse(request.session, "answer-for-${request.sdpOffer}")
-    }
+    override suspend fun answerMedia(callId: String, answer: SdpAnswer) = record("answerMedia", answer.sdpAnswer)
 
-    override suspend fun renegotiateMedia(callId: String, request: RenegotiateRequest) =
-        record("renegotiateMedia", "${request.session}/${request.sdpAnswer}")
-
-    override suspend fun answerCall(callId: String): CallInfo {
-        record("answerCall", callId)
-        return serverCall
-    }
-
-    override suspend fun declineCall(callId: String, request: DeclineRequest) =
-        record("declineCall", "$callId/${request.reason}")
-
-    override suspend fun hangupCall(callId: String) = record("hangupCall", callId)
+    override suspend fun hangupCall(callId: String, request: HangupRequest) =
+        record("hangupCall", callId + (request.reason?.let { "/$it" } ?: ""))
     override suspend fun sendDtmf(callId: String, request: DtmfRequest) = record("sendDtmf", request.digits)
 
     override fun callEvents(callId: String): Flow<CallEvent> = flow {
@@ -123,27 +103,29 @@ class FakeBackend : BackendApi {
 }
 
 class FakeMedia : MediaEngine {
-    override val state = MutableStateFlow(MediaConnectionState.NEW)
+    override val connected = MutableStateFlow(false)
     val log = mutableListOf<String>()
     var micEnabled = true
     var remoteEnabled = true
     var closed = false
     var failOffer = false
     var failRemoteOffer = false
+    var connects = true
 
-    override suspend fun createPublishOffer(session: String): String {
+    override suspend fun createPublishOffer(): String {
         if (failOffer) throw IllegalStateException("no microphone")
-        log += "createPublishOffer:$session"
+        log += "createPublishOffer"
         return "offer"
     }
 
-    override suspend fun setPublishAnswer(session: String, sdpAnswer: String) {
+    override suspend fun setPublishAnswer(sdpAnswer: String) {
         log += "setPublishAnswer:$sdpAnswer"
+        connected.value = connects
     }
 
-    override suspend fun acceptRemoteOffer(session: String, sdpOffer: String): String {
+    override suspend fun acceptRemoteOffer(sdpOffer: String): String {
         if (failRemoteOffer) throw IllegalStateException("bad offer")
-        log += "acceptRemoteOffer:$session/$sdpOffer"
+        log += "acceptRemoteOffer:$sdpOffer"
         return "answer-to-$sdpOffer"
     }
 
@@ -172,19 +154,34 @@ class FakeTelecom(override val telecomId: String = "telecom-uuid") : TelecomCall
     override suspend fun answer() = record("answer")
     override suspend fun setActive() = record("setActive")
     override suspend fun setInactive() = record("setInactive")
-    override suspend fun disconnect(cause: TelecomDisconnect) = record("disconnect:$cause")
+    override suspend fun disconnect(cause: Int) = record("disconnect:${CAUSES[cause]}")
     override suspend fun requestRoute(routeId: String) = record("route:$routeId")
-    override fun setMicrophoneMuted(muted: Boolean) {
-        log += "micMute:$muted"
+    override suspend fun setMuted(muted: Boolean) = record("setMuted:$muted")
+
+    private companion object {
+        val CAUSES = mapOf(
+            DisconnectCause.LOCAL to "LOCAL", DisconnectCause.REMOTE to "REMOTE",
+            DisconnectCause.REJECTED to "REJECTED", DisconnectCause.MISSED to "MISSED",
+        )
     }
 }
 
-/** The call screen, resumed by default; [grant] is what Android says to the microphone. */
-class FakeCallScreen : CallScreenHost {
+/** The call screen is resumed by default; [grant] is what Android says to the microphone. */
+class FakeCallHost : CallHost {
+    var ready = true
+    var allowService = true
+    var serviceStarts = 0
     val resumed = MutableStateFlow(true)
     var grant = true
     var shown = 0
     var microphoneRequests = 0
+
+    override fun isReady() = ready
+
+    override fun startCallService(): Boolean {
+        serviceStarts++
+        return allowService
+    }
 
     override fun showCallScreen() {
         shown++

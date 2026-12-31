@@ -40,6 +40,7 @@ class CallUiLogicTest {
             CallPhase.entries.filter { usesProximitySensor(call(it, earpiece)) },
         )
         assertFalse(usesProximitySensor(call(CallPhase.ACTIVE, speaker)))
+        assertFalse(usesProximitySensor(call(CallPhase.ACTIVE, earpiece).copy(held = true)))
         assertFalse(usesProximitySensor(null))
     }
 }

@@ -103,9 +103,11 @@ internal class CallNotifications(private val context: Context) {
     private fun statusText(call: CallUiState?): String = when (call?.phase) {
         CallPhase.DIALING -> "Calling…"
         CallPhase.CONNECTING -> "Connecting…"
-        CallPhase.HELD -> "On hold"
-        CallPhase.ACTIVE -> if (call.muted) "Ongoing call · muted" else "Ongoing call"
-        CallPhase.ENDED -> "Call ended"
+        CallPhase.ACTIVE -> when {
+            call.held -> "On hold"
+            call.muted -> "Ongoing call · muted"
+            else -> "Ongoing call"
+        }
         else -> "Call"
     }
 

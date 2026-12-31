@@ -7,21 +7,24 @@ import android.content.pm.PackageManager
 import android.telecom.TelecomManager
 import codes.thisguy.apps.flarephone.R
 import codes.thisguy.apps.flarephone.backend.Account
-import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.Line
 import codes.thisguy.apps.flarephone.data.ContactNames
 import codes.thisguy.apps.flarephone.data.FakeSession
 import codes.thisguy.apps.flarephone.data.SessionState
 import codes.thisguy.apps.flarephone.telecom.CallManager
-import codes.thisguy.apps.flarephone.telecom.CallPhase
-import codes.thisguy.apps.flarephone.telecom.CallUiState
 import codes.thisguy.apps.flarephone.telecom.CallingSetup
-import java.lang.reflect.Proxy
+import codes.thisguy.apps.flarephone.telecom.FakeBackend
+import codes.thisguy.apps.flarephone.telecom.FakeCallDao
+import codes.thisguy.apps.flarephone.telecom.FakeCallHost
+import codes.thisguy.apps.flarephone.telecom.FakeMedia
+import codes.thisguy.apps.flarephone.telecom.FakeNotifications
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -41,15 +44,11 @@ class MainViewModelTest {
         override fun refresh() = Unit
     }
 
-    private val activeCall = MutableStateFlow<CallUiState?>(null)
-    private val placed = mutableListOf<List<Any?>>()
-    private val calls = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(CallManager::class.java)) { _, method, args ->
-        when (method.name) {
-            "getCall" -> activeCall
-            "placeCall" -> placed.add(args.toList()).let { }
-            else -> error("Unexpected ${method.name}")
-        }
-    } as CallManager
+    private val host = FakeCallHost()
+    private val calls = CallManager(
+        CoroutineScope(Dispatchers.Unconfined), FakeBackend(), { FakeMedia() }, FakeCallDao(), FakeNotifications(), host,
+    )
+    private val placed get() = calls.current.value?.state?.value
 
     private fun viewModel(notifications: Boolean = true): MainViewModel {
         shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
@@ -57,13 +56,13 @@ class MainViewModelTest {
         return MainViewModel(session, calls, CallingSetup(app, session), names)
     }
 
-    private fun call(phase: CallPhase) = CallUiState("c1", CallDirection.OUTBOUND, "l1", "+442079460000", null, phase)
-
     @Test
     fun `a call is placed on the line, with the contact name, and shown`() = runTest {
         val viewModel = viewModel()
         viewModel.placeCall("020 7946 0018")
-        assertEquals(listOf(listOf("l1", "+442079460018", "Grace")), placed)
+        assertEquals("l1", placed?.lineId)
+        assertEquals("+442079460018", placed?.remoteNumber)
+        assertEquals("Grace", placed?.displayName)
         assertEquals(MainEvent.ShowCall, viewModel.events.first())
     }
 
@@ -75,7 +74,7 @@ class MainViewModelTest {
         assertEquals(MainEvent.Notice(R.string.error_no_line), viewModel.events.first())
         viewModel.openThread(listOf("+442079460958"))
         assertEquals(MainEvent.Notice(R.string.error_no_line), viewModel.events.first())
-        assertTrue(placed.isEmpty())
+        assertNull(placed)
     }
 
     @Test
@@ -83,38 +82,40 @@ class MainViewModelTest {
         val viewModel = viewModel(notifications = false)
         viewModel.placeCall("+442079460958")
         assertEquals(MainEvent.ShowSetup, viewModel.events.first())
-        assertTrue(placed.isEmpty())
+        assertNull(placed)
     }
 
     @Test
     fun `an ongoing call is shown instead of placing a second one`() = runTest {
         val viewModel = viewModel()
-        activeCall.value = call(CallPhase.ACTIVE)
+        calls.placeCall("l1", "+442079460018", null)
         viewModel.placeCall("+442079460958")
         assertEquals(MainEvent.ShowCall, viewModel.events.first())
-        assertTrue(placed.isEmpty())
+        assertEquals("+442079460018", placed?.remoteNumber)
+        assertEquals(1, host.serviceStarts)
     }
 
     @Test
     fun `a call that just ended does not block the next one`() {
         val viewModel = viewModel()
-        activeCall.value = call(CallPhase.ENDED)
+        calls.placeCall("l1", "+442079460018", null)
+        calls.active!!.hangup()
         viewModel.placeCall("+442079460958")
-        assertEquals(1, placed.size)
+        assertEquals("+442079460958", placed?.remoteNumber)
     }
 
     @Test
     fun `emergency numbers go to the phone's own dialer, also before the setup is done and during a call`() = runTest {
         knowEmergencyNumber("911")
         shadowOf(app.getSystemService(TelecomManager::class.java)).setSystemDialerPackage("com.example.dialer")
-        activeCall.value = call(CallPhase.ACTIVE)
+        calls.placeCall("l1", "+442079460018", null)
         val viewModel = viewModel(notifications = false)
         viewModel.placeCall("911")
         val intent = (viewModel.events.first() as MainEvent.OpenDialer).intent
         assertEquals(Intent.ACTION_DIAL, intent.action)
         assertEquals("com.example.dialer", intent.`package`)
         assertEquals("tel:911", intent.dataString)
-        assertTrue(placed.isEmpty())
+        assertEquals("+442079460018", placed?.remoteNumber)
     }
 
     @Test
@@ -124,7 +125,7 @@ class MainViewModelTest {
         val viewModel = viewModel()
         viewModel.placeCall("911")
         assertEquals(MainEvent.Notice(R.string.error_emergency_number), viewModel.events.first())
-        assertTrue(placed.isEmpty())
+        assertNull(placed)
     }
 
     private fun knowEmergencyNumber(number: String) {
@@ -137,7 +138,7 @@ class MainViewModelTest {
         val viewModel = viewModel()
         viewModel.placeCall("*67#")
         assertEquals(MainEvent.Notice(R.string.error_invalid_number), viewModel.events.first())
-        assertTrue(placed.isEmpty())
+        assertNull(placed)
     }
 
     @Test

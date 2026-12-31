@@ -12,16 +12,15 @@ import android.telecom.CallControl
 import android.telecom.CallControlCallback
 import android.telecom.CallEventCallback
 import android.telecom.CallException
+import android.telecom.PhoneAccount
 import android.telecom.TelecomManager
 import codes.thisguy.apps.flarephone.AppIntents
 import codes.thisguy.apps.flarephone.PhoneApplication
 import codes.thisguy.apps.flarephone.backend.PushPayload
 import codes.thisguy.apps.flarephone.push.installInertWorkManager
-import codes.thisguy.apps.flarephone.telecom.AnswerSource
 import codes.thisguy.apps.flarephone.telecom.CallNotifications
 import codes.thisguy.apps.flarephone.telecom.CallPhase
 import codes.thisguy.apps.flarephone.telecom.CallService
-import codes.thisguy.apps.flarephone.telecom.DefaultCallManager
 import codes.thisguy.apps.flarephone.telecom.FakeTelecom
 import java.util.concurrent.Executor
 import kotlinx.coroutines.runBlocking
@@ -40,7 +39,7 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowService
 import org.robolectric.shadows.ShadowTelecomManager
 
-/** Telecom that takes the request to add a call and never calls back. */
+/** Telecom that takes the request to add a call and leaves the answer to the test. */
 @Implements(TelecomManager::class)
 class SilentTelecomShadow : ShadowTelecomManager() {
     @Implementation
@@ -50,7 +49,15 @@ class SilentTelecomShadow : ShadowTelecomManager() {
         added: OutcomeReceiver<CallControl, CallException>,
         control: CallControlCallback,
         events: CallEventCallback,
-    ) = Unit
+    ) {
+        requests += Request(attributes, control)
+    }
+
+    class Request(val attributes: CallAttributes, val control: CallControlCallback)
+
+    companion object {
+        val requests = mutableListOf<Request>()
+    }
 }
 
 /** Records the channel of every notification the service posts. */
@@ -73,7 +80,7 @@ class CallActivityTest {
     private val calls = app.container.callManager
     private lateinit var service: CallService
 
-    private val phase get() = calls.call.value?.phase
+    private val phase get() = calls.current.value?.state?.value?.phase
     private val posted: Notification get() = shadowOf(service as Service).lastForegroundNotification
 
     @Before
@@ -81,7 +88,8 @@ class CallActivityTest {
         shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
         installInertWorkManager(app) // signing in requests a sync
         runBlocking { app.container.session.login("user", "password") }
-        calls.onIncomingCallPush(PushPayload.IncomingCall("c1", "user-1", "line-1", "+12025550101", 30_000), null)
+        SilentTelecomShadow.requests.clear()
+        calls.onIncomingCallPush(PushPayload.IncomingCall("c1", "line-1", "+12025550101"), null)
         service = Robolectric.buildService(CallService::class.java).create().startCommand(0, 1).get()
     }
 
@@ -106,14 +114,40 @@ class CallActivityTest {
     @Test
     fun `the ringing notification is posted once, since a second post would stop the ring`() {
         val channels = Shadow.extract<PostedShadow>(service).channels
-        (calls as DefaultCallManager).activeSession!!.attachTelecom(FakeTelecom())
+        calls.active!!.attachTelecom(FakeTelecom())
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(CallPhase.RINGING, phase)
         assertEquals(listOf(CallNotifications.CHANNEL_INCOMING), channels)
 
-        calls.answer("c1", AnswerSource.SCREEN)
+        calls.answer("c1")
         assertEquals(listOf(CallNotifications.CHANNEL_INCOMING, CallNotifications.CHANNEL_ONGOING), channels.distinct())
         assertEquals(1, channels.count { it == CallNotifications.CHANNEL_INCOMING })
+    }
+
+    @Test
+    fun `the call is added to telecom under the account of the app, and an answer there connects it`() {
+        val request = SilentTelecomShadow.requests.single()
+        assertEquals(CallAttributes.DIRECTION_INCOMING, request.attributes.direction)
+        assertEquals("tel:%2B12025550101", request.attributes.address.toString())
+        val telecom = app.getSystemService(TelecomManager::class.java)
+        val account = telecom.getPhoneAccount(request.attributes.phoneAccountHandle)
+        assertEquals(
+            PhoneAccount.CAPABILITY_SELF_MANAGED or PhoneAccount.CAPABILITY_SUPPORTS_TRANSACTIONAL_OPERATIONS,
+            account.capabilities,
+        )
+
+        var completed = false
+        request.control.onAnswer(CallAttributes.AUDIO_CALL) { completed = it }
+        assertEquals(true, completed)
+        assertEquals(CallPhase.CONNECTING, phase)
+        assertEquals(AppIntents.CALL_ACTIVITY, shadowOf(app).nextStartedActivity.component?.className)
+    }
+
+    @Test
+    fun `the service stops when the call ends`() {
+        calls.active!!.hangup()
+        assertEquals(true, shadowOf(service as Service).isStoppedBySelf)
+        assertEquals(true, shadowOf(service as Service).isForegroundStopped)
     }
 
     @Test

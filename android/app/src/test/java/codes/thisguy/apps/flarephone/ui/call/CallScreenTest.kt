@@ -37,11 +37,11 @@ class CallScreenTest {
     @get:Rule
     val rules: RuleChain = RuleChain.outerRule(host).around(compose)
 
-    private fun show(phase: CallPhase, number: String = "+12025550101", name: String? = "Ada") = compose.setContent {
+    private fun show(phase: CallPhase, held: Boolean = false, number: String = "+12025550101", name: String? = "Ada") = compose.setContent {
         FlarephoneTheme {
             CallScreen(
-                CallUiState("c1", CallDirection.INBOUND, "line", number, name, phase),
-                CallActions({}, {}, {}, {}, {}, {}, {}),
+                CallUiState("c1", CallDirection.INBOUND, "line", number, name, phase, held = held),
+                CallActions({}, {}, {}, {}, {}, {}),
             )
         }
     }
@@ -54,7 +54,7 @@ class CallScreenTest {
 
     @Test
     fun `a held call can be resumed but takes no digits`() {
-        show(CallPhase.HELD)
+        show(CallPhase.ACTIVE, held = true)
         compose.onNodeWithContentDescription("Resume").assertIsEnabled()
         compose.onNodeWithContentDescription("Keypad").assertIsNotEnabled()
     }

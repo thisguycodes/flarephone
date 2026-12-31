@@ -5,6 +5,7 @@ import android.content.Intent
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.PowerManager
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -14,17 +15,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import codes.thisguy.apps.flarephone.AppIntents
 import codes.thisguy.apps.flarephone.appContainer
-import codes.thisguy.apps.flarephone.telecom.AnswerSource
+import codes.thisguy.apps.flarephone.telecom.CALL_TAG
 import codes.thisguy.apps.flarephone.telecom.CallManager
 import codes.thisguy.apps.flarephone.telecom.CallPhase
 import codes.thisguy.apps.flarephone.telecom.CallUiState
 import codes.thisguy.apps.flarephone.ui.theme.FlarephoneTheme
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
  * Full-screen incoming-call and in-call UI, shown over the lock screen (see the manifest). It renders
- * [CallManager.call] and finishes itself when that becomes null.
+ * [CallManager.current] and finishes itself soon after that call has ended.
  *
  * Every call needs it: Android gives the app the microphone only while this screen is resumed. The
  * Answer button of the notification therefore opens it with [AppIntents.answerCall].
@@ -43,18 +45,18 @@ class CallActivity : ComponentActivity() {
 
         setContent {
             FlarephoneTheme {
-                val call by callManager.call.collectAsStateWithLifecycle()
-                call?.let { current ->
+                val current by callManager.current.collectAsStateWithLifecycle()
+                current?.let { session ->
+                    val call by session.state.collectAsStateWithLifecycle()
                     CallScreen(
-                        call = current,
+                        call = call,
                         actions = CallActions(
-                            onAnswer = { callManager.answer(current.callId, AnswerSource.SCREEN) },
-                            onDecline = callManager::decline,
-                            onHangup = callManager::hangup,
-                            onMute = callManager::setMuted,
-                            onHold = callManager::setHeld,
-                            onSelectRoute = callManager::selectRoute,
-                            onDtmf = callManager::sendDtmf,
+                            onAnswer = { if (session.answer()) Log.i(CALL_TAG, "answered from screen") },
+                            onHangup = session::hangup,
+                            onMute = session::setMuted,
+                            onHold = session::setHeld,
+                            onSelectRoute = session::selectRoute,
+                            onDtmf = session::sendDtmf,
                         ),
                     )
                 }
@@ -62,10 +64,14 @@ class CallActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch {
-            callManager.call.first { it == null }
-            finishAndRemoveTask()
+            callManager.call.collectLatest { call ->
+                onCallChanged(call)
+                if (call == null || call.phase == CallPhase.ENDED) {
+                    if (call != null) delay(ENDED_LINGER_MS)
+                    finishAndRemoveTask()
+                }
+            }
         }
-        lifecycleScope.launch { callManager.call.collect { onCallChanged(it) } }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -75,17 +81,18 @@ class CallActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        callManager.setCallScreenResumed(true)
+        Log.i(CALL_TAG, "call screen resumed")
+        appContainer.callHost.callScreenResumed.value = true
     }
 
     override fun onPause() {
-        callManager.setCallScreenResumed(false)
+        appContainer.callHost.callScreenResumed.value = false
         super.onPause()
     }
 
     private fun answerFrom(intent: Intent) {
-        intent.getStringExtra(AppIntents.EXTRA_ANSWER_CALL_ID)
-            ?.let { callManager.answer(it, AnswerSource.NOTIFICATION) }
+        val callId = intent.getStringExtra(AppIntents.EXTRA_ANSWER_CALL_ID) ?: return
+        if (callManager.answer(callId)) Log.i(CALL_TAG, "answered from notification")
     }
 
     override fun onDestroy() {
@@ -120,6 +127,8 @@ class CallActivity : ComponentActivity() {
     }
 
     private companion object {
+        /** How long the screen shows why the call ended. */
+        const val ENDED_LINGER_MS = 2_000L
         const val MAX_PROXIMITY_LOCK_MS = 4 * 60 * 60 * 1000L
     }
 }

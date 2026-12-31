@@ -9,8 +9,10 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkRequest
 import java.util.concurrent.TimeUnit
 
+internal val NEEDS_NETWORK = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+
 /** Background work that needs the network and repeats with backoff. */
 internal inline fun <reified W : ListenableWorker> networkWork(): OneTimeWorkRequest.Builder =
     OneTimeWorkRequestBuilder<W>()
-        .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+        .setConstraints(NEEDS_NETWORK)
         .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, WorkRequest.MIN_BACKOFF_MILLIS, TimeUnit.MILLISECONDS)

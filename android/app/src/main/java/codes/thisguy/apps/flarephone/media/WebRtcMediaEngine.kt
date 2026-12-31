@@ -1,7 +1,6 @@
 package codes.thisguy.apps.flarephone.media
 
 import android.content.Context
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -10,24 +9,18 @@ import org.webrtc.AudioTrack
 import org.webrtc.MediaConstraints
 import org.webrtc.RtpTransceiver
 
-class WebRtcMediaEngineFactory(context: Context) : MediaEngineFactory {
-    private val appContext = context.applicationContext
-
-    override fun create(): MediaEngine = WebRtcMediaEngine(appContext)
-}
-
 /**
  * [MediaEngine] on libwebrtc. Audio mode and routing are deliberately left alone: Telecom owns them
- * (see [WebRtcRuntime]). A session that fails to negotiate stays until [close]: the call fails with it.
+ * (see [WebRtcRuntime]). A connection that fails to negotiate stays until [close]: the call fails with it.
  */
-internal class WebRtcMediaEngine(private val context: Context) : MediaEngine {
+class WebRtcMediaEngine(private val context: Context) : MediaEngine {
     private val ops = SerialOps("MediaEngine")
-    private val stateLock = Any()
-    private val _state = MutableStateFlow(MediaConnectionState.NEW)
-    override val state: StateFlow<MediaConnectionState> = _state.asStateFlow()
+    private val _connected = MutableStateFlow(false)
+    override val connected: StateFlow<Boolean> = _connected.asStateFlow()
 
-    // Written on the WebRTC thread only; read from libwebrtc's signaling thread for state folding.
-    private val sessions = ConcurrentHashMap<String, PeerSession>()
+    // Written on the WebRTC thread only; read from libwebrtc's signaling thread by publishState.
+    @Volatile private var publish: PeerSession? = null
+    @Volatile private var subscribe: PeerSession? = null
 
     // WebRTC thread only.
     private var micSource: AudioSource? = null
@@ -36,24 +29,22 @@ internal class WebRtcMediaEngine(private val context: Context) : MediaEngine {
     @Volatile private var microphoneEnabled = true
     @Volatile private var remoteAudioEnabled = true
 
-    override suspend fun createPublishOffer(session: String): String = ops.run {
-        val peer = newSession(session)
+    override suspend fun createPublishOffer(): String = ops.run {
+        val peer = newPeer("publish").also { publish = it }
         // The audio module outlives the call, and with it the mute of the previous one.
         WebRtcRuntime.setMicrophoneMuted(!microphoneEnabled)
         peer.pc.addTransceiver(
             microphoneTrack(),
             RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_ONLY, listOf(STREAM_ID)),
-        ) ?: throw IllegalStateException("Could not add the microphone to session '$session'")
+        ) ?: throw IllegalStateException("Could not add the microphone")
         peer.createOffer()
     }
 
-    override suspend fun setPublishAnswer(session: String, sdpAnswer: String) = ops.run {
-        val peer = checkNotNull(sessions[session]) { "Unknown media session '$session'" }
-        peer.setRemoteAnswer(sdpAnswer)
-    }
+    override suspend fun setPublishAnswer(sdpAnswer: String) = ops.run { checkNotNull(publish).setRemoteAnswer(sdpAnswer) }
 
-    override suspend fun acceptRemoteOffer(session: String, sdpOffer: String): String = ops.run {
-        val peer = newSession(session)
+    override suspend fun acceptRemoteOffer(sdpOffer: String): String = ops.run {
+        val peer = newPeer("subscribe").also { subscribe = it }
+        publishState()
         peer.answer(sdpOffer) { peer.setRemoteAudioEnabled(remoteAudioEnabled) }
     }
 
@@ -64,26 +55,19 @@ internal class WebRtcMediaEngine(private val context: Context) : MediaEngine {
 
     override fun setRemoteAudioEnabled(enabled: Boolean) {
         remoteAudioEnabled = enabled
-        ops.post { sessions.values.forEach { it.setRemoteAudioEnabled(remoteAudioEnabled) } }
+        ops.post { subscribe?.setRemoteAudioEnabled(remoteAudioEnabled) }
     }
 
     override fun close() {
-        val closing = ops.close {
-            sessions.values.toList().forEach { it.dispose() }
-            sessions.clear()
+        ops.close {
+            publish?.dispose()
+            subscribe?.dispose()
             micTrack?.dispose()
             micSource?.dispose()
         }
-        if (closing) synchronized(stateLock) { _state.value = MediaConnectionState.CLOSED }
     }
 
-    private fun newSession(name: String): PeerSession {
-        check(!sessions.containsKey(name)) { "Media session '$name' already exists" }
-        return PeerSession(WebRtcRuntime.factory(context), name, ::publishState).also {
-            sessions[name] = it
-            publishState()
-        }
-    }
+    private fun newPeer(tag: String) = PeerSession(WebRtcRuntime.factory(context), tag, ::publishState)
 
     private fun microphoneTrack(): AudioTrack {
         val factory = WebRtcRuntime.factory(context)
@@ -91,10 +75,9 @@ internal class WebRtcMediaEngine(private val context: Context) : MediaEngine {
         return factory.createAudioTrack(MIC_TRACK_ID, source).also { micTrack = it }
     }
 
+    @Synchronized
     private fun publishState() {
-        synchronized(stateLock) {
-            if (!ops.isClosed) _state.value = aggregateMediaState(sessions.values.map { it.state })
-        }
+        _connected.value = publish?.connected == true && subscribe?.connected != false
     }
 
     private companion object {
