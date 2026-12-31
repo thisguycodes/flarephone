@@ -1,0 +1,33 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "flarephone-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-17",
+  // X-Wing for the sealing.
+  "compatibility_flags": ["webcrypto_modern_algorithms"],
+  // The address api.flarephone.app is attached to this Worker once and for all, not by a deployment: GitHub's
+  // token may only edit this Worker.
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": { "bindings": [{ "name": "PEOPLE", "class_name": "Person" }] },
+  "exports": { "Person": { "type": "durable-object", "storage": "sqlite" } },
+  "vars": {
+    "GOOGLE_CLIENT_ID": "744345999927-drcqc37jrrp3oioctjqd92u3239t147r.apps.googleusercontent.com",
+    "FIREBASE_PROJECT": "flarephone-publishing",
+    "SFU_APP_ID": "f5613bbf3cf2e2c4793a5d562b46f15b"
+  },
+  // Google trusts this Worker, so there is no key file.
+  "federated_credentials": [
+    {
+      "binding": "GOOGLE",
+      "provider": "gcp",
+      "workload_identity_provider": "projects/744345999927/locations/global/workloadIdentityPools/workers/providers/cloudflare",
+      "service_account": "flarephone-api@flarephone-publishing.iam.gserviceaccount.com",
+      "scopes": ["https://www.googleapis.com/auth/firebase.messaging"]
+    }
+  ],
+  // The Google ids (`sub`) of those who may sign in, separated by spaces, and the App Secret of the media server.
+  "secrets": { "required": ["ALLOWED_GOOGLE_IDS", "SFU_SECRET"] },
+  // Invocation logs would hold addresses.
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } }
+}

@@ -1,11 +1,11 @@
 openapi: 3.1.0
 info:
   title: Flarephone app-facing backend API
-  version: 2.0.0
+  version: 3.0.0
   summary: Contract between the Android softphone and its backend.
   description: |
-    Normative definition of the API the Android app (`codes.thisguy.apps.flarephone`) calls. The server is
-    not part of the app repository. The Kotlin mirror is `backend/Models.kt` (one data class per
+    Normative definition of the API the Android app (`codes.thisguy.apps.flarephone`) calls. The server
+    is in `backend/` of this repository. The Kotlin mirror is `backend/Models.kt` (one data class per
     schema of the same name) and `backend/BackendApi.kt` (one method per operation; the
     `operationId` is the method name).
 
@@ -35,9 +35,10 @@ info:
       | 404 | `not_found` | The addressed resource does not exist for this user |
       | 409 | `call_gone` | The call ended, or no longer allows this |
       | 409 | `line_busy` | The line already has a call |
-      | 413 | `too_large` | The attachments are too large |
+      | 413 | `too_large` | The request or its attachments are too large |
       | 429 | `rate_limited` | Try again later |
       | 501 | `not_supported` | The backend or its provider cannot do this |
+      | 503 | `unavailable` | Google or the provider cannot be reached. Try again later |
 
       Clients treat other codes as a generic failure of that HTTP status. A transport failure,
       `408`, `429` and every `5xx` except `501` are temporary: the request may or may not have
@@ -47,25 +48,24 @@ info:
       the first request that arrives decides, later ones with the same id create nothing and are
       answered like the first. (A message has an `attempt` as well, see `sendMessage`.) Ids the
       backend chooses (inbound calls and messages) are 1 to 64
-      characters of `A-Z a-z 0-9 . _ ~ -` and never collide with others of the same user. An id
-      that already exists for another user is answered `400 invalid_request`.
+      characters of `A-Z a-z 0-9 . _ ~ -` and never collide with others of the same user.
     - Everything is scoped to the user of the token.
 
     How the app learns of changes
 
     Every change of what the app stores or shows is a numbered entry (`QueueEntry`) in the queue of
-    **every** device of the user, also of the device that caused it: messages in and out, their
-    status, ended calls of any kind, read marks, and the list of phone lines. There is no other way to
+    **every** device of the user, also of the device that caused it: messages in and out, their status, the
+    start and the end of every call, read marks, and the list of phone lines. There is no other way to
     learn of a change, and no change without an entry.
 
     The backend seals an entry once for each device (`x-sealing`) and keeps it until that device
     confirms that it is in the device's own backup (`confirmQueue`), 30 days at most from its arrival.
     It keeps no other history. Readable content exists at the backend only within a request, apart
-    from live calls and from files the provider has to fetch (`sendMessage`).
+    from files the provider has to fetch (`sendMessage`). That goes for the number of a live call too.
 
     The same sealed entry reaches the device by push (`x-fcm-messages`), as the reply to its own
     request (`Receipt`) or from the queue (`readQueue`), and may come more than once. Its `number` and
-    `previous` tell the app whether it has missed anything.
+    `previous` tell the app whether it has missed anything. A ringing call is such an entry as well.
 
     Sequences, timing budgets and the Cloudflare Realtime SFU calls the backend is expected to
     make are described in `backend-api.md` (informative).
@@ -77,7 +77,7 @@ servers:
     description: Production backend (the `prod` flavor; set with `-PbackendBaseUrl`).
     variables:
       host:
-        default: phone.example.com
+        default: api.flarephone.app
 tags:
   - name: auth
     description: The device token.
@@ -107,12 +107,12 @@ paths:
         decides who may use the service; anyone else gets `403 not_allowed`, for which the app has its
         own message.
 
-        `deviceId` is a UUID the app has made before its first sign-in. Signing in with a known one of
-        the same user ends its earlier tokens and keeps its queue; one of another user is
-        `400 invalid_request`. A new one starts a new queue, whose first entry is a `lines` entry with
-        `previous` 0. `publicKey` is stored as in `readQueue`.
+        `deviceId` is a UUID the app has made before its first sign-in. Signing in with a known one ends
+        its earlier tokens and keeps its queue. A new one starts a new queue, whose first entry is a
+        `lines` entry with `previous` 0. `publicKey` is stored as in `readQueue`.
 
-        **Integrity.** For a user who may use the service, a request without `integrityToken` is
+        **Integrity.** The backend may leave this check out. Then it ignores `integrityToken` and never
+        answers with the two codes. Otherwise, for a user who may use the service, a request without it is
         answered `403 integrity_required` with a `challenge`: HMAC-SHA256 of `idToken`, `deviceId`
         and `publicKey` under a secret of the backend, base64url without padding (at most 500 bytes,
         the limit of Google Play). Nothing is stored for it. The app gets a Play Integrity token with
@@ -120,8 +120,10 @@ paths:
         requested integrity token. The backend computes the challenge again and has Google decode the
         token, once. It requires the same challenge, the app's package, an age of at most 5 minutes,
         `PLAY_RECOGNIZED`, `LICENSED` and `MEETS_DEVICE_INTEGRITY`; otherwise `403 integrity_failed`.
-        `503` means that Google could not be reached; the app then tries again, up to 3 times in all.
         No other operation asks for an integrity token.
+
+        `503` means that Google could not be reached, for the ID token or the integrity token; the app
+        then tries again, up to 3 times in all.
 
         **Token.** `<person key>.<n>.<32 random bytes, base64url>`; sign-in gives n = 1. The app
         replaces it with `renewToken`. A token is valid for 30 days from its issue. The backend keeps
@@ -237,9 +239,9 @@ paths:
         the reply is made, so what comes back can be opened. A key other than the one before starts a new
         period of 7 days (`ConfirmReply.rotate`). Entries that wait already keep their `keyId`.
 
-        `installationId` is the Firebase installation id that the app has registered with FCM; the
-        backend addresses the device with it (field `fid` of the FCM HTTP v1 message). It is sent once
-        it is known and replaces the one before. An id has one device, the last one that sent it. It is
+        `installationId` is the Firebase installation id that the app has registered with FCM; the backend
+        addresses the device with it (field `fid` of the FCM HTTP v1 message). It is sent once it is known
+        and replaces the one before. An id has one device of the user, the last one that sent it. It is
         forgotten at `logout` and when FCM answers `UNREGISTERED`.
 
         When the app calls it: after sign-in, when it is opened, after a push that did not bring
@@ -374,7 +376,8 @@ paths:
         '404':
           description: |
             `not_found`: there is no such file and there never will be, because the provider did not
-            deliver it within an hour or because the entry was confirmed. A temporary failure must be a `5xx`.
+            deliver it within an hour or because the entry was confirmed. A temporary failure must be a
+            `5xx`.
           content:
             application/json:
               schema:
@@ -393,16 +396,21 @@ paths:
         `callId` is a new UUID. The first request creates the call, publishes the app's microphone
         (`sdpOffer`, see `SdpOffer`), has the provider dial, and returns the SDP answer of the media
         server. The app then opens the `callEvents` stream; the call is active once a `state` event
-        with `connected` arrives.
+        with `connected` arrives. If nobody answers within 90 s, or both parties are not connected 20 s after
+        the answer, the backend ends the call with `failed`. The provider may report `timeout` before that.
 
-        A repeat dials nothing and returns the same `sdpAnswer`, or `409 call_gone` if the call has
-        ended. The app repeats the identical request after a temporary failure (up to three attempts
-        in all). When it gives up, or the user does, or the answer is any other failure than
-        `line_busy` and `call_gone`, it sends `hangupCall` for the same id. The two can overtake each
-        other: if `hangupCall` for an id arrives first, a later `placeCall` with that id is answered
-        `409 call_gone`, dials nothing and creates no call.
+        The `call_started` entry of an accepted call goes into every queue. There is no `Receipt`: the
+        calling device gets it by push like the others.
 
-        Emergency numbers are answered `400 invalid_request`.
+        A repeat dials nothing and returns the same `sdpAnswer`, or `409 call_gone` if the call has ended.
+        It carries the number again, because the backend does not keep it. The app repeats the identical
+        request after a temporary failure (up to three attempts in all). When it gives up, or the user
+        does, or the answer is any other failure than `line_busy` and `call_gone`, it sends `hangupCall`
+        for the same id. The two can overtake each other: if `hangupCall` for an id arrives first, a later
+        `placeCall` with that id is answered `409 call_gone`, dials nothing and creates no call.
+
+        `to` starts with a `+`. So emergency numbers and short codes are `400 invalid_request` by their
+        format.
       requestBody:
         required: true
         content:
@@ -451,12 +459,16 @@ paths:
         A repeat by the device that answered the call returns the same `sdpAnswer` while the call is
         not over, also with a renewed token. The app repeats the identical request once after a
         temporary failure; if that fails too, it sends `hangupCall`. After a temporary failure of its
-        own (`5xx`) the backend starts over with a repeat, unless the call was accepted.
+        own (`5xx`) the backend starts over with a repeat.
 
         `409 call_gone`: the call no longer rings (caller cancelled, the answer window passed, or
         another device answered). The app then ends the call on this device at once, for `answerMedia`
-        as well, and never sends `hangupCall`: the call may be live on another device. The `call`
+        as well, and never sends `hangupCall`: the call may be live on another device. The `call_ended`
         entry later corrects the app's history.
+
+        From the first `answerCall` on, whether or not its media could be set up yet, the call belongs to that
+        device: only it can use `answerMedia`, `sendDtmf` and `hangupCall`. If both parties are not connected
+        within 20 s, the backend ends the call with `failed`.
       requestBody:
         required: true
         content:
@@ -487,7 +499,7 @@ paths:
       operationId: answerMedia
       summary: Send the app's SDP answer to the `media_offer` event.
       description: |
-        The offered audio (the phone caller) is G.711 PCMA or PCMU.
+        The offered audio (the other party) is Opus, or G.711 PCMA or PCMU.
 
         The offer is answered once. The app repeats the request once after a temporary failure, and
         again if the event stream repeats the offer. A repeat with the identical `sdpAnswer` is
@@ -520,18 +532,21 @@ paths:
       summary: End or decline a call in any state.
       description: |
         Ends an answered call, cancels an outbound call that is still `dialing`, and rejects an
-        inbound call that is still pending (`ringing`, or `connecting` before the backend accepted it).
-        The backend also releases the media sessions of the call. Idempotent: `204` also for a call that
-        has already ended.
+        inbound call that is still `ringing`. The media sessions end with the connections of the app.
+        Idempotent: `204` also for a call that has already ended.
 
         The `reason` becomes the `endReason` of the call:
         - `declined`: the user rejected the ringing call.
         - `busy`: this phone already has a call.
         - `failed`: this phone could not present or carry the call (a permission is missing, Android
           refused the call, the microphone or the foreground service, or media did not connect).
-        - None: the user hung up. That is `local_hangup`, or `declined` if the call was still pending.
+        - None: the user hung up. That is `local_hangup`, or `declined` if the call was still ringing.
 
         The app shows an unanswered inbound call that ended with `busy` or `failed` as missed.
+
+        While a call rings on several devices, `declined` (also without a reason) ends it for all of them.
+        `busy` and `failed` end it only if no other device could still answer. Once a device has answered,
+        a `hangupCall` from another one is answered `204` and does nothing.
 
         A `callId` the backend does not know is also answered `204`, and remembered for this user
         for at least one hour: the `placeCall` for it may still be on its way and must then not
@@ -596,7 +611,10 @@ paths:
 
         Server to client: JSON text frames, each one `CallEvent` object. The `type` property
         selects the variant (`state` or `media_offer`); clients ignore frames with an unknown
-        `type`. The client sends no application frames.
+        `type`.
+
+        The client sends the text `ping` every 20 s, as a text frame and not as a WebSocket ping, which the
+        backend could not see. The server answers each with the text `pong`, which is not a `CallEvent`.
 
         - The first frame after every connect is a `state` event with the current state, whatever
           it is, also `ended` (with `endReason`). Every later change follows as another `state`
@@ -612,18 +630,19 @@ paths:
           `placeCall` for an outbound call), so the server must accept it for a call in state
           `ringing`. A `state` event with `ended` is what stops the ringing; there is no push for
           it. A device that cannot open the stream rings for the whole answer window.
-        - `answered_elsewhere` is sent to the devices that did not answer.
+        - The devices that did not answer get `ended` with `answered_elsewhere`, also as the first frame if
+          they connect after that, while the call goes on.
         - If the socket breaks, the client reconnects. An answered call is given up (`hangupCall`)
           when that has not worked for 15 s.
         - The backend ends a call whose app is gone, because `hangupCall` is sent once and is lost
-          when the phone has no network or the app was stopped. The client sends a WebSocket ping
-          every 20 s. When the backend has had neither a ping nor a connect for 90 s on a call that
+          when the phone has no network or the app was stopped. When the backend has had neither a `ping`
+          nor a connect for 90 s on a call that
           is `dialing`, `connecting` or `connected` (counted from `placeCall` or `answerCall` if
-          there was none since), it ends the call with `failed`, releases the telephone leg and the
-          media sessions, and frees the line. For an answered inbound call only the device that
+          there was none since), it ends the call with `failed`, releases the telephone leg and
+          frees the line. For an answered inbound call only the device that
           answered counts.
       x-websocket:
-        direction: server-to-client
+        direction: server-to-client, apart from the text `ping`
         frame: text
         message:
           $ref: '#/components/schemas/CallEvent'
@@ -655,11 +674,13 @@ paths:
         again; the request is always complete, with all files. `attempt` alone decides:
         - Higher than the last one the backend knows for this id, or the id is unknown: it puts a
           `message` entry with `status` `sent` into every queue, and has the provider send it.
-        - Otherwise nothing is sent and nothing changes.
+        - Otherwise nothing changes, and nothing is sent. The one exception: if an earlier request for the
+          latest attempt broke off before the provider had the message, the repeat hands it over.
 
         Either way the reply holds this device's `message` entry of the latest attempt, unless it is
         confirmed already. The other devices get theirs by push. Every later report of the provider
-        becomes a `status` entry with the attempt it belongs to.
+        about the latest attempt becomes a `status` entry. A provider that refuses the message for good is
+        such a report too: the answer is `200`, and `status` `failed` follows.
 
         For this the backend keeps id, attempt and status of a message for 30 days, but not its content.
 
@@ -712,7 +733,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '413':
-          description: "`too_large`: the attachments are too large for the backend or provider."
+          description: "`too_large`: the request or its attachments are too large for the backend or provider."
           content:
             application/json:
               schema:
@@ -946,7 +967,8 @@ components:
       oneOf:
         - $ref: '#/components/schemas/QueueItemMessage'
         - $ref: '#/components/schemas/QueueItemStatus'
-        - $ref: '#/components/schemas/QueueItemCall'
+        - $ref: '#/components/schemas/QueueItemCallStarted'
+        - $ref: '#/components/schemas/QueueItemCallEnded'
         - $ref: '#/components/schemas/QueueItemRead'
         - $ref: '#/components/schemas/QueueItemLines'
       discriminator:
@@ -954,7 +976,8 @@ components:
         mapping:
           message: '#/components/schemas/QueueItemMessage'
           status: '#/components/schemas/QueueItemStatus'
-          call: '#/components/schemas/QueueItemCall'
+          call_started: '#/components/schemas/QueueItemCallStarted'
+          call_ended: '#/components/schemas/QueueItemCallEnded'
           read: '#/components/schemas/QueueItemRead'
           lines: '#/components/schemas/QueueItemLines'
     QueueItemMessage:
@@ -975,8 +998,8 @@ components:
     QueueItemStatus:
       type: object
       description: |
-        Kotlin `QueueItem.NewStatus`. The provider reports on an attempt. The app ignores a report about an
-        earlier attempt than the one it knows, and one that would lower the status.
+        Kotlin `QueueItem.NewStatus`. The provider reports on the latest attempt. The app ignores a report
+        about an earlier attempt than the one it knows, and one that would lower the status.
       required: [type, messageId, attempt, status]
       properties:
         type:
@@ -988,18 +1011,58 @@ components:
           $ref: '#/components/schemas/Attempt'
         status:
           $ref: '#/components/schemas/MessageStatus'
-    QueueItemCall:
+    QueueItemCallStarted:
       type: object
       description: |
-        Kotlin `QueueItem.EndedCall`. A call ended, whatever happened to it: talked, missed, declined,
-        answered on another device, never answered by the other side.
-      required: [type, call]
+        Kotlin `QueueItem.CallStarted`. Written when the backend accepts `placeCall`, or when a call comes
+        in. The only place where the number of the other party is.
+
+        Every call has exactly one `call_started` and one `call_ended`, in this order in every queue. The
+        app must take them in any order all the same, because it can see parts of the queue again. A device
+        that signs in during a call gets only the end.
+
+        An inbound one that comes by push makes the device ring, unless the app already knows the end of
+        that call. It rings even if entries before it are missing. Read from the queue it never rings. If
+        the line is busy, start and end are written together and only the `call_ended` is pushed.
+      required: [type, callId, lineId, direction, remoteNumber, startedAt]
       properties:
         type:
           type: string
-          const: call
-        call:
-          $ref: '#/components/schemas/CallInfo'
+          const: call_started
+        callId:
+          $ref: '#/components/schemas/Id'
+        lineId:
+          type: string
+          description: The app does not check it; it may be newer than the lines the app knows.
+        direction:
+          $ref: '#/components/schemas/CallDirection'
+        remoteNumber:
+          type: string
+          description: The number of the other party; an empty string if the caller ID is withheld.
+        startedAt:
+          type: integer
+          format: int64
+    QueueItemCallEnded:
+      type: object
+      description: |
+        Kotlin `QueueItem.CallEnded`. A call ended, whatever happened to it: talked, missed, declined,
+        answered on another device, never answered by the other side. The number is in `call_started`.
+      required: [type, callId, endReason, endedAt]
+      properties:
+        type:
+          type: string
+          const: call_ended
+        callId:
+          $ref: '#/components/schemas/Id'
+        endReason:
+          $ref: '#/components/schemas/CallEndReason'
+        answeredAt:
+          type: integer
+          format: int64
+          description: Omitted if nobody answered.
+        endedAt:
+          type: integer
+          format: int64
     QueueItemRead:
       type: object
       description: Kotlin `QueueItem.Read`. These received messages were read on one of the user's devices.
@@ -1104,8 +1167,8 @@ components:
         - `timeout`: nobody answered inside the answer window. That is 30 s from the
           call push: the app rings for exactly that long, on its monotonic clock.
         - `declined`, `busy`: the callee (this user for inbound) declined, or was busy.
-        - `answered_elsewhere`: another device of the same user answered. Only in call events; the
-          `call` entry has the reason the answered call ended with.
+        - `answered_elsewhere`: another device of the same user answered. Only in call events;
+          `call_ended` has the reason the answered call ended with.
         - `failed`: setup or media failure.
         - `unknown`: anything else.
       enum:
@@ -1118,37 +1181,6 @@ components:
         - answered_elsewhere
         - failed
         - unknown
-    CallInfo:
-      type: object
-      description: An ended call.
-      required: [callId, direction, lineId, from, to, startedAt]
-      properties:
-        callId:
-          $ref: '#/components/schemas/Id'
-        direction:
-          $ref: '#/components/schemas/CallDirection'
-        lineId:
-          type: string
-        from:
-          type: string
-          description: |
-            Number of the calling party; an empty string if the caller ID is withheld.
-        to:
-          type: string
-          description: Number of the called party.
-        endReason:
-          oneOf:
-            - $ref: '#/components/schemas/CallEndReason'
-            - type: 'null'
-        startedAt:
-          type: integer
-          format: int64
-        answeredAt:
-          type: [integer, 'null']
-          format: int64
-        endedAt:
-          type: [integer, 'null']
-          format: int64
     PlaceCallRequest:
       type: object
       required: [lineId, to, sdpOffer]
@@ -1156,7 +1188,9 @@ components:
         lineId:
           type: string
         to:
-          $ref: '#/components/schemas/PhoneNumber'
+          type: string
+          description: E.164. A repeat of the request carries it again.
+          pattern: '^\+[1-9][0-9]{6,14}$'
         sdpOffer:
           type: string
           description: As in `SdpOffer`.
@@ -1326,25 +1360,6 @@ components:
           items:
             $ref: '#/components/schemas/Id'
 
-    # ---- Push ----
-    CallAlert:
-      type: object
-      description: The JSON text sealed in a call push (`x-fcm-messages`). Kotlin `CallAlert`.
-      required: [callId, lineId, from, last]
-      properties:
-        callId:
-          $ref: '#/components/schemas/Id'
-        lineId:
-          type: string
-          description: The app does not check it; it may be newer than the lines the app knows.
-        from:
-          type: string
-          description: Caller number; an empty string if the caller ID is withheld.
-        last:
-          type: integer
-          format: int64
-          description: The number of the device's latest entry. If the app has not got that far, it reads the queue.
-
     # ---- Errors ----
     ApiError:
       type: object
@@ -1380,7 +1395,6 @@ x-sealing:
     `sealing-vector.json` has a key pair made only for tests and one sealed example of each kind. The app
     and the backend must both open them.
   entry: {info: flarephone/entry/1, aad: '', content: '#/components/schemas/QueueItem'}
-  call: {info: flarephone/call/1, aad: '', content: '#/components/schemas/CallAlert'}
   file: {info: flarephone/file/1, aad: '<message id>/<position>', content: the bytes of the file}
 
 # FCM messages sent by the backend to the devices of the user, addressed by `fid`. Data messages only
@@ -1388,29 +1402,14 @@ x-sealing:
 # message.
 x-fcm-messages:
   description: |
-    A push is only a faster way: it can be late, repeated or lost, and pushes can overtake each other. What it
-    brings is in the queue as well, apart from a ringing call.
+    A push is only a faster way: it can be late, repeated or lost, and pushes can overtake each other. What
+    it brings is in the queue as well.
 
     `deviceId` is in every push. The app ignores one that is meant for another device, for example for one
     that signed out on this phone while it was offline. Unknown keys are ignored.
 
     Google can see which device gets a push, when, its size, its priority, its ttl and the numbers of the
     entry, which are times. It sees no phone number, id or text.
-  call:
-    data:
-      deviceId: The device.
-      keyId: As in `KeyId`.
-      call: A `CallAlert`, sealed as `call`, base64.
-    fcm: {priority: HIGH, ttl: 0s}
-    description: |
-      A call is ringing for this user. Sent once to every device with a valid token, as soon as the backend
-      knows the caller. It changes nothing that is stored, so it has no number. `ttl` 0 makes FCM deliver
-      it now or never, so a device that comes online later does not ring for an old call. The app starts
-      its call service, registers the call with Android Telecom, rings and opens `callEvents`, whose first
-      frame tells it if the call is already over. If the call cannot be presented, the app sends
-      `hangupCall` with `failed` and shows a missed-call notification. That includes a push that FCM
-      delivers with normal priority to a background app, because Android then refuses the service. There is
-      no push for the end of ringing; the `call` entry follows when the call has ended.
   entry:
     data:
       deviceId: The device.
@@ -1418,7 +1417,10 @@ x-fcm-messages:
       previous: As in `QueueEntry`, in decimal.
       keyId: As in `QueueEntry`. Left out together with `entry`.
       entry: The `payload` of the `QueueEntry`, unchanged. Left out if it does not fit.
-    fcm: {priority: HIGH for a received message and NORMAL otherwise, ttl: 604800s}
+    fcm:
+      received message: {priority: HIGH, ttl: 604800s}
+      inbound call_started: {priority: HIGH, ttl: 0s}
+      anything else: {priority: NORMAL, ttl: 604800s}
     description: |
       A new entry is in the queue of this device. Sent after the entry is stored, to every device of the
       user that has a push address, except the one that gets the entry as the reply to its own request.
@@ -1429,3 +1431,13 @@ x-fcm-messages:
 
       If `previous` is the last number the app has stored, it stores and announces the entry without
       contacting the backend. In every other case, and for a message with files, it reads the queue.
+
+      **A ringing call** is the `call_started` of an inbound call. `ttl` 0 makes FCM deliver it now or
+      never, so a device that comes online later does not ring for an old call. If it is lost, the next
+      entry shows the gap. The app starts its call service, registers the call with Android Telecom, rings
+      and opens `callEvents`, whose first frame tells it if the call is already over. If the call cannot be
+      presented, the app sends `hangupCall` with `failed` and shows a missed-call notification. That
+      includes a push that FCM delivers with normal priority to a background app, because Android then
+      refuses the service. There is no push that stops the ringing (`callEvents` does); `call_ended`
+      follows when the call has ended. A device without a valid token cannot answer: it gets the entry like
+      any other, with normal priority and the long `ttl`, and does not ring.

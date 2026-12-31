@@ -1,0 +1,347 @@
+{
+  "source": "https://developers.cloudflare.com/realtime/static/realtime-api-2024-05-21.yaml, read on 2026-12-31. Only the operations the backend uses, without descriptions and examples. © Cloudflare, CC BY 4.0.",
+  "servers": [
+    {
+      "url": "https://rtc.live.cloudflare.com/v1"
+    }
+  ],
+  "paths": {
+    "/apps/{appId}/sessions/new": {
+      "post": {
+        "security": [
+          {
+            "secret": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/NewSessionResponse"
+                    },
+                    {}
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/RequestError"
+          }
+        }
+      }
+    },
+    "/apps/{appId}/sessions/{sessionId}/tracks/new": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TracksRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "secret": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TracksResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/RequestError"
+          }
+        }
+      }
+    },
+    "/apps/{appId}/sessions/{sessionId}/renegotiate": {
+      "put": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenegotiateRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "secret": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenegotiateResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/RequestError"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "responses": {
+      "RequestError": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/RequestError"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "NewSessionResponse": {
+        "required": [
+          "sessionId"
+        ],
+        "type": "object",
+        "properties": {
+          "errorCode": {
+            "type": "string"
+          },
+          "errorDescription": {
+            "type": "string"
+          },
+          "sessionDescription": {
+            "type": "object",
+            "properties": {
+              "sdp": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "answer",
+                  "offer"
+                ]
+              }
+            }
+          },
+          "sessionId": {
+            "type": "string"
+          }
+        }
+      },
+      "RenegotiateRequest": {
+        "type": "object",
+        "required": [
+          "sessionDescription"
+        ],
+        "properties": {
+          "sessionDescription": {
+            "$ref": "#/components/schemas/SessionDescription"
+          }
+        }
+      },
+      "RenegotiateResponse": {
+        "type": "object",
+        "properties": {
+          "errorCode": {
+            "type": "string"
+          },
+          "errorDescription": {
+            "type": "string"
+          },
+          "sessionDescription": {
+            "$ref": "#/components/schemas/SessionDescription"
+          }
+        }
+      },
+      "RequestError": {
+        "type": "object",
+        "required": [
+          "errorCode",
+          "errorDescription"
+        ],
+        "properties": {
+          "errorCode": {
+            "type": "string"
+          },
+          "errorDescription": {
+            "type": "string"
+          }
+        }
+      },
+      "SessionDescription": {
+        "type": "object",
+        "required": [
+          "type",
+          "sdp"
+        ],
+        "properties": {
+          "sdp": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "answer",
+              "offer"
+            ]
+          }
+        }
+      },
+      "SimulcastPreferences": {
+        "type": "object",
+        "properties": {
+          "preferredRid": {
+            "type": "string"
+          },
+          "priorityOrdering": {
+            "type": "string",
+            "enum": [
+              "none",
+              "asciibetical"
+            ],
+            "default": "none"
+          },
+          "ridNotAvailable": {
+            "type": "string",
+            "enum": [
+              "none",
+              "asciibetical"
+            ],
+            "default": "none"
+          }
+        }
+      },
+      "TrackObject": {
+        "type": "object",
+        "properties": {
+          "location": {
+            "type": "string",
+            "enum": [
+              "local",
+              "remote"
+            ]
+          },
+          "mid": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "trackName": {
+            "type": "string"
+          },
+          "bidirectionalMediaStream": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "simulcast": {
+            "$ref": "#/components/schemas/SimulcastPreferences"
+          }
+        }
+      },
+      "TracksRequest": {
+        "type": "object",
+        "anyOf": [
+          {
+            "required": [
+              "tracks"
+            ],
+            "properties": {
+              "tracks": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/components/schemas/TrackObject"
+                }
+              }
+            }
+          },
+          {
+            "required": [
+              "autoDiscover"
+            ],
+            "properties": {
+              "autoDiscover": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              }
+            }
+          }
+        ],
+        "properties": {
+          "sessionDescription": {
+            "$ref": "#/components/schemas/SessionDescription"
+          },
+          "tracks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrackObject"
+            }
+          },
+          "autoDiscover": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TracksResponse": {
+        "type": "object",
+        "properties": {
+          "errorCode": {
+            "type": "string"
+          },
+          "errorDescription": {
+            "type": "string"
+          },
+          "requiresImmediateRenegotiation": {
+            "type": "boolean"
+          },
+          "sessionDescription": {
+            "$ref": "#/components/schemas/SessionDescription"
+          },
+          "tracks": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TrackObject"
+                },
+                {
+                  "properties": {
+                    "errorCode": {
+                      "type": "string"
+                    },
+                    "errorDescription": {
+                      "type": "string"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}
