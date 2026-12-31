@@ -27,7 +27,8 @@ jobs:
         include:
           - { name: Unit tests, tasks: 'testMock#UnitTest' }
           - { name: Lint, tasks: 'lintMock#' }
-          - { name: Build, tasks: 'bundleMock# compileProd#Kotlin' }
+          - { name: Build, tasks: 'bundleMock#' }
+          - { name: Compile prod, tasks: 'compileProd#Kotlin' }
     env:
       TYPE: ${{ github.ref == 'refs/heads/main' && 'internal' || 'debug' }}
       TASKS: ${{ matrix.tasks }}
