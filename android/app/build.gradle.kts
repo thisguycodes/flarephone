@@ -137,6 +137,9 @@ dependencies {
 
     // Sign in with Google; the mock flavor makes up its user.
     "prodImplementation"(libs.googleid)
+    // The checks in ProfileChecks.kt.
+    "mockImplementation"(libs.googleid)
+    "mockImplementation"(libs.play.services.auth)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

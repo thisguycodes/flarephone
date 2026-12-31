@@ -93,6 +93,7 @@ fun SettingsScreen() {
                 ) {
                     Text(stringResource(R.string.settings_simulate_call))
                 }
+                DevTools.More()
             }
 
             HorizontalDivider(Modifier.padding(top = 16.dp))
