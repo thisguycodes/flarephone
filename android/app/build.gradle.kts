@@ -1,4 +1,3 @@
-import com.android.build.api.variant.BuildConfigField
 import com.google.gms.googleservices.GoogleServicesPlugin
 
 plugins {
@@ -9,8 +8,8 @@ plugins {
     alias(libs.plugins.google.services)
 }
 
-// Firebase needs a user-supplied app/google-services.json. Without it the app still builds;
-// push registration is skipped at runtime (see push/RegisterDeviceWorker).
+// Only the published build has a Firebase app: src/prodRelease/google-services.json. The others build without it
+// and skip the push registration at runtime (see push/RegisterDeviceWorker).
 googleServices {
     missingGoogleServicesStrategy = GoogleServicesPlugin.MissingGoogleServicesStrategy.WARN
 }
@@ -43,13 +42,17 @@ android {
             dimension = "backend"
             val url = (project.findProperty("backendBaseUrl") as String?) ?: "https://api.flarephone.app/v1/"
             buildConfigField("String", "BACKEND_BASE_URL", "\"$url\"")
+            // The OAuth client of the type "Web application". The backend accepts ID tokens for this one only.
+            buildConfigField(
+                "String", "GOOGLE_CLIENT_ID", "\"744345999927-drcqc37jrrp3oioctjqd92u3239t147r.apps.googleusercontent.com\"",
+            )
         }
     }
 
     buildTypes {
-        // The private app of the Workspace, whatever the flavor: moving from mock to prod is then an
-        // ordinary update. Google Play never lets a private app become public, so it has its own id
-        // and leaves the main one free. GitHub Actions signs it.
+        // The private app of the Workspace, whatever the flavor: the same emulator run checks both.
+        // Google Play never lets a private app become public, so it has its own id and leaves the main one
+        // free. GitHub Actions signs it.
         release {
             applicationIdSuffix = ".internal"
             isMinifyEnabled = true
@@ -71,8 +74,11 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.isReturnDefaultValues = true
         unitTests.all {
-            it.jvmArgs("-XX:+UseParallelGC", "-XX:TieredStopAtLevel=1")
+            // Once the code cache is full (48 MB by default at this level), Gradle hangs instead of failing.
+            it.jvmArgs("-XX:+UseParallelGC", "-XX:TieredStopAtLevel=1", "-XX:ReservedCodeCacheSize=256m")
             it.inputs.file(rootProject.file("../docs/sealing-vector.json"))
+            // Only with the backend of `npm run dev`, whose address this is.
+            if (System.getenv("LOCAL_BACKEND") == null) it.filter.excludeTestsMatching("*.LocalBackendTest")
         }
     }
     lint {
@@ -86,14 +92,6 @@ androidComponents {
     // Beside a debug build of prod on the same phone.
     onVariants(selector().withName("mockDebug")) {
         it.applicationId.set("codes.thisguy.apps.flarephone.mock")
-    }
-    onVariants(selector().withFlavor("backend" to "prod")) {
-        // Runs only when prod is built; the other flavor needs no id.
-        it.buildConfigFields?.put("GOOGLE_CLIENT_ID", provider {
-            val id = project.findProperty("googleClientId")
-                ?: throw GradleException("The prod flavor needs -PgoogleClientId=<web client id>, see README.md")
-            BuildConfigField("String", "\"$id\"", null)
-        })
     }
 }
 

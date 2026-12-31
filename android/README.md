@@ -9,8 +9,10 @@ call screens and is integrated with Android Telecom (`TelecomManager.addCall`). 
 The API of the backend is defined by [`../docs/backend-api.yaml`](../docs/backend-api.yaml);
 [`../docs/backend-api.md`](../docs/backend-api.md) has the call flows, timing and limits.
 
-**Status:** ringing, answering and the microphone were checked on one phone with an earlier build of the
-mock flavor. Everything else on a device, and anything against a real backend, is untested:
+**Status:** the published app talks to the backend at api.flarephone.app, which has a demo in place of the phone
+network ([what it does](../backend/README.md)): no call or text reaches a real phone yet. Ringing, answering and the
+microphone were checked on one phone with an earlier build of the mock flavor. The app's own network code is tested
+against the backend. Google's sign-in, Drive, pushes and the sound of a call are still to be tried on a phone:
 [`docs/DEVICE_TEST.md`](docs/DEVICE_TEST.md).
 
 ## What it is not
@@ -34,8 +36,8 @@ Requirements: JDK 21, and the Android SDK with platform `android-37.2` (`ANDROID
 | Build | Application id | Backend |
 |---|---|---|
 | `mockDebug` | `codes.thisguy.apps.flarephone.mock` | in-process fake with scripted calls and messages and loopback audio |
-| `prodDebug` | `codes.thisguy.apps.flarephone` | a server that implements `../docs/backend-api.yaml` |
-| `mockRelease`, `prodRelease` | `codes.thisguy.apps.flarephone.internal` | as above; the first is what `main` publishes |
+| `prodDebug` | `codes.thisguy.apps.flarephone` | [`../backend`](../backend/README.md) at api.flarephone.app |
+| `mockRelease`, `prodRelease` | `codes.thisguy.apps.flarephone.internal` | as above; the second is what `main` publishes |
 
 After the sign-in the app asks for the microphone, notifications and the phone permission. Without the first two
 it places no calls, and declines incoming ones with a missed-call notification. Recents and Messages offer to show names from the
@@ -127,17 +129,16 @@ adb shell cmd deviceidle tempwhitelist -d 10000 codes.thisguy.apps.flarephone.mo
 ### Prod
 
 ```sh
-./gradlew :app:installProdDebug -PbackendBaseUrl=https://api.flarephone.app/v1/ -PgoogleClientId=<web client id>
+./gradlew :app:installProdDebug
 ```
 
-Both can also be set in `~/.gradle/gradle.properties`. `backendBaseUrl` is the API root **including** `/v1/`.
-Without `googleClientId` the prod flavor does not build.
+Another backend: `-PbackendBaseUrl=https://<host>/v1/`, the API root **including** `/v1/`.
 
-**Sign in with Google.** Register these OAuth clients in one Google Cloud project (Google Auth Platform >
-Clients). None of the ids is a secret.
+**Sign in with Google.** Only invited Google accounts can sign in ([how to add one](../backend/README.md)). These OAuth
+clients are registered in one Google Cloud project (Google Auth Platform > Clients). None of the ids is a secret.
 
-- One of type **Web application**, without any address. Its id is `googleClientId` and the `aud` that the
-  backend checks.
+- One of type **Web application**, without any address. Its id is `GOOGLE_CLIENT_ID` in `app/build.gradle.kts` and the
+  `aud` that the backend checks (`backend/wrangler.jsonc`).
 - One of type **Android** for each build that signs in, with its application id and the SHA-1 of its
   signing key. Installs from Google Play: `codes.thisguy.apps.flarephone.internal` and the _app signing_ key
   shown in the Play Console, not the upload key. Debug builds: `codes.thisguy.apps.flarephone` and the key
@@ -150,21 +151,29 @@ without it. Always keep this project: the folder in Drive belongs to it.
 
 **Play Integrity.** If the backend asks for it, the sign-in works only in an app installed from Google Play. Link the
 project in the Play Console (App integrity). The app takes the project's number from the beginning
-of `googleClientId`.
+of `GOOGLE_CLIENT_ID`.
 
-**Push.** Incoming calls and messages are announced by FCM. Create a Firebase project with an Android app for
-each application id, put `google-services.json` at `app/` (it is git-ignored), and give the backend the FCM
-server credentials. Without the file everything builds and runs, but the phone does not ring, and new
+**Push.** Incoming calls and messages are announced by FCM. The published build has its Firebase app in
+`app/src/prodRelease/google-services.json`. The API key in there is no secret: it works only for apps signed with the
+keys of Google Play. For a debug build, add an Android app with its id to the Firebase project and put the file at
+`app/src/prodDebug/`. Without it everything builds and runs, but the phone does not ring, and new
 messages only come in when the app is opened, when a message is sent, or one hour after the last contact.
 
 ### Checks
 
 ```sh
-./gradlew :app:testMockDebugUnitTest :app:lintMockDebug :app:compileProdDebugKotlin -PgoogleClientId=ci
+./gradlew :app:testMockDebugUnitTest :app:testProdDebugUnitTest :app:lintMockDebug :app:lintProdDebug
 npx @redocly/cli lint ../docs/backend-api.yaml
 ```
 
-GitHub Actions runs the same side by side ([`android.yml`](../.github/workflows/android.yml)): on pull
+The app's own network code against the backend on this computer (`npm run dev` in `../backend`), with an invented Google and
+media server: sign-in, texts, backup, tokens and calls, without the sound:
+
+```sh
+LOCAL_BACKEND=http://localhost:8787 ./gradlew :app:testMockDebugUnitTest --rerun --tests '*.LocalBackendTest'
+```
+
+GitHub Actions runs all of it side by side ([`android.yml`](../.github/workflows/android.yml)): on pull
 requests against the debug build, on `main` against the release build it then publishes
 (`-PtestBuildType=release`).
 
@@ -194,18 +203,19 @@ To follow a call, use `adb logcat -s FlareCall`. It has no numbers, tokens or SD
 
 ## Publishing
 
-Every push to `main` that passes the checks is published as a private Google Play app of the `thisguy.codes`
-Workspace, `codes.thisguy.apps.flarephone.internal`; phones update from Google Play. The version is the number
-of the workflow run. Private apps can never become public, which is why it has an id of its own.
+Every push to `main` that passes the checks, those of the backend included, is published as a private Google Play
+app of the `thisguy.codes` Workspace, `codes.thisguy.apps.flarephone.internal`; phones update from Google Play. The
+version is the number of the workflow run. Private apps can never become public, which is why it has an id of its own.
 
 **Before going public:** change the application id from `codes.thisguy.apps.flarephone` to `app.flarephone`, after
 the domain flarephone.app. It can never change once the app is published. The id is also registered with Google
 sign-in, Firebase, the Android OAuth clients and the website's `assetlinks.json`, which then need the new one.
 
 The store listing is in [`store/`](store), one folder per language: name, descriptions, icon and banner. The
-screenshots are taken in each run, on an emulator, of the very bundle that is published;
-[`store/screenshots.py`](store/screenshots.py) names the screens. It then sends the backup key to a new phone that the
-mock plays. The listing is published together with the app,
+screenshots are taken in each run, on an emulator, of the mock flavor of the same commit: nobody can sign in with
+Google there. [`store/screenshots.py`](store/screenshots.py) names the screens. It then sends the backup key to a new
+phone that the mock plays. After that the bundle that is published is installed over the mock: it has to start and show
+the sign-in, which proves the shrunk build only up to there. The listing is published together with the app,
 and overwrites changes made in the Play Console. Category, tags and contact details can only be set there.
 
 The workflow signs the bundle with the upload key in the secrets `UPLOAD_KEYSTORE` and

@@ -93,12 +93,14 @@ class DefaultSessionRepository(
         val name = user.name ?: user.email
         val owner = db.stateDao().get()
         if (owner != null && owner.ownerId != user.sub) throw OtherAccountException(owner.email)
+        identity.claim(user.sub)
+        val token = newToken(LoginRequest(idToken, identity.deviceId, identity.publicKey))
+        // Only now: somebody who may not use the service is not asked.
         drive.permission(user.email)?.let { question ->
             askForDrive(question)
             if (drive.permission(user.email) != null) throw DriveNotAllowedException()
         }
-        identity.claim(user.sub)
-        identity.signedIn(newToken(LoginRequest(idToken, identity.deviceId, identity.publicKey)))
+        identity.signedIn(token)
         if (owner == null) {
             db.stateDao().save(AppState(user.sub, user.email, name, restored = false, lastBackup = System.currentTimeMillis()))
         } else {

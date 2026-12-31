@@ -258,8 +258,8 @@ private fun InCallControls(call: CallUiState, actions: CallActions) {
         ModalBottomSheet(onDismissRequest = { showKeypad = false }) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    dtmfDigits.takeLast(24),
-                    style = MaterialTheme.typography.headlineSmall,
+                    if (call.dtmfSupported) dtmfDigits.takeLast(24) else stringResource(R.string.call_keypad_not_supported),
+                    style = if (call.dtmfSupported) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge,
                     maxLines = 1,
                     modifier = Modifier.height(40.dp),
                 )

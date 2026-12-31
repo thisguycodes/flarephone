@@ -3,6 +3,27 @@
 **Status: a few rows of section 2 have been run on one phone; nothing else has.** Real audio, Telecom
 routing, Bluetooth, FCM wake-up and lock-screen behaviour can only be checked on a physical device.
 
+### First run of the published app
+
+With the app from Google Play and an invited Google account, on a phone with a screen lock. It talks to the backend, in
+which a demo plays the other party.
+
+| | Steps | Expected |
+|---|---|---|
+| 1 | Update from version 0.1.27 or earlier and open the app; no need to sign out before | The sign-in screen. Nothing of the invented calls and texts is left. If "Write to Drive" was used in one of the versions 0.1.20 to 0.1.23: first delete its files (Google Drive on the web > Settings > Manage apps > Flarephone > Delete hidden app data), or a notification reports a backup that cannot be opened |
+| 2 | Sign in with Google | Google's account picker. An account that is not invited: a message that says so, or Google itself refuses it |
+| 3 | Allow Google Drive | Asked once. Then microphone, notifications, phone; Settings shows two lines, "Personal" and "Work" |
+| 4 | Call any number, **phone at the ear**, not on the loudspeaker | Answered after 3 s; you hear your own voice, a little late. A key on the keypad: "Keypad tones don't work in this call" |
+| 5 | Text any number | Delivered after 2 s, an answer after 5 s |
+| 6 | Text `call me`, **lock the phone** | It rings over the lock screen about 12 s later; answer without unlocking; you hear yourself |
+| 7 | 6 again, with the app swiped away from the recent apps | The same |
+| 8 | Send a picture | "Not sent", with the hint that pictures can't be sent yet |
+| 9 | Second phone, same account: sign in; Settings > Get messages from another phone, scan the code with the first one | The calls and texts of the first phone appear (rows 10.29 to 10.31) |
+| 10 | 6 again with both phones | Both ring; answered on one, the other stops |
+
+If the sign-in does nothing: `adb logcat -s GoogleAccount Login` has the reason. If the phone does not ring:
+`adb logcat -s RegisterDeviceWorker FlareCall`.
+
 ### Results so far
 
 Pixel 11, Android 17, mock flavor, 2026-12-22. "Live" means that the system reported the app's recording
@@ -20,8 +41,8 @@ library, change feed and contact picker, and before the app talked to Telecom wi
 | Calls within about 10 s of each other | Android's notification cooldown lowered or muted the ring (alert log: mute reason 32768) | 2.29 |
 
 Most rows run on the **mock** flavor (no server; the far end is an in-process loopback peer).
-Rows marked **prod** need a backend that implements [`backend-api.yaml`](../../docs/backend-api.yaml), a
-`google-services.json`, and a provider number routed to Cloudflare.
+Rows marked **prod** need the published app; those that involve a real phone at the other end also a phone provider at the
+[backend](../../backend/README.md), which has only a demo so far.
 
 **Start with the bold rows of section 2, then row 6.7.** The design rests on the call service getting the
 microphone while the call screen is on screen, and keeping it after the user leaves the screen.
@@ -59,7 +80,7 @@ Result legend: P pass, F fail (link an issue), N/A.
 | 1.7 | Turn off full-screen notifications for the app in the system settings, lock the phone, send the adb call of section 2 | The call rings as a notification with Answer and Decline; Answer works after unlocking. Outgoing calls are not affected |
 | 1.8 | Contact button on the dial pad and in the new-message dialog, without the contacts permission | The system's contact picker opens; the chosen number is filled in |
 | 1.9 | **prod: sign in with Google**, on a debug build and on an install from Google Play | Google's account picker opens; after the choice the app is signed in |
-| 1.10 | prod: close the account picker; choose an account that the backend does not allow; airplane mode | Nothing happens; "can't use Flarephone"; a connection message |
+| 1.10 | prod: close the account picker; choose an account that the backend does not allow; airplane mode | Nothing happens; "not invited"; a connection message |
 | 1.11 | prod: sign out, open the app, sign in | The picker offers every account again |
 | 1.12 | prod: sign in on a phone without a Google account | Record what Google offers |
 | 1.13 | The sign-in screen in light and dark mode | The button matches the mode and is readable |
@@ -216,7 +237,7 @@ communication device.
 |---|---|---|
 | 7.1 | Hold and resume | The remote party hears silence, then audio again |
 | 7.3 | Keypad against an IVR, digits typed quickly | Every digit arrives, in order |
-| 7.4 | Backend answers `501` to DTMF | The keypad is disabled for the rest of the call; the call continues |
+| 7.4 | Backend answers `501` to DTMF | The keypad is disabled for the rest of the call and says why; the call continues |
 
 ## 8. Notifications, lifecycle and network
 
@@ -308,9 +329,9 @@ the shrunk scanner works.
 
 | # | Steps | Expected |
 |---|---|---|
-| 11.1 | Build `mockDebug` without `app/google-services.json` | Builds with a warning and runs; no Firebase crash at start; push registration skipped |
-| 11.2 | Build `prodDebug` without `google-services.json` | Builds and runs; outgoing calls work; the phone does not ring, and messages come in when the app is opened |
-| 11.3 | **Build `prodDebug` with `google-services.json`** | After login the backend receives the `installationId` with `POST /queue`, and a push sent to that id (`fid`) arrives. After a sign-out and a new login the id is another one |
+| 11.1 | Build `mockDebug` | Builds with a warning and runs; no Firebase crash at start; push registration skipped |
+| 11.2 | Build `prodDebug` | Builds and runs; outgoing calls work; the phone does not ring, and messages come in when the app is opened |
+| 11.3 | **The published app** | After login the backend receives the `installationId` with `POST /queue`, and a push sent to that id (`fid`) arrives. After a sign-out and a new login the id is another one |
 | 11.4 | As 11.3, but sign in while Google Play services cannot reach FCM (for example with its hosts blocked), then unblock | The registration is repeated and reaches the backend without another sign-in |
 
 ## 12. Open questions

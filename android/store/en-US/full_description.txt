@@ -1,15 +1,19 @@
 Flarephone is a phone app for numbers that live on the internet instead of on a SIM card. Calls and texts both travel through Cloudflare.
 
-• Make and receive calls with a full call screen: mute, hold, keypad, speaker and Bluetooth
+This is an early version: it is not connected to the phone network yet. Whatever number you call or text, a demo answers.
+
+• Calls play your own voice back to you, by way of Cloudflare
+• Texts are answered automatically. Text "call me", and the number calls you back
 • Incoming calls ring like any other call, also on the lock screen
-• Send and receive texts and pictures
-• Use several numbers side by side
+• Full call screen: mute, hold, speaker and Bluetooth
+• Two sample numbers side by side
 • Names come from your contacts, if you allow it
 • Your messages are backed up, encrypted, to your own Google Drive
+• Use it on several phones with the same account
 • Follows your phone's colors, in light and dark
 
 Good to know
 
 • Flarephone cannot call emergency numbers. It hands them to your phone's own app.
-• It needs a Flarephone server, which runs on Cloudflare Workers, and an account on it.
-• This version is a demo: it runs without a server, and calls play your own voice back to you. It has no real backup: signing out deletes your messages.
+• You sign in with Google, and only by invitation for now.
+• Pictures and keypad tones cannot be sent yet.

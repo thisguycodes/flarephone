@@ -65,4 +65,17 @@ class EraseAppDataTest {
         assertFalse(marker.exists())
         assertTrue(app.filesDir.isDirectory)
     }
+
+    @Test
+    fun `what the mock left is deleted, and nothing else`() {
+        eraseMockData(app)
+        finishErasing(app)
+        assertTrue(files.isNotEmpty())
+
+        File(app.filesDir, "mock-server.json").writeText("{}")
+        eraseMockData(app)
+        finishErasing(app)
+        assertEquals(emptyList<File>(), files)
+        assertFalse(marker.exists())
+    }
 }

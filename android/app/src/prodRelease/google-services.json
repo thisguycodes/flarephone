@@ -1,0 +1,55 @@
+{
+  "project_info": {
+    "project_number": "744345999927",
+    "project_id": "flarephone-publishing",
+    "storage_bucket": "flarephone-publishing.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:744345999927:android:a72774bc81f9501def7db2",
+        "android_client_info": {
+          "package_name": "codes.thisguy.apps.flarephone.internal"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "744345999927-8b0qpp1rnfvn980vrf9rm3k96ujs99hs.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "codes.thisguy.apps.flarephone.internal",
+            "certificate_hash": "a9e29f368377011dcdee3980deef981b7d3ab74b"
+          }
+        },
+        {
+          "client_id": "744345999927-uoj9oeddg2panespffa4jsvo9u0ic5aq.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "codes.thisguy.apps.flarephone.internal",
+            "certificate_hash": "3f896145e83e3a83706fa6c0d3f8819b4f5c92a8"
+          }
+        },
+        {
+          "client_id": "744345999927-drcqc37jrrp3oioctjqd92u3239t147r.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAZoPIO0tt5xg4r34frS76T8H193d4t5pM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "744345999927-drcqc37jrrp3oioctjqd92u3239t147r.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

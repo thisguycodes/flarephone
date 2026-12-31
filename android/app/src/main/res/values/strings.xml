@@ -46,7 +46,7 @@
     <!-- Login -->
     <string name="login_google">Sign in with Google</string>
     <string name="login_error_network">Can\'t reach the server. Check your connection.</string>
-    <string name="login_error_not_allowed">This Google account can\'t use Flarephone. Try another one.</string>
+    <string name="login_error_not_allowed">Flarephone is by invitation for now, and this Google account is not invited. Try another one.</string>
     <string name="login_error_other_account">This phone holds the messages of %1$s. Sign in with that account, or erase them.</string>
     <string name="login_error_drive">Flarephone keeps its encrypted backup in your Google Drive. Allow access to sign in.</string>
     <string name="login_error_integrity_failed">This phone or this copy of the app was not accepted. Install Flarephone from Google Play.</string>
@@ -87,6 +87,7 @@
     <string name="thread_image">Image</string>
     <string name="thread_image_gone">Picture not available</string>
     <string name="thread_failed">Not sent. Tap the message to retry.</string>
+    <string name="thread_failed_picture">Not sent. Pictures can\'t be sent yet.</string>
     <string name="thread_retry">Retry sending</string>
     <string name="thread_queue_failed">Couldn\'t queue the message. Try again.</string>
     <string name="status_sending">Sending</string>
@@ -156,6 +157,7 @@
     <string name="call_mute">Mute</string>
     <string name="call_unmute">Unmute</string>
     <string name="call_keypad">Keypad</string>
+    <string name="call_keypad_not_supported">Keypad tones don\'t work in this call.</string>
     <string name="call_audio">Audio</string>
     <string name="call_audio_change">Change audio output</string>
     <string name="call_route_selected">Selected</string>

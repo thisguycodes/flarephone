@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Photographs the app installed on the connected emulator, for the store listing.
 
-    screenshots.py <package> <output folder>
+    screenshots.py <package> <output folder>             the mock flavor
+    screenshots.py <package> <output folder> --sign-in   prod, installed over it: only checks that it starts
 
 Only the screens named in main() are taken; the Settings tab with its developer tools is none of
 them. The run ends with a real call and with the backup key for another phone, so it also shows that the
@@ -85,10 +86,22 @@ def prepare():
     shell(f"{data}/phone_v2 --bind data1:s:{NUMBER} --bind data2:i:2")
 
 
-def main():
-    OUT.mkdir(parents=True, exist_ok=True)
-    prepare()
+def launch():
     shell(f"monkey -p {PACKAGE} -c android.intent.category.LAUNCHER 1")
+
+
+def check_sign_in():
+    """The mock was signed in: its data must be gone. The second look is for a crash in the background."""
+    shell("input keyevent KEYCODE_WAKEUP")
+    launch()
+    wait_for("Sign in with Google")
+    time.sleep(10)
+    wait_for("Sign in with Google", seconds=5)
+
+
+def main():
+    prepare()
+    launch()
     tap("Sign in with Google")
 
     wait_for("Keypad")
@@ -117,7 +130,7 @@ def main():
 
     # The mock's scanner plays the new phone; the encryption is real. Nothing of this is photographed.
     shell("wm dismiss-keyguard")
-    shell(f"monkey -p {PACKAGE} -c android.intent.category.LAUNCHER 1")
+    launch()
     tap("Settings")
     tap("Set up another phone")
     tap("Send")
@@ -127,4 +140,5 @@ def main():
     wait_for(r"That is not a Flarephone code\.")
 
 
-main()
+OUT.mkdir(parents=True, exist_ok=True)
+check_sign_in() if "--sign-in" in sys.argv else main()

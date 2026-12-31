@@ -119,18 +119,27 @@ class SessionRepositoryTest {
     }
 
     @Test
-    fun `without Drive there is no sign-in, and the backend hears nothing`() = runBlocking {
+    fun `without Drive there is no sign-in, and the next try is the same device`() = runBlocking {
         val question = PendingIntent.getActivity(context, 0, Intent(), PendingIntent.FLAG_IMMUTABLE)
         drive.question = question
         val repository = repository()
         val asked = mutableListOf<PendingIntent>()
         assertThrows(DriveNotAllowedException::class.java) { runBlocking { repository.login(idToken) { asked += it } } }
         assertEquals(listOf(question), asked)
-        assertTrue(backend.logins.isEmpty())
+        assertNull(identity.token.value)
         assertEquals(SessionState.LoggedOut, repository.state.value)
 
         repository.login(idToken) { drive.question = null }
         assertEquals("person.1.first", identity.token.value)
+        assertEquals(1, backend.logins.map { it.deviceId }.distinct().size)
+    }
+
+    @Test
+    fun `somebody who may not use the service is not asked for Drive`() {
+        drive.question = PendingIntent.getActivity(context, 0, Intent(), PendingIntent.FLAG_IMMUTABLE)
+        backend.loginErrors += BackendException(403, BackendException.NOT_ALLOWED, "")
+        val refused = assertThrows(BackendException::class.java) { runBlocking { repository().login(idToken) } }
+        assertEquals(BackendException.NOT_ALLOWED, refused.code)
     }
 
     @Test

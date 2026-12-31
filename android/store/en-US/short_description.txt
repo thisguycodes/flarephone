@@ -1,1 +1,1 @@
-Calls and texts for your own phone numbers, over Cloudflare.
+Calls and texts over Cloudflare. A preview, not on the phone network yet.

@@ -11,6 +11,7 @@ class PhoneApplication : Application() {
     /** Runs before every content provider, some of which open files. */
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
+        if (BuildConfig.FLAVOR == "prod") eraseMockData(base)
         finishErasing(base)
     }
 

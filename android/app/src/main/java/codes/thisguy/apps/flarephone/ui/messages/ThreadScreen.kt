@@ -246,7 +246,7 @@ private fun MessageBubble(
             if (failed) {
                 Icon(painterResource(R.drawable.ic_error_outline), contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
                 Text(
-                    stringResource(R.string.thread_failed),
+                    stringResource(if (message.attachments.isEmpty()) R.string.thread_failed else R.string.thread_failed_picture),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error,
                 )

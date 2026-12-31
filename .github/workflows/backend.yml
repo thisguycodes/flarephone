@@ -1,11 +1,12 @@
 name: Backend
 
+# android.yml calls this for every commit: app and backend are tested against each other once, and if that fails
+# neither goes out. By hand it deploys the backend alone.
 on:
-  push:
-    branches: [main]
-    paths: &paths [backend/**, docs/backend-api.yaml, docs/sealing-vector.json, .github/workflows/backend.yml]
-  pull_request:
-    paths: *paths
+  workflow_call:
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: false
   workflow_dispatch:
 
 permissions:
@@ -27,10 +28,44 @@ jobs:
       - run: npm test
       - run: npx wrangler deploy --dry-run
 
+  # The app's own code talks to the Worker on this computer, with an invented Google and media server.
+  contract:
+    name: Test the app against it
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+      - uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('android/gradle/libs.versions.toml', 'android/app/src/test/resources/robolectric.properties') }}
+      - run: npm ci
+      - name: Start the backend
+        run: |
+          nohup npm run dev > dev.log 2>&1 &
+          timeout 60 bash -c 'until curl -s -o /dev/null http://localhost:8787; do sleep 1; done'
+      # --rerun: Gradle does not see that the backend has changed.
+      - run: ./gradlew --console=plain :app:testMockDebugUnitTest --rerun --tests '*.LocalBackendTest'
+        working-directory: android
+        env:
+          LOCAL_BACKEND: http://localhost:8787
+      - if: failure()
+        run: cat dev.log
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: reports app against backend
+          path: android/app/build/reports
+
   # Secrets: backend/README.md, "Deploying"
   deploy:
     name: Deploy api.flarephone.app
-    needs: test
+    needs: [test, contract]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10

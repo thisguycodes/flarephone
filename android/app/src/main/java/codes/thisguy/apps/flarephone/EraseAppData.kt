@@ -27,6 +27,14 @@ suspend fun eraseAppData(context: Context) {
 }
 
 /**
+ * Up to version 0.1.27 the mock was published under the id that the real app has now. Has [finishErasing] delete
+ * what it left, all of it invented. The file belongs to its backend and is there while somebody is signed in.
+ */
+fun eraseMockData(context: Context) {
+    if (File(context.filesDir, "mock-server.json").exists()) eraseMarker(context).createNewFile()
+}
+
+/**
  * To be called before anything opens a file. Deletes once more: until the process of [eraseAppData] was
  * gone, something in it could still write, and it may have been stopped halfway.
  */

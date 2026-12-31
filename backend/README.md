@@ -63,9 +63,12 @@ The address api.flarephone.app is attached to the Worker by hand and never by a 
 
 ## Deploying
 
-[`backend.yml`](../.github/workflows/backend.yml) tests every pull request, and deploys what is pushed to `main`. It fails if
-api.flarephone.app does not answer afterwards. It needs the secret `CLOUDFLARE_API_TOKEN` in GitHub > Settings > Secrets and
-variables > Actions: an account token for *Specified Workers* > `flarephone-api` and `flarephone-web`, *Editor*.
+[`backend.yml`](../.github/workflows/backend.yml) tests every commit, also with the app's own code
+([`LocalBackendTest`](../android/app/src/test/java/codes/thisguy/apps/flarephone/LocalBackendTest.kt)), as a part of
+[`android.yml`](../.github/workflows/android.yml): the app is published only if the backend is in order. Every push to
+`main` deploys it, so that the published app never meets an older backend; started by hand, it deploys the backend alone. It
+fails if api.flarephone.app does not answer afterwards. It needs the secret `CLOUDFLARE_API_TOKEN` in GitHub > Settings >
+Secrets and variables > Actions: an account token for *Specified Workers* > `flarephone-api` and `flarephone-web`, *Editor*.
 
 A deployment cuts the event streams of calls. The app opens them again, and calls go on; an invented party that has not answered
 yet is lost.
