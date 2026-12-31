@@ -45,8 +45,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
@@ -56,6 +54,7 @@ import codes.thisguy.apps.flarephone.appContainer
 import codes.thisguy.apps.flarephone.data.SessionState
 import codes.thisguy.apps.flarephone.telecom.CallPhase
 import codes.thisguy.apps.flarephone.telecom.CallUiState
+import codes.thisguy.apps.flarephone.ui.common.AppNavHost
 import codes.thisguy.apps.flarephone.ui.common.UiPrefs
 import codes.thisguy.apps.flarephone.ui.common.appViewModel
 import codes.thisguy.apps.flarephone.ui.common.callerName
@@ -212,7 +211,7 @@ private fun MainScaffold(
             if (call != null) {
                 ReturnToCallBar(call, onClick = { context.startActivity(AppIntents.callScreen(context)) })
             }
-            NavHost(
+            AppNavHost(
                 navController = navController,
                 startDestination = Routes.KEYPAD,
                 modifier = Modifier.weight(1f).then(
@@ -220,17 +219,17 @@ private fun MainScaffold(
                     if (call != null) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier,
                 ),
             ) {
-                composable(Routes.KEYPAD) {
+                screen(Routes.KEYPAD) {
                     KeypadScreen(keypadViewModel, onCall = { number -> mainViewModel.placeCall(number, null) })
                 }
-                composable(Routes.RECENTS) {
+                screen(Routes.RECENTS) {
                     RecentsScreen(
                         onCall = mainViewModel::placeCall,
                         onMessage = { mainViewModel.openThread(listOf(it)) },
                         onNotice = mainViewModel::notify,
                     )
                 }
-                composable(Routes.MESSAGES) {
+                screen(Routes.MESSAGES) {
                     ConversationsScreen(
                         onOpen = { id -> navController.navigate(Routes.thread(id, null)) { launchSingleTop = true } },
                         onNewMessage = {
@@ -240,16 +239,16 @@ private fun MainScaffold(
                         onNotice = mainViewModel::notify,
                     )
                 }
-                composable(Routes.SETTINGS) {
+                screen(Routes.SETTINGS) {
                     SettingsScreen(
                         onNotice = mainViewModel::notify,
                         onOpenSetup = { navController.navigate(Routes.SETUP) { launchSingleTop = true } },
                     )
                 }
-                composable(Routes.SETUP) {
+                screen(Routes.SETUP) {
                     SetupScreen(context.appContainer.callingSetup, onClose = { navController.popBackStack() })
                 }
-                composable(
+                screen(
                     route = Routes.THREAD,
                     arguments = listOf(
                         navArgument(Routes.ARG_CONVERSATION) { type = NavType.StringType },
@@ -283,7 +282,7 @@ private fun MainScaffold(
     }
 }
 
-private fun NavHostController.navigateToTab(route: String) {
+internal fun NavHostController.navigateToTab(route: String) {
     navigate(route) {
         popUpTo(graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true
