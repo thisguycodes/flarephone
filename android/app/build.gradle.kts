@@ -49,24 +49,14 @@ android {
         }
     }
 
-    // The upload key exists only as a GitHub secret (docs/PUBLISHING.md); Google holds the key that
-    // signs what phones install.
-    val uploadKey = signingConfigs.create("upload") {
-        storeFile = System.getenv("UPLOAD_KEYSTORE_FILE")?.let(::file)
-        storePassword = System.getenv("UPLOAD_KEYSTORE_PASSWORD")
-        keyAlias = "upload"
-        keyPassword = storePassword
-    }
-
     buildTypes {
         release {
             isMinifyEnabled = false
         }
         // The private app of the Workspace. Google Play never lets a private app become public, so
-        // it has its own id and leaves the main one free.
+        // it has its own id and leaves the main one free. GitHub Actions signs it (docs/PUBLISHING.md).
         create("internal") {
             initWith(getByName("release"))
-            signingConfig = uploadKey
             matchingFallbacks += "release"
         }
     }
@@ -78,6 +68,8 @@ android {
         compose = true
         buildConfig = true
     }
+    // The build type the unit tests run against: internal on main, where it is what gets published.
+    testBuildType = (project.findProperty("testBuildType") as String?) ?: "debug"
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.isReturnDefaultValues = true

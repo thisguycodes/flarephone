@@ -145,8 +145,9 @@ Two permissions are not part of it:
 npx @redocly/cli lint ../docs/backend-api.yaml
 ```
 
-GitHub Actions runs the same checks, plus the `prod` flavor, on `main` and on pull requests
-([`android.yml`](../.github/workflows/android.yml)).
+GitHub Actions runs the same checks for both flavors ([`android.yml`](../.github/workflows/android.yml)):
+on pull requests against the debug build, on `main` against the build it then publishes
+(`-PtestBuildType=internal`).
 
 The unit tests run on the JVM. Telecom, real audio, Bluetooth, FCM wake-up and
 everything involving Cloudflare need a device and a backend; those cases are listed in
