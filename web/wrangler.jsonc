@@ -4,7 +4,8 @@
   "name": "flarephone-web",
   "compatibility_date": "2026-12-31",
   "assets": { "directory": "public" },
-  "routes": [{ "pattern": "flarephone.app", "custom_domain": true }],
+  // The address flarephone.app is attached to this Worker once and for all, not by a deployment: GitHub's
+  // token may only edit this Worker.
   "workers_dev": false,
   "preview_urls": false
 }
