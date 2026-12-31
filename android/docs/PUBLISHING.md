@@ -25,6 +25,9 @@ Private apps can never become public. A public release would use the main id,
    key is stored: GitHub proves that a job runs on this repository's `main`. The upload key exists only
    as a GitHub secret. If it is lost, Google can reset it.
 
+   If a permission is denied right after the project was created, wait ten minutes and run the script
+   again; it keeps what exists.
+
 2. **First bundle.** Run the _Android_ workflow on `main` (Actions > Android > Run workflow) and
    download its `flarephone-<number>` artifact. Unzip it.
 
