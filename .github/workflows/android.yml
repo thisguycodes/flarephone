@@ -74,13 +74,15 @@ jobs:
     name: Publish to the Workspace
     needs: [app, contract]
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # comes with fastlane, unlike ubuntu-latest
     timeout-minutes: 30
     permissions:
+      contents: read
       id-token: write
     env:
       BUNDLE: app-mock-release.aab
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: unsigned
@@ -102,9 +104,10 @@ jobs:
         with:
           workload_identity_provider: ${{ vars.PLAY_IDENTITY_PROVIDER }}
           service_account: ${{ vars.PLAY_SERVICE_ACCOUNT }}
-      - uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
-        with:
-          serviceAccountJson: ${{ steps.auth.outputs.credentials_file_path }}
-          packageName: codes.thisguy.apps.flarephone.internal
-          releaseFiles: ${{ env.BUNDLE }}
-          tracks: production
+      # The bundle and the store listing, in one change.
+      - run: >
+          fastlane supply --package_name codes.thisguy.apps.flarephone.internal --track production
+          --aab "$BUNDLE" --metadata_path android/store --sync_image_upload
+        env:
+          FASTLANE_OPT_OUT_USAGE: 1
+          FASTLANE_SKIP_UPDATE_CHECK: 1

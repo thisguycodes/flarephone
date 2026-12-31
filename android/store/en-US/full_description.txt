@@ -1,0 +1,14 @@
+Flarephone is a phone app for numbers that live on the internet instead of on a SIM card. Calls travel over Cloudflare's network, and texts go through your own server.
+
+• Make and receive calls with a full call screen: mute, hold, keypad, speaker and Bluetooth
+• Incoming calls ring like any other call, also on the lock screen
+• Send and receive texts and pictures
+• Use several numbers side by side
+• Names come from your contacts, if you allow it
+• Follows your phone's colors, in light and dark
+
+Good to know
+
+• Flarephone cannot call emergency numbers. It hands them to your phone's own app.
+• It needs a Flarephone server and an account on it.
+• This version is a demo: it runs without a server, and calls play your own voice back to you.

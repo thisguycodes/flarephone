@@ -1,4 +1,4 @@
-<img src="docs/logo.png" alt="" width="128">
+<img src="android/store/en-US/images/icon.png" alt="" width="128">
 
 # Flarephone
 
