@@ -30,8 +30,6 @@
     <string name="backup_fix">Fix</string>
     <string name="notice_sign_in">Sign in again.</string>
     <string name="notice_sign_in_text">Until then calls can\'t be answered and texts may be missing. Your messages are still here.</string>
-    <string name="notice_unreadable_call">A call could not be shown.</string>
-    <string name="notice_unreadable_call_text">It is damaged, or was encrypted with a key this phone does not have. It appears in Recents once it has ended and there is a connection.</string>
     <string name="notice_unreadable_entry">Something from %1$s could not be read.</string>
     <string name="notice_unreadable_entry_text">It is damaged, was encrypted with a key this phone does not have, or needs a newer version of the app.</string>
     <string name="notice_gap">Some calls and texts may be missing.</string>
@@ -52,7 +50,7 @@
     <string name="login_error_other_account">This phone holds the messages of %1$s. Sign in with that account, or erase them.</string>
     <string name="login_error_drive">Flarephone keeps its encrypted backup in your Google Drive. Allow access to sign in.</string>
     <string name="login_error_integrity_failed">This phone or this copy of the app was not accepted. Install Flarephone from Google Play.</string>
-    <string name="login_error_integrity_unavailable">The check by Google Play did not work. Try again later.</string>
+    <string name="login_error_google_unavailable">Google could not be reached. Try again later.</string>
     <string name="login_erase">Erase</string>
 
     <!-- Keypad -->

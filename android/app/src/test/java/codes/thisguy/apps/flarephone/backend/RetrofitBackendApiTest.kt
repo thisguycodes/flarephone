@@ -1,6 +1,7 @@
 package codes.thisguy.apps.flarephone.backend
 
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -423,5 +424,27 @@ class RetrofitBackendApiTest {
         server.close()
 
         expectError(0, BackendException.NETWORK) { withTimeout(10_000) { api.callEvents("call-1").toList() } }
+    }
+
+    @Test
+    fun `the backend gets a ping again and again, and its answer is no event`() = runBlocking {
+        val received = CopyOnWriteArrayList<String>()
+        val listener = object : WebSocketListener() {
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                received += text
+                webSocket.send("pong")
+                if (received.size == 3) webSocket.send("""{"type":"state","state":"ended"}""")
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(code, reason)
+            }
+        }
+        server.enqueue(MockResponse.Builder().webSocketUpgrade(listener).build())
+        val socket = CallEventsSocket(backendClient(identity) { null }, server.url("/v1/"), pingEveryMs = 20)
+        assertEquals(listOf(CallEvent.State(CallState.ENDED)), withTimeout(10_000) { socket.events("call-1").toList() })
+        // One more may have been on its way.
+        assertTrue(received.size >= 3)
+        assertEquals(setOf("ping"), received.toSet())
     }
 }

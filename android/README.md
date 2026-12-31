@@ -127,7 +127,7 @@ adb shell cmd deviceidle tempwhitelist -d 10000 codes.thisguy.apps.flarephone.mo
 ### Prod
 
 ```sh
-./gradlew :app:installProdDebug -PbackendBaseUrl=https://phone.example.com/v1/ -PgoogleClientId=<web client id>
+./gradlew :app:installProdDebug -PbackendBaseUrl=https://api.flarephone.app/v1/ -PgoogleClientId=<web client id>
 ```
 
 Both can also be set in `~/.gradle/gradle.properties`. `backendBaseUrl` is the API root **including** `/v1/`.

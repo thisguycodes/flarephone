@@ -1,8 +1,9 @@
 package codes.thisguy.apps.flarephone.push
 
-import codes.thisguy.apps.flarephone.backend.CallAlert
+import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.Identity
 import codes.thisguy.apps.flarephone.backend.Push
+import codes.thisguy.apps.flarephone.backend.QueueItem
 import codes.thisguy.apps.flarephone.backend.Sealing
 import codes.thisguy.apps.flarephone.backend.open
 import codes.thisguy.apps.flarephone.data.AppDatabase
@@ -19,34 +20,26 @@ class PushHandler(
     private val db: AppDatabase,
     private val queue: QueueStore,
     private val contactNames: ContactNames,
-    /** Gets the call and the contact name of the caller. */
-    private val ring: suspend (CallAlert, String?) -> Unit,
+    /** Gets the call and the contact name of the caller. Only a push makes the phone ring, never the queue. */
+    private val ring: suspend (QueueItem.CallStarted, String?) -> Unit,
     /** Everything at the backend is known here. */
     private val upToDate: suspend () -> Unit,
     private val requestSync: () -> Unit,
-    private val reportUnreadableCall: () -> Unit,
 ) {
     /** [data] as in [Push.parse]. */
     suspend fun handle(data: Map<String, String>) {
         val push = Push.parse(data) ?: return
         // The registration of an earlier sign-in may still be alive.
         if (push.deviceId != identity.deviceId || session.state.value !is SessionState.LoggedIn) return
-        when (push) {
-            is Push.Entry -> {
-                val inOrder = queue.accept(push.entry)
-                if (inOrder) upToDate()
-                if (!inOrder || db.messageDao().withFiles(Place.AT_SERVER.name).isNotEmpty()) requestSync()
-            }
-            is Push.Call -> {
-                val call = identity.open<CallAlert>(push.keyId, push.call, Sealing.CALL) ?: return reportUnreadableCall()
-                // FCM may deliver twice; ringing again would overwrite the record of the call.
-                if (db.callDao().byIds(listOf(call.callId)).isEmpty()) {
-                    // Before the call exists: its ringing notification is posted only once.
-                    ring(call, contactNames.nameFor(call.from))
-                }
-                val last = db.stateDao().get()?.last ?: return
-                if (call.last > last) requestSync()
-            }
-        }
+        val item = identity.open<QueueItem>(push.entry.keyId, push.entry.payload, Sealing.ENTRY)
+        // Before anything is stored: ringing cannot wait, and does not need the entries that may be missing.
+        if (item is QueueItem.CallStarted && rings(item)) ring(item, contactNames.nameFor(item.remoteNumber))
+        val inOrder = queue.accept(push.entry)
+        if (inOrder) upToDate()
+        if (!inOrder || db.messageDao().withFiles(Place.AT_SERVER.name).isNotEmpty()) requestSync()
     }
+
+    /** FCM may deliver twice, or after the end has come another way. Without a token nobody can answer here. */
+    private suspend fun rings(call: QueueItem.CallStarted) =
+        call.direction == CallDirection.INBOUND && identity.token.value != null && !db.callDao().hasEnded(call.callId)
 }

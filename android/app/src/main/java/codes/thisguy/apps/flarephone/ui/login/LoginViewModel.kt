@@ -76,12 +76,12 @@ class LoginViewModel(
 
     private fun messageFor(e: Exception): Int = when {
         e is DriveNotAllowedException -> R.string.login_error_drive
-        e is IntegrityUnavailableException -> R.string.login_error_integrity_unavailable
+        e is IntegrityUnavailableException -> R.string.login_error_google_unavailable
         e !is BackendException -> R.string.error_generic
         e.code == BackendException.NETWORK -> R.string.login_error_network
         e.code == BackendException.NOT_ALLOWED -> R.string.login_error_not_allowed
         e.code == BackendException.INTEGRITY_FAILED -> R.string.login_error_integrity_failed
-        e.httpStatus == 503 -> R.string.login_error_integrity_unavailable
+        e.httpStatus == 503 -> R.string.login_error_google_unavailable
         else -> R.string.error_generic
     }
 }

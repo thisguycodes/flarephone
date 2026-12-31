@@ -72,20 +72,6 @@ enum class CallEndReason {
     @SerialName("unknown") UNKNOWN,
 }
 
-/** An ended call. */
-@Serializable
-data class CallInfo(
-    val callId: String,
-    val direction: CallDirection,
-    val lineId: String,
-    val from: String,
-    val to: String,
-    val endReason: CallEndReason? = null,
-    val startedAt: Long,
-    val answeredAt: Long? = null,
-    val endedAt: Long? = null,
-)
-
 /** [sdpOffer] is the app's offer for its microphone. */
 @Serializable
 data class PlaceCallRequest(val lineId: String, val to: String, val sdpOffer: String)
@@ -160,9 +146,25 @@ sealed interface QueueItem {
     @SerialName("status")
     data class NewStatus(val messageId: String, val attempt: Int, val status: MessageStatus) : QueueItem
 
+    /** The only place with the number of the other party; [remoteNumber] is empty if the caller ID is withheld. */
     @Serializable
-    @SerialName("call")
-    data class EndedCall(val call: CallInfo) : QueueItem
+    @SerialName("call_started")
+    data class CallStarted(
+        val callId: String,
+        val lineId: String,
+        val direction: CallDirection,
+        val remoteNumber: String,
+        val startedAt: Long,
+    ) : QueueItem
+
+    @Serializable
+    @SerialName("call_ended")
+    data class CallEnded(
+        val callId: String,
+        val endReason: CallEndReason = CallEndReason.UNKNOWN,
+        val answeredAt: Long? = null,
+        val endedAt: Long,
+    ) : QueueItem
 
     @Serializable
     @SerialName("read")

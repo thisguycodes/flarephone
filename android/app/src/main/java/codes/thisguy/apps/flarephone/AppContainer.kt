@@ -33,7 +33,6 @@ import codes.thisguy.apps.flarephone.push.PushHandler
 import codes.thisguy.apps.flarephone.push.RegisterDeviceWorker
 import codes.thisguy.apps.flarephone.push.RestoreWorker
 import codes.thisguy.apps.flarephone.push.SyncWorker
-import codes.thisguy.apps.flarephone.push.UnreadableCallWorker
 import codes.thisguy.apps.flarephone.telecom.AndroidCallHost
 import codes.thisguy.apps.flarephone.telecom.CallManager
 import codes.thisguy.apps.flarephone.telecom.CallingSetup
@@ -88,8 +87,8 @@ class AppContainer(private val app: Application) {
     val pushHandler = PushHandler(
         session, identity, db, queue, contactNames,
         // Returns once the call service has been started: FCM keeps the process awake only that long.
-        ring = { call, name -> withContext(Dispatchers.Main.immediate) { callManager.onIncomingCallPush(call, name) } },
-        upToDate, requestSync, reportUnreadableCall = { UnreadableCallWorker.enqueue(app) },
+        ring = { call, name -> withContext(Dispatchers.Main.immediate) { callManager.onIncomingCall(call, name) } },
+        upToDate, requestSync,
     )
 
     /** The user may have changed what a backup needs. */

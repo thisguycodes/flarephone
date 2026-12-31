@@ -4,7 +4,8 @@ Companion to [`backend-api.yaml`](backend-api.yaml), which is the whole contract
 repeated requests, errors, event stream, queue, sealing and pushes are defined there and not repeated
 here. This document has what the YAML cannot say: how a call runs across all parties, what the
 backend is expected to do at Cloudflare and at the phone provider, and which limits it must meet.
-The backend is not part of this repository.
+The backend is in [`backend/`](../backend/README.md). For now it has a demo in place of the phone provider: what
+is said here about Telnyx and Cloudflare's SIP feature describes the plan.
 
 - **[CF-doc]**: stated by Cloudflare's documentation (URL given). Read on 2026-12-18; the SIP
   feature was announced as a beta on 2026-12-17.
@@ -55,8 +56,8 @@ The app holds at most one call at a time: a second inbound call is declined as `
 - **Change of network.** WebRTC moves the call between Wi-Fi and mobile data without signalling, also in
   the middle of a call. Whether the SFU follows is not documented and untested. **[inferred]** There is no
   ICE restart.
-- **Codecs.** The caller's audio arrives as G.711 (PCMA or PCMU); tracks mixed to the caller may be Opus,
-  PCMA or PCMU. **[CF-doc]**
+- **Codecs.** A telephone caller's audio arrives as G.711 (PCMA or PCMU), that of the demo as Opus; tracks
+  mixed to the caller may be Opus, PCMA or PCMU. **[CF-doc]**
   <https://developers.cloudflare.com/realtime/sfu/features/sip/receive-a-call/index.md>
 - **Silence must keep flowing.** Cloudflare discards a track without incoming media packets after 30 s, and
   nothing would publish it again. While muted or on hold the app therefore keeps sending RTP that encodes
@@ -69,8 +70,7 @@ The app holds at most one call at a time: a second inbound call is declined as `
   is what lets a background app start one.
   <https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start>
 - **Several devices** on one account all ring. The first `answerCall` wins; the others get `409 call_gone` and
-  a `state: ended` event with `answered_elsewhere`. **[inferred]** Whether the first *decline* ends the call
-  for all of them is the backend's choice.
+  a `state: ended` event with `answered_elsewhere`. The first *decline* ends the call for all of them. **[inferred]**
 
 ## 3. Sequences
 
@@ -98,8 +98,9 @@ sequenceDiagram
     BE-->>CF: 204 (acknowledges only, does not answer)
     BE->>CF: GET /sip/calls/{cfCallId}
     CF-->>BE: sipFrom, sipTo, status
-    BE->>FCM: call push (high priority, ttl 0)
-    FCM->>App: {callId, lineId, from, last}, sealed for this device
+    Note over BE: seal call_started once per device, store and number it
+    BE->>FCM: entry push (high priority, ttl 0)
+    FCM->>App: call_started with the caller's number, sealed for this device
     Note over App: start call service, Telecom addCall (incoming), then ring
     App->>BE: GET /calls/{callId}/events (WebSocket)
     BE-->>App: state ringing (first frame: the current state)
@@ -123,6 +124,7 @@ sequenceDiagram
     App->>BE: POST /calls/{callId}/media/answer {sdpAnswer}
     BE->>CF: PUT /sessions/{subId}/renegotiate (answer)
     Note over App: two-way audio
+    Note over BE: when it ends: call_ended into every queue
 ```
 
 - Webhooks omit `sipFrom`, `sipTo` and `callsIngress`, so the backend reads the call state before it can
@@ -160,6 +162,7 @@ sequenceDiagram
     App->>BE: PUT /calls/{callId} {lineId, to, sdpOffer}
     BE->>CF: create session, publish the mic as a local track
     BE-->>App: 200 {sdpAnswer}
+    Note over BE: call_started into every queue, pushed also to the calling phone
     App->>BE: GET /calls/{callId}/events (WebSocket)
     BE->>Prov: originate call to the callee, bridge to sipUri with destination = callId
     Prov->>Callee: ring
@@ -193,7 +196,7 @@ sequenceDiagram
 | `caller_bye` | `remote_hangup` |
 | `ack_timeout`, `setup_failed` | `failed` |
 | `hangupCall` with a `reason` | `declined`, `busy` or `failed`, as sent |
-| `hangupCall` without one | `local_hangup`; `declined` if the call was still pending |
+| `hangupCall` without one | `local_hangup`; `declined` if the call was still ringing |
 | another device answered | `answered_elsewhere` (for the devices that did not answer) |
 
 The mapping is **[inferred]**; the reasons are **[CF-doc]**
@@ -206,7 +209,9 @@ The mapping is **[inferred]**; the reasons are **[CF-doc]**
 - **Hang up**: `terminate` requires a `reason` and answers `409` on a call that is still pending; that one must
   be rejected instead. **[CF-doc]** (same page) For an outbound call that is still `dialing`, `hangupCall`
   cancels the provider leg, and terminates or rejects the Cloudflare call if it exists. **[inferred]**
-- The backend also closes the SFU sessions it created for the call. **[inferred]**
+- The backend does not close the SFU sessions of a call: the app closes its connections, and Cloudflare drops a
+  track without packets after 30 s. **[CF-doc]**
+  <https://developers.cloudflare.com/realtime/sfu/platform/limits/index.md>
 - **Keypad**: Cloudflare answers SIP `INFO` with `405`, and does not say whether RFC 4733 events or in-band
   tones pass. Digits can only be injected by the provider on the PSTN leg; digits the remote party presses
   never reach the app. **[inferred]**
@@ -248,7 +253,9 @@ sequenceDiagram
 - **Outbound**: `PUT /messages/{messageId}` seals the message for every device and hands it to the provider
   within the request. The sending device gets its entry in the reply, the others by push. Each status report
   of the provider becomes a `status` entry with its attempt.
-- **Calls** become an entry when they end, **read marks** when a device reports them, **lines** when they
+- **Calls** become an entry when they start and another one when they end. Only the first has the number, so the
+  backend keeps no copy of it: the number goes to the provider within the request, and a repeated `placeCall`
+  carries it again. **Read marks** become an entry when a device reports them, **lines** when they
   change, a queue is new, or a device reads from 0.
 - **New phone**: it restores the backup, and with it the private keys, of the user's other devices, and calls
   `adoptQueues` for those. So it also gets what has arrived since a lost phone was last seen, and the
@@ -267,14 +274,17 @@ sequenceDiagram
 
 | What | Readable for the backend | Until |
 |---|---|---|
-| Entry with its files | no; only its number, `keyId` and date | the device confirms it, 30 days after its arrival at most |
+| Entry with its files | no; only its number, `keyId`, date, `type`, and the id of a message | the device confirms it, 30 days after its arrival at most |
 | Id, attempt and status of a sent message | yes | 30 days |
-| File of an outgoing message, for the provider | yes | the provider has fetched it, 2 hours at most |
-| Live call with its numbers | yes | 1 hour after its end, for a late `callEvents` |
+| File of an outgoing message, for the provider | no; the one-time key is only in the address given to the provider | the final status, 2 hours at most |
+| Call: id, line, state, times, the device that has it, ids at the SFU, SHA-256 of the app's media answer. No number | yes | 1 hour after its end, for a late `callEvents` |
+| SDP that Cloudflare made for a call | yes | the call ends |
 | Device: id, hashes of its tokens, public key, push address, last number | yes | 30 days after its last contact |
 | User and lines | yes | the user is removed |
 
-- Backups of the database count as well: whatever can be restored has not been deleted.
+- What can be restored has not been deleted. Cloudflare can take the database of a person back to any point of the
+  past 30 days **[CF-doc]** <https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/>. So a
+  deleted entry, still sealed, can exist for up to 60 days after its arrival.
 - The provider keeps its own records of messages and calls, which the sealing does not change.
 - The running code sees every message for a moment, and so could whoever can change that code.
 
@@ -299,7 +309,7 @@ One-time setup, outside the app-facing API **[CF-doc]**:
 |---|---|---|
 | `login`, `renewToken`, `logout` | None. Google's public keys verify the ID token of `login`, and Google Play decodes its integrity token; the rest is the backend's own user and device store. | n/a |
 | `readQueue`, `confirmQueue`, `adoptQueues`, `downloadFile`, `markRead` | None. The backend's own store of sealed entries. | n/a |
-| Call push | Triggered by webhook `sip.incoming_call`; `GET /sip/calls/{callId}` for `sipFrom` / `sipTo`; map `sipTo` or `destination` to a user and line. | **[CF-doc]** for the calls, **[inferred]** for the push |
+| Push of an inbound `call_started` | Triggered by webhook `sip.incoming_call`; `GET /sip/calls/{callId}` for `sipFrom` / `sipTo`; map `sipTo` or `destination` to a user and line. | **[CF-doc]** for the calls, **[inferred]** for the push |
 | `placeCall` and `answerCall`, first step | Create an SFU session and publish the app's offer as a local audio track; keep `sessionId` and `trackName`. The receive-a-call page says to publish the mic as a local track and save both; the exact request is in the general SFU API reference. | **[CF-doc]** |
 | `answerCall`, second step | `POST /sip/calls/{callId}/accept` with `{initialMixConfig:{inputs:[{sessionId, trackName}]}}`. A conflicting earlier decision returns `409`, which maps to `409 call_gone`. | **[CF-doc]** |
 | event `media_offer` | Once the call is CONNECTED (`sip.call_connected`, or polling), read `callsIngress {sessionId, trackName}` from `GET /sip/calls/{callId}`; `POST /sessions/new`; `POST /sessions/{subId}/tracks/new` with `{tracks:[{location:"remote", sessionId, trackName}]}`; forward the returned offer. | **[CF-doc]** |
@@ -307,7 +317,7 @@ One-time setup, outside the app-facing API **[CF-doc]**:
 | `hangupCall` | Pending: `POST /sip/calls/{callId}/reject` with `{statusCode, reason}`. Connected: `POST /sip/calls/{callId}/terminate` with `{reason}`. An outbound call that has not reached Cloudflare: cancel the provider leg. | **[CF-doc]** for reject and terminate, **[inferred]** for the status codes and the provider leg |
 | `sendDtmf` | Provider call-control API on the PSTN leg, or `501`. Nothing at Cloudflare. | **[inferred]** |
 | `placeCall`, second step | Provider originates the PSTN leg and bridges it to `sipUri;destination=<callId>`; then as inbound with immediate accept. | **[inferred]**; `destination` itself is **[CF-doc]** |
-| `call` entries | Backend's own record of the live call, reconciled with `GET /sip/calls/{callId}` (`status`, `answeredAtMs`, `connectedAtMs`, `terminatedAtMs`, `terminatedReason`). | **[CF-doc]** for the fields |
+| `call_started` and `call_ended` entries | Backend's own record of the live call, reconciled with `GET /sip/calls/{callId}` (`status`, `answeredAtMs`, `connectedAtMs`, `terminatedAtMs`, `terminatedReason`). | **[CF-doc]** for the fields |
 | event `state` | Webhooks `sip.call_connected` and `sip.call_ended` (optional `reason`), plus provider call-status callbacks for the PSTN leg of outbound calls. | **[CF-doc]** for webhooks, **[inferred]** for provider callbacks |
 | `sendMessage`, `message` and `status` entries | Provider messaging HTTP API and webhooks only. Cloudflare is not involved. | provider docs, section 3.4 |
 
@@ -336,7 +346,9 @@ read `GET /sip/calls/{callId}` before retrying; the first decision wins.
 | Webhook delivery | up to 3 attempts within 20 s of event creation, 5 s timeout each; retried on network error, timeout, 408, 429, 5xx; not on 3xx or other 4xx | <https://developers.cloudflare.com/realtime/sfu/features/sip/webhooks/index.md> |
 | Webhook retry and the decision window | a retry does not restart the 30 s window; `sip.incoming_call` retries stop once the call is decided or the caller hangs up | same page |
 | Webhook timestamp tolerance | Cloudflare's sample verifier rejects timestamps more than 300 s off | same page |
-| Call without a sign of life from the app | ended by the backend after 90 s. The app pings every 20 s, notices a dead stream within 40 s and gives up 15 s later | `callEvents` in the YAML |
+| Call without a sign of life from the app | ended by the backend after 90 s. The app sends the text `ping` every 20 s, notices a dead stream within 40 s and gives up 15 s later | `callEvents` in the YAML |
+| Unanswered outbound call | ended by the backend after 90 s, unless the provider reports `timeout` before | `placeCall` in the YAML |
+| From the answer of either side until both are connected | 20 s, then `failed`; until then the backend asks the SFU for the sound every second | `answerCall` in the YAML |
 | Telecom `addCall` to CallStyle notification | 5 s | <https://developer.android.com/develop/connectivity/telecom/voip-app/telecom> |
 | Telecom callbacks (`onAnswer`, `onDisconnect`, `onSetActive`, `onSetInactive`) | 5 s each | <https://developer.android.com/reference/android/telecom/CallControlCallback> |
 
@@ -378,14 +390,15 @@ Consequences for the contract:
   otherwise. The app makes each next token itself, so a lost reply does no harm. Use of an old copy ends the
   chain. Store only hashes; check and write a renewal in one step.
 - **Play Integrity** is asked for only at sign-in, where the user is present. At a renewal, an outage of
-  Google Play would sign phones out in their sleep.
+  Google Play would sign phones out in their sleep. The backend does not ask for it yet: until then the list of
+  allowed users is the gate.
 - **Sealing**: the backend holds only public keys, so its store cannot be read with what is in it. Every
   device has its own key pair and makes a new one after 7 days, once the private half is in its backup. The
   backend never needs a key of the backup and does not know it. A Worker can seal with npm `hpke` 1.1.10 and the
   compatibility flag `webcrypto_modern_algorithms`; `sealing-vector.json` was made that way in the
   local Workers runtime. Not tested in a deployed Worker.
-- **Phone numbers** are in request bodies, in sealed entries and in the sealed call push, because the app must
-  ring without a round trip. They are never in a URL or a log.
+- **Phone numbers** are in request bodies and in sealed entries, which are also pushed, because the app must
+  ring without a round trip. They are never in a URL, a log or, readable, in the database.
 - **Provider webhooks** (messaging, call status) need the provider's own signature check. The
   schemes were not verified for this project.
 
@@ -409,7 +422,8 @@ Of this design:
 - A phone that receives the push but cannot open the event stream rings for the whole 30 s, also when the
   caller has given up.
 - Emergency calls are not supported. The app never sends the numbers Android reports as emergency numbers,
-  but a device without telephony reports none, so the backend must refuse them as well.
+  but a device without telephony reports none, so the backend refuses them as well: `to` of a call must start with
+  a `+`.
 - Voicemail, call transfer, conference calls and RCS are out of scope.
 
 ## 8. Telnyx (informative)
@@ -428,7 +442,7 @@ Parking the call at Telnyx moves ringing off Cloudflare, so the 30 s Cloudflare 
 2. The backend issues no command yet. "The caller hears ringback, and the call waits for a Call
    Control command from your back end."
    <https://developers.telnyx.com/docs/voice/webrtc/guides/server-call-control.md>
-3. The backend creates the call record and sends the call push with caller ID taken
+3. The backend creates the call record and pushes `call_started` with the caller ID
    from the Telnyx webhook, and ends the ringing itself after 30 s. **[inferred]**
 4. The app answers: `POST /calls/{callId}/answer` with its SDP offer.
 5. The backend publishes the microphone, then issues Telnyx `transfer` on the parked leg to the SFU `sipUri` with

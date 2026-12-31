@@ -41,7 +41,7 @@ android {
         // Real backend implementing docs/backend-api.yaml.
         create("prod") {
             dimension = "backend"
-            val url = (project.findProperty("backendBaseUrl") as String?) ?: "https://phone.example.com/v1/"
+            val url = (project.findProperty("backendBaseUrl") as String?) ?: "https://api.flarephone.app/v1/"
             buildConfigField("String", "BACKEND_BASE_URL", "\"$url\"")
         }
     }

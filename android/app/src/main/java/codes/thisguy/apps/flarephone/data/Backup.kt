@@ -7,7 +7,6 @@ import codes.thisguy.apps.flarephone.backend.BackendException
 import codes.thisguy.apps.flarephone.backend.BackendJson
 import codes.thisguy.apps.flarephone.backend.BackupKeys
 import codes.thisguy.apps.flarephone.backend.CallDirection
-import codes.thisguy.apps.flarephone.backend.CallInfo
 import codes.thisguy.apps.flarephone.backend.ConfirmRequest
 import codes.thisguy.apps.flarephone.backend.DriveFile
 import codes.thisguy.apps.flarephone.backend.DriveFiles

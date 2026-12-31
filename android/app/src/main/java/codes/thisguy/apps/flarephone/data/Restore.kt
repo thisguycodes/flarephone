@@ -10,6 +10,8 @@ import codes.thisguy.apps.flarephone.backend.BackendApi
 import codes.thisguy.apps.flarephone.backend.BackendException
 import codes.thisguy.apps.flarephone.backend.BackendJson
 import codes.thisguy.apps.flarephone.backend.BackupKeys
+import codes.thisguy.apps.flarephone.backend.CallDirection
+import codes.thisguy.apps.flarephone.backend.CallEndReason
 import codes.thisguy.apps.flarephone.backend.DriveFile
 import codes.thisguy.apps.flarephone.backend.DriveFiles
 import codes.thisguy.apps.flarephone.backend.DriveNotAllowedException
@@ -108,7 +110,10 @@ class Restore(
         db.withTransaction {
             months.forEach { month ->
                 month.messages.forEach { merge(it) }
-                month.calls.forEach { db.callDao().insertIfNew(it.toRecord()) }
+                month.calls.forEach {
+                    db.callDao().insertStart(it.toStart())
+                    it.toEnd()?.let { end -> db.callDao().insertEnd(end) }
+                }
             }
             db.stateDao().setRestored()
         }
@@ -200,3 +205,8 @@ class Restore(
         }
     }
 }
+
+private fun CallInfo.toStart() =
+    CallStart(callId, telecomId = null, lineId, direction, if (direction == CallDirection.INBOUND) from else to, startedAt)
+
+private fun CallInfo.toEnd() = endedAt?.let { CallEnd(callId, answeredAt, it, endReason ?: CallEndReason.UNKNOWN) }

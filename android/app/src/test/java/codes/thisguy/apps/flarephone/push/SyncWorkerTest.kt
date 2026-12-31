@@ -33,12 +33,6 @@ class SyncWorkerTest {
     }
 
     @Test
-    fun `unreadable calls wait in one job`() {
-        repeat(2) { UnreadableCallWorker.enqueue(context) }
-        assertEquals(NetworkType.CONNECTED, workManager.getWorkInfosForUniqueWork("unreadable-call").get().single().constraints.requiredNetworkType)
-    }
-
-    @Test
     fun `the backup waits for the charger, the restore does not, and each is one job`() {
         repeat(2) {
             BackupWorker.enqueue(context)

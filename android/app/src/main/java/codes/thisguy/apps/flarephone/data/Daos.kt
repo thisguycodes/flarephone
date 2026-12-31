@@ -5,43 +5,54 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Update
 import androidx.room.Upsert
 import codes.thisguy.apps.flarephone.backend.MessageStatus
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface CallDao {
-    @Query("SELECT * FROM calls ORDER BY startedAt DESC")
+    @Query("SELECT * FROM calls LEFT JOIN call_ends USING (callId) ORDER BY startedAt DESC")
     fun observeAll(): Flow<List<CallRecord>>
 
-    @Query("SELECT * FROM calls ORDER BY startedAt, callId")
+    @Query("SELECT * FROM calls LEFT JOIN call_ends USING (callId) ORDER BY startedAt, callId")
     suspend fun all(): List<CallRecord>
 
-    @Query("SELECT * FROM calls WHERE telecomId = :telecomId LIMIT 1")
-    suspend fun byTelecomId(telecomId: String): CallRecord?
+    @Query("SELECT * FROM calls LEFT JOIN call_ends USING (callId) WHERE callId = :callId")
+    suspend fun byId(callId: String): CallRecord?
 
-    @Query("SELECT * FROM calls WHERE callId IN (:ids)")
-    suspend fun byIds(ids: List<String>): List<CallRecord>
+    @Query("SELECT * FROM calls WHERE telecomId = :telecomId LIMIT 1")
+    suspend fun byTelecomId(telecomId: String): CallStart?
+
+    @Query("SELECT EXISTS (SELECT * FROM call_ends WHERE callId = :callId)")
+    suspend fun hasEnded(callId: String): Boolean
 
     @Upsert
-    suspend fun upsert(call: CallRecord)
-
-    /**
-     * Adds a call that ended on this phone. False if the queue has already brought it: the
-     * backend's record stays, and only [CallRecord.telecomId] is added.
-     */
-    @Transaction
-    suspend fun addEnded(call: CallRecord): Boolean {
-        val added = insertIfNew(call) != -1L
-        if (!added) setTelecomId(call.callId, call.telecomId)
-        return added
-    }
+    suspend fun upsertStart(start: CallStart)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertIfNew(call: CallRecord): Long
+    suspend fun insertStart(start: CallStart)
 
     @Query("UPDATE calls SET telecomId = :telecomId WHERE callId = :callId")
-    suspend fun setTelecomId(callId: String, telecomId: String?)
+    suspend fun setTelecomId(callId: String, telecomId: String)
+
+    /**
+     * Stores the end of a call. Returns the call if it was missed and its end was not known yet: whoever is first
+     * announces it. What the backend says replaces what this phone has stored, never the other way round.
+     */
+    @Transaction
+    suspend fun end(end: CallEnd, fromBackend: Boolean): CallRecord? {
+        val first = insertEnd(end) != -1L
+        if (!first && fromBackend) updateEnd(end)
+        return if (first) byId(end.callId)?.takeIf { it.missed } else null
+    }
+
+    /** -1 if there is one already. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertEnd(end: CallEnd): Long
+
+    @Update
+    suspend fun updateEnd(end: CallEnd)
 }
 
 @Dao

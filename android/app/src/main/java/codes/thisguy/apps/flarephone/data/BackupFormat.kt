@@ -1,6 +1,7 @@
 package codes.thisguy.apps.flarephone.data
 
-import codes.thisguy.apps.flarephone.backend.CallInfo
+import codes.thisguy.apps.flarephone.backend.CallDirection
+import codes.thisguy.apps.flarephone.backend.CallEndReason
 import codes.thisguy.apps.flarephone.backend.Message
 import java.io.ByteArrayOutputStream
 import java.security.GeneralSecurityException
@@ -35,6 +36,20 @@ class BackedUpMonth(val messages: List<BackedUpMessage>, val calls: List<CallInf
 
 @Serializable
 class BackedUpMessage(val message: Message, val read: Boolean)
+
+/** A call as it is in a backup. Without an [endedAt] its end was not known then. */
+@Serializable
+data class CallInfo(
+    val callId: String,
+    val direction: CallDirection,
+    val lineId: String,
+    val from: String,
+    val to: String,
+    val endReason: CallEndReason? = null,
+    val startedAt: Long,
+    val answeredAt: Long? = null,
+    val endedAt: Long? = null,
+)
 
 /**
  * Names, encrypts and opens the files of the backups that belong to one key. A file is a version byte, 12

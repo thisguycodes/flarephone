@@ -15,11 +15,30 @@ import java.io.File
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-/** An ended call. */
+/** That a call began. It may still be going on. */
 @Entity(tableName = "calls", indices = [Index("telecomId"), Index("startedAt")])
-data class CallRecord(
+data class CallStart(
     @PrimaryKey val callId: String,
     /** UUID string from CallControl.getCallId(), for the system call-log CALL_BACK intent. Known to this device only. */
+    val telecomId: String?,
+    val lineId: String,
+    val direction: CallDirection,
+    val remoteNumber: String,
+    val startedAt: Long,
+)
+
+/** How a call ended. It can be known before the [CallStart]. */
+@Entity(tableName = "call_ends")
+data class CallEnd(
+    @PrimaryKey val callId: String,
+    val answeredAt: Long?,
+    val endedAt: Long,
+    val endReason: CallEndReason,
+)
+
+/** A [CallStart] with its [CallEnd], if that is known; not a table. */
+data class CallRecord(
+    val callId: String,
     val telecomId: String?,
     val lineId: String,
     val direction: CallDirection,
@@ -30,7 +49,7 @@ data class CallRecord(
     val endReason: CallEndReason?,
 ) {
     val missed: Boolean
-        get() = direction == CallDirection.INBOUND && answeredAt == null && endReason !in NOT_MISSED
+        get() = direction == CallDirection.INBOUND && endReason != null && answeredAt == null && endReason !in NOT_MISSED
 
     private companion object {
         /** Unanswered endings the user caused or that were handled on another device. */

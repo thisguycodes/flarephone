@@ -12,7 +12,6 @@ import codes.thisguy.apps.flarephone.backend.QueueItem
 import codes.thisguy.apps.flarephone.backend.Sealing
 import codes.thisguy.apps.flarephone.backend.SealingKey
 import codes.thisguy.apps.flarephone.data.Attachment.Place
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -157,7 +156,8 @@ class QueueStoreTest {
         put(inbound("m1"))
         put(outbound("m2", MessageStatus.SENT))
         backend.put(QueueItem.NewStatus("m2", 1, MessageStatus.DELIVERED))
-        backend.put(QueueItem.EndedCall(missedCall("c1")))
+        backend.put(started("c1"))
+        backend.put(ended("c1"))
         storeAll()
         phone.messages.markRead(THREAD)
         val before = phone.thread()
@@ -173,34 +173,45 @@ class QueueStoreTest {
     @Test
     fun `calls are added to the history without losing the telecom id`() = runBlocking {
         val dao = phone.db.callDao()
-        dao.upsert(CallRecord("c1", "telecom-1", "line1", CallDirection.INBOUND, REMOTE, 100, null, null, null))
-        val answered = missedCall("c1").copy(endReason = CallEndReason.REMOTE_HANGUP, answeredAt = 110)
-        backend.put(QueueItem.EndedCall(answered))
-        backend.put(QueueItem.EndedCall(answered.copy(callId = "c2", direction = CallDirection.OUTBOUND)))
+        dao.insertStart(CallStart("c1", "telecom-1", "line1", CallDirection.OUTBOUND, REMOTE, startedAt = 90))
+        backend.put(started("c1", CallDirection.OUTBOUND))
+        backend.put(started("c2"))
+        backend.put(ended("c1", CallEndReason.REMOTE_HANGUP, answeredAt = 110))
         storeAll()
 
-        val calls = dao.observeAll().first().associateBy { it.callId }
-        assertEquals(setOf("c1", "c2"), calls.keys)
-        assertEquals("telecom-1", calls.getValue("c1").telecomId)
-        assertEquals(110L, calls.getValue("c1").answeredAt)
-        assertEquals(REMOTE, calls.getValue("c1").remoteNumber)
-        assertEquals(FakeBackend.OWN_NUMBER, calls.getValue("c2").remoteNumber)
+        assertEquals(
+            listOf(
+                CallRecord("c1", "telecom-1", "line1", CallDirection.OUTBOUND, REMOTE, 100, 110, 120, CallEndReason.REMOTE_HANGUP),
+                CallRecord("c2", null, "line1", CallDirection.INBOUND, REMOTE, 100, null, null, null),
+            ),
+            dao.all(),
+        )
+    }
+
+    @Test
+    fun `an end that comes before its start announces nothing and is not lost`() = runBlocking {
+        phone.queue.accept(backend.put(ended("c1")))
+        assertTrue(phone.db.callDao().all().isEmpty())
+        phone.queue.accept(backend.put(started("c1")))
+        assertTrue(phone.db.callDao().all().single().missed)
+        phone.queue.accept(backend.put(ended("c1")))
+        assertTrue(notifications.missed.isEmpty())
     }
 
     @Test
     fun `a missed call the phone did not see is announced once, others are not`() = runBlocking {
-        phone.db.callDao().upsert(
-            CallRecord("rang", "telecom-1", "line1", CallDirection.INBOUND, REMOTE, 100, null, 130, CallEndReason.TIMEOUT),
+        val dao = phone.db.callDao()
+        dao.insertStart(started("rang").toStart("telecom-1"))
+        dao.end(CallEnd("rang", null, 130, CallEndReason.TIMEOUT), fromBackend = false)
+        val entries = listOf(
+            started("c1"), ended("c1"), started("c1"), ended("c1"), ended("rang"),
+            started("answered"), ended("answered", CallEndReason.REMOTE_HANGUP, answeredAt = 110),
+            started("declined"), ended("declined", CallEndReason.DECLINED),
+            started("own", CallDirection.OUTBOUND), ended("own", CallEndReason.TIMEOUT),
         )
-        val calls = listOf(
-            missedCall("c1"), missedCall("c1"), missedCall("rang"),
-            missedCall("answered").copy(answeredAt = 110),
-            missedCall("declined").copy(endReason = CallEndReason.DECLINED),
-            missedCall("own").copy(direction = CallDirection.OUTBOUND),
-        )
-        for (call in calls) phone.queue.accept(backend.put(QueueItem.EndedCall(call)))
+        for (entry in entries) phone.queue.accept(backend.put(entry))
         assertEquals(listOf("c1" to "ThisGuy"), notifications.missed)
-        assertEquals(5, phone.db.callDao().observeAll().first().size)
+        assertEquals(5, dao.all().size)
     }
 
     @Test

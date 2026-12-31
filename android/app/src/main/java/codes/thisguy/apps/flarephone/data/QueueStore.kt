@@ -4,8 +4,6 @@ import androidx.room.withTransaction
 import codes.thisguy.apps.flarephone.AppNotifications
 import codes.thisguy.apps.flarephone.MessageNotice
 import codes.thisguy.apps.flarephone.Notice
-import codes.thisguy.apps.flarephone.backend.CallDirection
-import codes.thisguy.apps.flarephone.backend.CallInfo
 import codes.thisguy.apps.flarephone.backend.Identity
 import codes.thisguy.apps.flarephone.backend.Message
 import codes.thisguy.apps.flarephone.backend.MessageDirection
@@ -66,10 +64,9 @@ class QueueStore(
                     is QueueItem.NewMessage -> if (put(item.message, entry.number)) added += item.message.id
                     is QueueItem.NewStatus -> db.messageDao().byIds(listOf(item.messageId)).firstOrNull()
                         ?.let { db.messageDao().upsert(it.advancedTo(item.attempt, item.status)) }
-                    is QueueItem.EndedCall -> {
-                        val call = item.call.toRecord()
-                        if (put(call) && call.missed) missed += call
-                    }
+                    is QueueItem.CallStarted ->
+                        db.callDao().upsertStart(item.toStart(telecomId = db.callDao().byId(item.callId)?.telecomId))
+                    is QueueItem.CallEnded -> db.callDao().end(item.toEnd(), fromBackend = true)?.let { missed += it }
                     is QueueItem.Read -> {
                         db.messageDao().setRead(item.messageIds)
                         read += item.messageIds
@@ -108,13 +105,6 @@ class QueueStore(
         return known == null
     }
 
-    /** True if the call is new. One that is known ended on this phone, which has announced it if it was missed. */
-    private suspend fun put(call: CallRecord): Boolean {
-        val known = db.callDao().byIds(listOf(call.callId)).firstOrNull()
-        db.callDao().upsert(call.copy(telecomId = known?.telecomId))
-        return known == null
-    }
-
     private suspend fun announce(messages: List<MessageRecord>) = messages.groupBy { it.conversationId }.forEach { (id, new) ->
         val group = Conversation.parse(id).participants.size > 1
         // In one go: Android drops updates of a notification that follow each other too fast.
@@ -134,14 +124,7 @@ internal fun Message.toRecord(place: Place, entry: Long?, read: ReadState) = Mes
     status, sentAt, attempt, read,
 )
 
-internal fun CallInfo.toRecord() = CallRecord(
-    callId = callId,
-    telecomId = null,
-    lineId = lineId,
-    direction = direction,
-    remoteNumber = if (direction == CallDirection.INBOUND) from else to,
-    startedAt = startedAt,
-    answeredAt = answeredAt,
-    endedAt = endedAt,
-    endReason = endReason,
-)
+internal fun QueueItem.CallStarted.toStart(telecomId: String?) =
+    CallStart(callId, telecomId, lineId, direction, remoteNumber, startedAt)
+
+private fun QueueItem.CallEnded.toEnd() = CallEnd(callId, answeredAt, endedAt, endReason)
