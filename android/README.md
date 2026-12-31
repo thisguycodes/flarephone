@@ -170,6 +170,10 @@ Every push to `main` that passes the checks is published as a private Google Pla
 Workspace, `codes.thisguy.apps.flarephone.internal`; phones update from Google Play. The version is the number
 of the workflow run. Private apps can never become public, which is why it has an id of its own.
 
+**Before going public:** change the application id from `codes.thisguy.apps.flarephone` to `app.flarephone`, after
+the domain flarephone.app. It can never change once the app is published. The id is also registered with Google
+sign-in, Firebase, the Android OAuth clients and the website's `assetlinks.json`, which then need the new one.
+
 The store listing is in [`store/`](store), one folder per language: name, descriptions, icon and banner. The
 screenshots are taken in each run, on an emulator, of the very bundle that is published;
 [`store/screenshots.py`](store/screenshots.py) names the screens. The listing is published together with the app,
