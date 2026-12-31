@@ -25,9 +25,7 @@ android {
 
     defaultConfig {
         applicationId = "codes.thisguy.apps.flarephone"
-        // core-telecom uses the platform's transactional call API from 34 on; below that it takes
-        // a different path.
-        minSdk = 34
+        minSdk = 37
         targetSdk = 37
         versionCode = buildNumber
         versionName = "0.1.$buildNumber"
@@ -73,6 +71,12 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.isReturnDefaultValues = true
+        unitTests.all { it.jvmArgs("-XX:+UseParallelGC", "-XX:TieredStopAtLevel=1") }
+    }
+    lint {
+        // The lint tasks check everything; release builds would run a part of it a second time.
+        checkReleaseBuilds = false
+        ignoreTestSources = true
     }
 }
 

@@ -83,7 +83,7 @@ Two media sessions per call stay, as Cloudflare documents them. Hold is local to
 Stack: Kotlin, Jetpack Compose, coroutines/Flow, Room, Retrofit + OkHttp (REST and WebSocket),
 kotlinx.serialization, FCM, `androidx.core:core-telecom:1.1.0`, a prebuilt libwebrtc artifact
 (`io.github.webrtc-sdk:android`).
-minSdk 34 (the platform path of core-telecom), targetSdk 37. Manual DI via an `AppContainer`.
+Android 17 only (minSdk and targetSdk 37). Manual DI via an `AppContainer`.
 
 Packages under `app/src/main/java/codes/thisguy/apps/flarephone/`:
 
@@ -125,4 +125,4 @@ app builds and runs without push.
 - `./gradlew :app:assembleMockDebug :app:lintMockDebug :app:testMockDebugUnitTest`
 - Unit tests: `CallSession` state machine (incoming answer/decline/cancel/timeout, outgoing, hold), change feed, message send queue, DTO ↔ `backend-api.yaml` schema round-trip, FCM payload decoding.
 - OpenAPI lint of `docs/backend-api.yaml`.
-- Not covered by these: real audio, Telecom routing, Bluetooth, FCM wake-up, and anything against Cloudflare. `docs/DEVICE_TEST.md` lists those cases for a physical device (API 34+, 36.1+ call log) and what has been checked so far.
+- Not covered by these: real audio, Telecom routing, Bluetooth, FCM wake-up, and anything against Cloudflare. `docs/DEVICE_TEST.md` lists those cases for a physical device (including the system call log) and what has been checked so far.

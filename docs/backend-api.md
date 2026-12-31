@@ -814,7 +814,7 @@ Of this design:
 - Voicemail, call transfer, conference calls, group-MMS semantics beyond a participant list, and
   RCS are out of scope.
 - The app is a self-managed Telecom app: it is not a calling account in the stock Phone app, not the
-  default Phone app and not the default SMS app. It needs Android 14 or later. See
+  default Phone app and not the default SMS app. It needs Android 17 or later. See
   [`DEVICE_TEST.md`](../android/docs/DEVICE_TEST.md) for what has to be checked on hardware.
 
 ## 8. Provider notes (informative)

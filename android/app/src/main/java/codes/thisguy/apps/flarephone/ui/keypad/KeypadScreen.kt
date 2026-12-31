@@ -18,7 +18,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,7 +45,6 @@ import codes.thisguy.apps.flarephone.data.SessionState
 import codes.thisguy.apps.flarephone.ui.LineUse
 import codes.thisguy.apps.flarephone.ui.common.rememberPhonePicker
 import codes.thisguy.apps.flarephone.ui.lineFor
-import codes.thisguy.apps.flarephone.ui.theme.CallColors
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -100,10 +98,6 @@ fun KeypadScreen(viewModel: KeypadViewModel, onCall: (String) -> Unit) {
             FilledIconButton(
                 onClick = { onCall(state.digits) },
                 enabled = state.canCall,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = CallColors.Answer,
-                    contentColor = CallColors.OnAction,
-                ),
                 modifier = Modifier.size(72.dp),
             ) {
                 Icon(painterResource(R.drawable.ic_call), contentDescription = stringResource(R.string.action_call), modifier = Modifier.size(32.dp))

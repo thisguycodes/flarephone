@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -14,6 +15,8 @@
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Deliberately no SMS permissions: texting is relayed by the backend over REST + FCM. -->
+    <!-- "Nearby devices". core-telecom adds it for video calls and for listing headsets outside a call. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" tools:node="remove" />
 
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.software.telecom" android:required="true" />
@@ -63,7 +66,7 @@
                 <data android:scheme="sms" />
                 <data android:scheme="smsto" />
             </intent-filter>
-            <!-- System call log "call back" (API 36.1+). -->
+            <!-- System call log "call back". -->
             <intent-filter>
                 <action android:name="android.telecom.action.CALL_BACK" />
                 <category android:name="android.intent.category.DEFAULT" />

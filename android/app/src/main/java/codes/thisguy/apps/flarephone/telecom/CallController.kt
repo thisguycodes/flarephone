@@ -30,7 +30,6 @@ internal interface CallHost : CallScreenHost {
 
     /** Starts the foreground call service. False if the system refuses (background start). */
     fun startCallService(): Boolean
-    fun playDtmfTone(digit: Char)
 }
 
 /**
@@ -112,7 +111,6 @@ internal class CallController(
     fun sendDtmf(digits: String) {
         val session = activeSession ?: return
         if (session.state.value.phase != CallPhase.ACTIVE) return
-        digits.lastOrNull()?.let(host::playDtmfTone)
         session.sendDtmf(digits)
     }
 

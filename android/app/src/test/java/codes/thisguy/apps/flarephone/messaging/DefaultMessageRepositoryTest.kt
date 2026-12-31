@@ -1,6 +1,5 @@
 package codes.thisguy.apps.flarephone.messaging
 
-import android.app.Application
 import android.content.Context
 import android.net.Uri
 import androidx.room.Room
@@ -40,10 +39,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class)
 class DefaultMessageRepositoryTest {
     private val context: Context = RuntimeEnvironment.getApplication()
     private val backend = FakeBackend()

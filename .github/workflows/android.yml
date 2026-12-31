@@ -14,10 +14,23 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Pull requests check the debug build; main checks the build that is then published. The parts run
+  # side by side. Everything is checked on the mock flavor; prod differs from it by two small files
+  # and only has to compile.
   app:
-    name: Build, unit tests, lint
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Unit tests, tasks: 'testMock#UnitTest' }
+          - { name: Lint, tasks: 'lintMock#' }
+          - { name: Build, tasks: 'bundleMock# compileProd#Kotlin' }
+    env:
+      TYPE: ${{ github.ref == 'refs/heads/main' && 'internal' || 'debug' }}
+      TASKS: ${{ matrix.tasks }}
     defaults:
       run:
         working-directory: android
@@ -28,16 +41,15 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
-      # Pull requests check the debug build; main checks the build that is then published.
-      - env:
-          TYPE: ${{ github.ref == 'refs/heads/main' && 'internal' || 'debug' }}
-        run: >
-          ./gradlew --console=plain -PtestBuildType=$TYPE -PbuildNumber=${{ github.run_number }}
-          :app:bundleMock${TYPE^} :app:bundleProd${TYPE^}
-          :app:testMock${TYPE^}UnitTest :app:testProd${TYPE^}UnitTest
-          :app:lintMock${TYPE^} :app:lintProd${TYPE^}
+      # The Android system the tests run on, which Robolectric downloads itself.
+      - uses: actions/cache@v6
+        if: matrix.name == 'Unit tests'
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('android/gradle/libs.versions.toml', 'android/app/src/test/resources/robolectric.properties') }}
+      - run: ./gradlew --console=plain -PtestBuildType=$TYPE -PbuildNumber=${{ github.run_number }} ${TASKS//#/${TYPE^}}
       - uses: actions/upload-artifact@v7
-        if: github.ref == 'refs/heads/main'
+        if: matrix.name == 'Build' && github.ref == 'refs/heads/main'
         with:
           name: unsigned
           path: android/app/build/outputs/bundle/mockInternal/app-mock-internal.aab
@@ -45,7 +57,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: reports
+          name: reports ${{ matrix.name }}
           path: android/app/build/reports
 
   contract:

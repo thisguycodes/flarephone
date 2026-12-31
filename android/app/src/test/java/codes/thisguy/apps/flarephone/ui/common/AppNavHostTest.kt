@@ -29,7 +29,7 @@ import org.robolectric.annotation.GraphicsMode
 /** Going back must look the same whatever happened before it, down to the pixel. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36], qualifiers = "w400dp-h800dp-mdpi")
+@Config(qualifiers = "w400dp-h800dp-mdpi")
 class AppNavHostTest {
     @get:Rule(order = -10)
     val activity = object : ExternalResource() {

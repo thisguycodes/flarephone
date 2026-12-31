@@ -27,15 +27,7 @@ microphone while the call screen is on screen, and keeping it after the user lea
 
 ## 0. Devices and logs
 
-The app needs Android 14 (API 34). All versions use the same platform Telecom path.
-
-| Band | Why it matters |
-|---|---|
-| A: Android 17 | The strictest rules for playback in the background. Telecom lets the app open its screen when a headset, watch or car answers. Test this band first |
-| B: Android 14 to 16 | The same code, but an answer from a headset, watch or car cannot open the call screen from the background (row 2.24) |
-| C: API 36.1 and later | System call log through `android.telecom.action.CALL_BACK` (section 9) |
-
-Aim for one Pixel and one Samsung per band. Record the device, Android version, app flavor, and for
+The app needs Android 17. Aim for one Pixel and one Samsung. Record the device, Android version, app flavor, and for
 Bluetooth rows the headset and its profiles (HFP only or LE Audio).
 
 Keep a log of every run: `adb logcat -s FlareCall`. Besides the phases it shows:
@@ -125,13 +117,12 @@ If the service is still refused, record it and check those rows with prod and a 
 | 2.20 | Send a picture | It is delivered; an auto-reply arrives |
 | 2.21 | Text `+12025550104` | Marked failed; retrying replaces the message with a new one, which fails again; there is only one bubble |
 | 2.22 | **During 2.10, after the answer: press Home, wait a minute, then turn the screen off for a minute** | Loopback audio continues both ways |
-| 2.23 | **Android 17: app in the background, phone unlocked, Bluetooth headset connected. Send the adb call, answer with the headset button** | The call screen opens by itself; log: `answered from telecom`, `call screen resumed`, `microphone foreground ok`; audio as in 2.10. Repeat with a watch or car if available |
-| 2.24 | 2.23 on Android 14 to 16 | The call screen may not open. Then the call ends as failed after 5 s; no call is left behind |
-| 2.25 | Headset answer with the phone locked: (a) incoming screen showing, (b) after the power button has turned the screen off during the ring | (a) As 2.12. (b) Android 17: the screen turns on again and the call connects. Record it on the others |
+| 2.23 | **App in the background, phone unlocked, Bluetooth headset connected. Send the adb call, answer with the headset button** | The call screen opens by itself; log: `answered from telecom`, `call screen resumed`, `microphone foreground ok`; audio as in 2.10. Repeat with a watch or car if available |
+| 2.25 | Headset answer with the phone locked: (a) incoming screen showing, (b) after the power button has turned the screen off during the ring | (a) As 2.12. (b) The screen turns on again and the call connects |
 | 2.26 | Dial `+12025550142`, press Home during the ringback | Ringback continues; after the answer loopback audio is heard |
 | 2.27 | Dial and press Home at once, before the call screen shows | The call connects, or ends as failed after 5 s; the log says which |
 | 2.28 | Decline from the notification; let the caller's time run out; answer | Each time the ringing stops at once and does not start again, also not when the notification changes to ongoing |
-| 2.29 | Send the adb call, decline it, send another one straight away; then wait a minute and send one more | Known limit: the second may ring quietly or not at all (Android's notification cooldown, about 10 s). The third rings normally. The sources of `android-17.0.0_r2` exempt an app that posts call notifications; those of `android-15.0.0_r1`, `android-16.0.0_r4` and `android-17.0.0_r1` do not. Record the build |
+| 2.29 | Send the adb call, decline it, send another one straight away; then wait a minute and send one more | Known limit: the second may ring quietly or not at all (Android's notification cooldown, about 10 s). The third rings normally. The sources of `android-17.0.0_r2` exempt an app that posts call notifications; those of `android-17.0.0_r1` do not. Record the build |
 | 2.30 | Phone locked with a PIN. Send the adb call, leave the incoming screen with Back, tap Answer on the notification | Android asks for the PIN; then the call connects. Without the PIN the call keeps ringing until it is missed |
 | 2.31 | Phone locked with a PIN, another app over the lock screen (camera, navigation). Send the adb call: (a) tap Answer on the notification, (b) tap the notification, then Answer on the screen | (a) As 2.30. (b) The call screen opens and answers without the PIN |
 | 2.32 | Press a volume key while it rings, with the app in the background, on the call screen and on the lock screen; then the power key | The volume key silences the ring; the call can still be answered. Known limit: the power key does not silence it |
@@ -242,7 +233,7 @@ communication device.
 | 8.9 | Sign out during a call, and while a call rings | The call ends here and for the caller. After signing in as another user, recents holds no call of the first |
 | 8.10 | Force-stop the app during a call; repeat with the network off for good | The backend ends the call after about 90 s; the line can place calls again |
 
-## 9. System call log (API 36.1 and later)
+## 9. System call log
 
 | # | Steps | Expected |
 |---|---|---|
@@ -289,8 +280,6 @@ No SMS permission is requested and the system SMS app is not involved in any of 
   the AOSP sources, a service that got the microphone while an activity was visible keeps it.
   `adb shell dumpsys activity services codes.thisguy.apps.flarephone` shows the types and the while-in-use
   state of the call service.
-- Android 14 to 16 do not let the app open the call screen when a headset, watch or car answers in the
-  background, so row 2.24 is expected to fail the call. On Android 17 an answer through Telecom worked.
 - Does the microphone track survive a long mute or hold on a real backend (row 6.7)? The WebRTC library
   stops recording when its track is disabled, so the app mutes the recorder instead.
 - Is the ringback audible on Android 17 (rows 2.2 and 2.26)? `adb shell dumpsys audio` lists muted
@@ -300,6 +289,6 @@ No SMS permission is requested and the system SMS app is not involved in any of 
   the app if they were changed by hand.
 - Which component sets the audio mode, and do WebRTC's audio module and Telecom agree on it (rows
   5.1, 5.9)?
-- Do stock Phone apps show the app's entries on API 36.1 and later (row 9.1)?
+- Do stock Phone apps show the app's entries (row 9.1)?
 - Does a call that is refused right after a push reach the backend as declined, or does Android stop
   the process first? Then the caller hears ringback until the backend's timer ends.

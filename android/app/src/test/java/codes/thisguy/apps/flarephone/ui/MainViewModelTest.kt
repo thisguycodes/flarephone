@@ -32,7 +32,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class, shadows = [EmergencyNumberShadow::class])
+@Config(shadows = [EmergencyNumberShadow::class])
 class MainViewModelTest {
     private val app: Application = RuntimeEnvironment.getApplication()
     private val line = Line("l1", "+442079460000", "GB", "Work", LineCapabilities(voice = true, sms = true, mms = false))

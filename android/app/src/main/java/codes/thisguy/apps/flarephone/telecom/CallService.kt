@@ -78,8 +78,6 @@ class CallService : LifecycleService() {
         return true
     }
 
-    fun playDtmf(digit: Char) = tones.playDtmf(digit)
-
     private fun host(session: CallSession) {
         hosted = session
         hostedCount++

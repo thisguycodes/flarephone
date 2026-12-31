@@ -29,14 +29,10 @@ class CallControllerTest {
         var ready = true
         var allowService = true
         var serviceStarts = 0
-        val tones = mutableListOf<Char>()
         override fun isReady() = ready
         override fun startCallService(): Boolean {
             serviceStarts++
             return allowService
-        }
-        override fun playDtmfTone(digit: Char) {
-            tones += digit
         }
     }
     private var ids = 0
@@ -388,7 +384,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun `dtmf plays a local tone only during an active call`() = runTest {
+    fun `dtmf is sent only during an active call`() = runTest {
         val controller = controller()
         controller.onIncomingCallPush(push())
         controller.attach()
@@ -399,7 +395,6 @@ class CallControllerTest {
         runCurrent()
         controller.sendDtmf("7")
         runCurrent()
-        assertEquals(listOf('7'), host.tones)
         assertEquals(1, backend.count("sendDtmf"))
     }
 

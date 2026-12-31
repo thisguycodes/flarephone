@@ -30,7 +30,6 @@ object IntentRouter {
     private const val ACTION_SENDTO = "android.intent.action.SENDTO"
     private val SMS_SCHEMES = setOf("sms", "smsto")
 
-    @SuppressLint("InlinedApi") // Before API 36.1 nothing sends the call-back intent.
     fun parse(intent: Intent): IntentDestination? = parse(
         action = intent.action,
         data = intent.dataString,

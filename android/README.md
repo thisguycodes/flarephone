@@ -17,7 +17,7 @@ anything against a real backend is untested. Results and open rows: [`docs/DEVIC
 - A phone with its own dial pad, call history, incoming and in-call screens (Kotlin, Jetpack
   Compose). Names come from the phone's contacts; numbers are chosen with the system's contact picker.
 - A self-managed Telecom app: calls are arbitrated against SIM calls and other calling apps, and
-  Telecom owns audio routing (earpiece, speaker, wired, Bluetooth). On API 36.1 and later, calls can
+  Telecom owns audio routing (earpiece, speaker, wired, Bluetooth). Calls can
   appear in the system call log.
 - A messenger for the provider number: conversations, SMS, MMS attachments, delivery status, an
   offline send queue.
@@ -48,8 +48,8 @@ anything against a real backend is untested. Results and open rows: [`docs/DEVIC
 ## Build and run
 
 Requirements: JDK 21, Android SDK with platform `android-37.2` (the build uses AGP 9.5.3 with
-built-in Kotlin), and `sdk.dir` in `local.properties` or `ANDROID_HOME` set. minSdk 34
-(Android 14), targetSdk 37 (Android 17).
+built-in Kotlin), and `sdk.dir` in `local.properties` or `ANDROID_HOME` set. The
+app runs on Android 17 (API 37) and later only.
 
 ### Flavors
 
@@ -145,9 +145,10 @@ Two permissions are not part of it:
 npx @redocly/cli lint ../docs/backend-api.yaml
 ```
 
-GitHub Actions runs the same checks for both flavors ([`android.yml`](../.github/workflows/android.yml)):
+GitHub Actions runs the same checks side by side ([`android.yml`](../.github/workflows/android.yml)):
 on pull requests against the debug build, on `main` against the build it then publishes
-(`-PtestBuildType=internal`).
+(`-PtestBuildType=internal`). They use the `mock` flavor; `prod` differs from it by two small files and
+only has to compile.
 
 The unit tests run on the JVM. Telecom, real audio, Bluetooth, FCM wake-up and
 everything involving Cloudflare need a device and a backend; those cases are listed in
@@ -216,9 +217,7 @@ the screen. Nothing is published or answered before it.
 - Answer on the notification: the button opens the call screen, which answers. The intent names the
   call, so a stale one does nothing.
 - Answer on a headset, watch or car: Telecom calls `onAnswer`, and the app opens the call screen from
-  there. Android 17 allows this from the background for that moment. **On Android 14 to 16 it does
-  not**: there the screen must already be showing, as it is on a locked phone. Otherwise the call fails
-  after 5 s.
+  there, which Android allows from the background for that moment.
 
 The screen shows over the lock screen, and its Answer button does not need an unlock. The Answer button
 of the notification does: on a locked phone Android asks for the unlock first, because the button opens
@@ -232,15 +231,11 @@ A volume key silences it, and so does opening the notification shade. Two known 
 - **The power key does not silence the ring.** Android uses it to silence Telecom's own ringer and does
   not tell the app.
 - **Calls within about 10 s of each other may ring quietly or not at all.** This is Android's
-  notification cooldown. Android 17 (`android-17.0.0_r2`) exempts apps that post call notifications;
-  the sources of `android-15.0.0_r1`, `android-16.0.0_r4` and `android-17.0.0_r1` do not. The app does not
-  work around it.
+  notification cooldown. The first Android 17 release (`android-17.0.0_r1`) has it; `android-17.0.0_r2`
+  exempts call notifications. The app does not work around it.
 
 **Ringback** of an outgoing call is played by the app, once it has the microphone state. Android 17
 would mute it before that.
-
-minSdk is 34 because `androidx.core.telecom` uses the platform's `TelecomManager.addCall` from there
-on; older versions take a different path.
 
 What has been checked on a device is listed at the top of
 [`docs/DEVICE_TEST.md`](docs/DEVICE_TEST.md).

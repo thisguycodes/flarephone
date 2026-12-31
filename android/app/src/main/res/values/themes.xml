@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Window chrome only; all in-app styling is Compose Material 3 (ui/theme/Theme.kt). -->
-    <style name="Theme.Flarephone" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@color/window_background</item>
+    <!-- Seen only until the first frame, and by the system bars: the system's light or dark theme in
+         the user's colours. Everything in the app is Compose Material 3 (ui/theme/Theme.kt). -->
+    <style name="Theme.Flarephone" parent="android:Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
     </style>
 </resources>

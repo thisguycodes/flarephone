@@ -18,6 +18,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonColors
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -55,7 +56,6 @@ import codes.thisguy.apps.flarephone.telecom.CallUiState
 import codes.thisguy.apps.flarephone.ui.common.Formatters
 import codes.thisguy.apps.flarephone.ui.common.callerName
 import codes.thisguy.apps.flarephone.ui.keypad.DialPad
-import codes.thisguy.apps.flarephone.ui.theme.CallColors
 import kotlinx.coroutines.delay
 
 class CallActions(
@@ -173,17 +173,23 @@ private fun statusText(call: CallUiState): String = when (call.phase) {
 @Composable
 private fun IncomingControls(actions: CallActions) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-        RoundAction(R.drawable.ic_call_end, R.string.call_decline, CallColors.HangUp, actions.onDecline)
-        RoundAction(R.drawable.ic_call, R.string.call_answer, CallColors.Answer, actions.onAnswer)
+        RoundAction(R.drawable.ic_call_end, R.string.call_decline, hangUpColors(), actions.onDecline)
+        RoundAction(R.drawable.ic_call, R.string.call_answer, IconButtonDefaults.filledIconButtonColors(), actions.onAnswer)
     }
 }
 
 @Composable
-private fun RoundAction(@DrawableRes icon: Int, label: Int, color: Color, onClick: () -> Unit) {
+private fun hangUpColors() = IconButtonDefaults.filledIconButtonColors(
+    containerColor = MaterialTheme.colorScheme.error,
+    contentColor = MaterialTheme.colorScheme.onError,
+)
+
+@Composable
+private fun RoundAction(@DrawableRes icon: Int, label: Int, colors: IconButtonColors, onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         FilledIconButton(
             onClick = onClick,
-            colors = IconButtonDefaults.filledIconButtonColors(containerColor = color, contentColor = CallColors.OnAction),
+            colors = colors,
             modifier = Modifier.size(72.dp),
         ) {
             Icon(painterResource(icon), contentDescription = stringResource(label), modifier = Modifier.size(32.dp))
@@ -241,7 +247,7 @@ private fun InCallControls(call: CallUiState, actions: CallActions) {
     Spacer(Modifier.height(40.dp))
     FilledIconButton(
         onClick = actions.onHangup,
-        colors = IconButtonDefaults.filledIconButtonColors(containerColor = CallColors.HangUp, contentColor = CallColors.OnAction),
+        colors = hangUpColors(),
         modifier = Modifier.size(72.dp),
     ) {
         Icon(painterResource(R.drawable.ic_call_end), contentDescription = stringResource(R.string.call_hang_up), modifier = Modifier.size(32.dp))

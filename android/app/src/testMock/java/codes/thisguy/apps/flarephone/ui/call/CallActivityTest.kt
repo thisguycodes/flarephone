@@ -67,7 +67,7 @@ class PostedShadow : ShadowService() {
 
 /** The call screen and the call service in the whole app, up to where Telecom comes in. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], shadows = [SilentTelecomShadow::class, PostedShadow::class])
+@Config(application = PhoneApplication::class, shadows = [SilentTelecomShadow::class, PostedShadow::class])
 class CallActivityTest {
     private val app = RuntimeEnvironment.getApplication() as PhoneApplication
     private val calls = app.container.callManager

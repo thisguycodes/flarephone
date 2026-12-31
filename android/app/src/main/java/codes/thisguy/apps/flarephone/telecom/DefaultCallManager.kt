@@ -111,10 +111,6 @@ class DefaultCallManager(
         return service?.enterMicrophone() == true
     }
 
-    override fun playDtmfTone(digit: Char) {
-        service?.playDtmf(digit)
-    }
-
     private fun onMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else mainHandler.post(block)
     }

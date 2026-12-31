@@ -1,15 +1,12 @@
 package codes.thisguy.apps.flarephone.data
 
-import android.app.Application
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class)
 class PhoneNumbersTest {
     @Test
     fun `national numbers are read in the country of the line`() {

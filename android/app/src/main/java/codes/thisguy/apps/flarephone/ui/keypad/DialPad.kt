@@ -2,6 +2,8 @@ package codes.thisguy.apps.flarephone.ui.keypad
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,7 +15,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -35,7 +40,7 @@ private val PAD_ROWS = listOf(
     listOf(PadKey('*', ""), PadKey('0', "+"), PadKey('#', "")),
 )
 
-/** 4x3 telephone keypad. [onLongPressZero] is null where `+` makes no sense (in-call DTMF). */
+/** 4x3 telephone keypad with key tones. [onLongPressZero] is null where `+` makes no sense (in-call DTMF). */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DialPad(
@@ -44,6 +49,7 @@ fun DialPad(
     enabled: Boolean = true,
     onLongPressZero: (() -> Unit)? = null,
 ) {
+    val tones = rememberKeyTones()
     Column(modifier.widthIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         PAD_ROWS.forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -55,15 +61,26 @@ fun DialPad(
                     }
                     val longPress = onLongPressZero?.takeIf { pad.key == '0' }
                     val plusLabel = stringResource(R.string.dialpad_plus_hint)
+                    val presses = remember { MutableInteractionSource() }
+                    LaunchedEffect(presses, tones) {
+                        presses.interactions.collect {
+                            when (it) {
+                                is PressInteraction.Press -> tones.start(pad.key)
+                                is PressInteraction.Release, is PressInteraction.Cancel -> tones.stop()
+                            }
+                        }
+                    }
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
                         modifier = Modifier
                             .weight(1f)
                             .aspectRatio(1.5f)
                             .alpha(if (enabled) 1f else 0.38f)
                             .clip(CircleShape)
                             .combinedClickable(
+                                interactionSource = presses,
+                                indication = ripple(),
                                 enabled = enabled,
                                 role = Role.Button,
                                 onLongClickLabel = if (longPress != null) plusLabel else null,
@@ -82,7 +99,7 @@ fun DialPad(
                                     Text(
                                         pad.letters,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     )
                                 }
                             }
