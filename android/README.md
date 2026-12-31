@@ -36,9 +36,9 @@ Requirements: JDK 21, and the Android SDK with platform `android-37.2` (`ANDROID
 | `prodDebug` | `codes.thisguy.apps.flarephone` | a server that implements `../docs/backend-api.yaml` |
 | `mockRelease`, `prodRelease` | `codes.thisguy.apps.flarephone.internal` | as above; the first is what `main` publishes |
 
-After the sign-in the app asks for the microphone, notifications and contacts. Without the first two it
-places no calls, and declines incoming ones with a missed-call notification. Contacts only serve to show
-names.
+After the sign-in the app asks for the microphone and notifications. Without them it places no calls, and
+declines incoming ones with a missed-call notification. Recents and Messages offer to show names from the
+contacts, and ask for that permission only then.
 
 Signing out erases the app's data, as "Clear storage" in the system settings does: the app closes, and the
 permissions have to be given again. The same happens when the backend refuses the token (`401`).

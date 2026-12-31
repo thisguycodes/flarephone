@@ -29,6 +29,7 @@ import codes.thisguy.apps.flarephone.R
 import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.data.CallRecord
 import codes.thisguy.apps.flarephone.data.PhoneNumbers
+import codes.thisguy.apps.flarephone.ui.common.ContactNamesPrompt
 import codes.thisguy.apps.flarephone.ui.common.Formatters
 import codes.thisguy.apps.flarephone.ui.common.appViewModel
 import codes.thisguy.apps.flarephone.ui.common.callerName
@@ -53,6 +54,7 @@ fun RecentsScreen(
                     modifier = Modifier.align(Alignment.Center),
                 )
                 else -> LazyColumn(Modifier.fillMaxSize()) {
+                    item { ContactNamesPrompt() }
                     items(list, key = { it.record.callId }) { (record, name) ->
                         CallRow(record, name, onCall = { onCall(record.remoteNumber) }, onMessage = { onMessage(record.remoteNumber) })
                     }

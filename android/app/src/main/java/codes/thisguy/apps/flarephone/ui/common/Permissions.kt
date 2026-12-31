@@ -30,7 +30,6 @@ fun RequestPermissions() {
                 Manifest.permission.RECORD_AUDIO,
                 Manifest.permission.POST_NOTIFICATIONS,
                 // Only to show names instead of numbers.
-                Manifest.permission.READ_CONTACTS,
             ),
         )
     }

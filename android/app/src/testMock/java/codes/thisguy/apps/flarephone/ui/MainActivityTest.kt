@@ -39,7 +39,7 @@ class MainActivityTest {
         shadowOf(Looper.getMainLooper()).idle()
         val asked = shadowOf(activity.get()).lastRequestedPermission
         assertEquals(
-            listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_CONTACTS),
+            listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS),
             asked.requestedPermissions.toList(),
         )
 

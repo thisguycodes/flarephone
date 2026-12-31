@@ -50,11 +50,11 @@ Result legend: P pass, F fail (link an issue), N/A.
 
 | # | Steps | Expected |
 |---|---|---|
-| 1.1 | Fresh install, sign in | One system prompt after the other: microphone, notifications, contacts. No SMS or phone permission |
+| 1.1 | Fresh install, sign in | One system prompt after the other: microphone, notifications. No contacts, SMS or phone permission |
 | 1.2 | Refuse the microphone or notifications, then place a call from the dial pad, recents and a conversation | No call; a message with a button that opens the app's page in the system settings. Allowed there, the call works |
 | 1.3 | As 1.2, then send the adb call of section 2 | No ringing. The call is declined; one missed-call notification (none is visible while notifications are off) and a missed entry in recents |
 | 1.4 | Open the app again after refusing once, then after refusing twice | Asked again; then not any more |
-| 1.5 | Contacts allowed, then refused | Names replace numbers in recents, conversations, calls and notifications; refused, numbers are shown and everything else works |
+| 1.5 | "Allow" in the line above the list in Recents, then the same in Messages after a fresh install; allow it once, refuse it once | The line goes in both lists after either answer. Names replace numbers in recents, conversations, calls and notifications; refused, numbers are shown and everything else works |
 | 1.6 | Default apps settings; calling accounts of the stock Phone app | Flarephone is not offered as Phone app or SMS app, and is not listed as a calling account |
 | 1.7 | Turn off full-screen notifications for the app in the system settings, lock the phone, send the adb call of section 2 | The call rings as a notification with Answer and Decline; Answer works after unlocking. Outgoing calls are not affected |
 | 1.8 | Contact button on the dial pad and in the new-message dialog, without the contacts permission | The system's contact picker opens; the chosen number is filled in |

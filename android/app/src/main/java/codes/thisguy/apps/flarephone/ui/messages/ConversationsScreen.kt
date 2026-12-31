@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import codes.thisguy.apps.flarephone.R
 import codes.thisguy.apps.flarephone.data.ConversationItem
+import codes.thisguy.apps.flarephone.ui.common.ContactNamesPrompt
 import codes.thisguy.apps.flarephone.ui.common.Formatters
 import codes.thisguy.apps.flarephone.ui.common.appViewModel
 import codes.thisguy.apps.flarephone.ui.common.rememberPhonePicker
@@ -77,6 +78,7 @@ fun ConversationsScreen(
                     modifier = Modifier.align(Alignment.Center),
                 )
                 else -> LazyColumn(Modifier.fillMaxSize()) {
+                    item { ContactNamesPrompt() }
                     items(list, key = { it.item.id }) { row ->
                         ConversationListItem(row.title, row.item, onClick = { onOpen(row.item.id) })
                     }
