@@ -29,7 +29,8 @@ Private apps can never become public. A public release would use the main id,
    again; it keeps what exists.
 
 2. **First bundle.** Run the _Android_ workflow on `main` (Actions > Android > Run workflow) and
-   download its `flarephone-<number>` artifact. Unzip it.
+   download its `flarephone-<number>` artifact. Unzip it. The run itself fails at its last step, because
+   the app is not in Google Play yet.
 
 3. **First upload.** In the [Admin console](https://admin.google.com): Apps > Web and mobile apps > Add
    app > Add private Android app > Create. Title `Flarephone`, upload the `.aab`, accept Play App Signing.
@@ -39,10 +40,6 @@ Private apps can never become public. A public release would use the main id,
    Console. Users and permissions > Invite new user: the service account the script printed. Under App
    permissions add Flarephone with the permission to release to production.
 
-5. **Switch it on.**
-
-   ```sh
-   gh variable set PLAY_PUBLISH -R thisguycodes/flarephone --body true
-   ```
+From then on every push to `main` publishes. Until then the publish job fails, on purpose.
 
 The build number is the workflow's run number, so versions always go up.

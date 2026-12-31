@@ -51,7 +51,7 @@ jobs:
   publish:
     name: Publish to the Workspace
     needs: [app, contract]
-    if: github.ref == 'refs/heads/main' && vars.PLAY_SERVICE_ACCOUNT != ''
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -71,6 +71,8 @@ jobs:
           UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.UPLOAD_KEYSTORE_PASSWORD }}
           UPLOAD_KEYSTORE_FILE: ${{ runner.temp }}/upload.p12
         run: |
+          : "${UPLOAD_KEYSTORE:?secret is not set, see android/docs/PUBLISHING.md}"
+          : "${UPLOAD_KEYSTORE_PASSWORD:?secret is not set, see android/docs/PUBLISHING.md}"
           base64 -d <<< "$UPLOAD_KEYSTORE" > "$UPLOAD_KEYSTORE_FILE"
           ./gradlew --console=plain :app:bundleMockInternal -PbuildNumber=${{ github.run_number }}
       - uses: actions/upload-artifact@v7
@@ -78,15 +80,13 @@ jobs:
           name: flarephone-${{ github.run_number }}
           path: android/app/build/outputs/bundle/mockInternal/*.aab
           if-no-files-found: error
-      # Google Play accepts uploads from here only once the app exists there.
-      - if: vars.PLAY_PUBLISH == 'true'
-        id: auth
+      - id: auth
         uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: ${{ vars.PLAY_IDENTITY_PROVIDER }}
           service_account: ${{ vars.PLAY_SERVICE_ACCOUNT }}
-      - if: vars.PLAY_PUBLISH == 'true'
-        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+      # Fails until the app exists in Google Play; the bundle for that first upload is kept above.
+      - uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
         with:
           serviceAccountJson: ${{ steps.auth.outputs.credentials_file_path }}
           packageName: codes.thisguy.apps.flarephone.internal
