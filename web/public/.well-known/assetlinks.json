@@ -1,10 +1,16 @@
 [
   {
-    "relation": ["delegate_permission/common.handle_all_urls"],
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
     "target": {
       "namespace": "android_app",
       "package_name": "codes.thisguy.apps.flarephone.internal",
-      "sha256_cert_fingerprints": ["E0:A9:BD:E5:51:78:9C:FA:9F:94:5D:60:94:2A:B3:A9:DA:A7:31:EC:06:6F:15:59:A2:B9:95:E3:EB:53:C7:87"]
+      "sha256_cert_fingerprints": [
+        "E0:A9:BD:E5:51:78:9C:FA:9F:94:5D:60:94:2A:B3:A9:DA:A7:31:EC:06:6F:15:59:A2:B9:95:E3:EB:53:C7:87",
+        "BB:A2:87:C2:B8:F3:58:E2:7D:A8:58:7F:71:03:14:07:76:1F:CF:85:30:FB:5F:12:77:60:C7:17:99:86:CD:F5",
+        "93:53:13:C8:0C:D3:37:8D:66:41:0E:55:ED:40:08:38:07:54:90:CD:F4:AD:D1:1F:5A:4C:88:FE:8D:BE:5D:C1"
+      ]
     }
   }
 ]
