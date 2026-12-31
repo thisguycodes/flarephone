@@ -52,6 +52,9 @@ android {
         // and leaves the main one free. GitHub Actions signs it.
         release {
             applicationIdSuffix = ".internal"
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
     compileOptions {
