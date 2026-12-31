@@ -28,7 +28,9 @@ import codes.thisguy.apps.flarephone.backend.SdpOffer
 import codes.thisguy.apps.flarephone.backend.SealedFile
 import codes.thisguy.apps.flarephone.backend.SendMessageRequest
 import codes.thisguy.apps.flarephone.data.CallDao
+import codes.thisguy.apps.flarephone.data.CallEnd
 import codes.thisguy.apps.flarephone.data.CallRecord
+import codes.thisguy.apps.flarephone.data.CallStart
 import codes.thisguy.apps.flarephone.media.MediaEngine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
@@ -204,19 +206,35 @@ class FakeCallHost : CallHost {
 }
 
 class FakeCallDao : CallDao {
-    val records = mutableListOf<CallRecord>()
-    override fun observeAll(): Flow<List<CallRecord>> = error("unused")
-    override suspend fun byTelecomId(telecomId: String): CallRecord? = error("unused")
-    override suspend fun all(): List<CallRecord> = records
-    override suspend fun byIds(ids: List<String>) = records.filter { it.callId in ids }
-    override suspend fun upsert(call: CallRecord) = error("unused")
-    override suspend fun insertIfNew(call: CallRecord): Long {
-        if (records.any { it.callId == call.callId }) return -1
-        records += call
-        return records.size.toLong()
+    private val starts = mutableMapOf<String, CallStart>()
+    private val ends = mutableMapOf<String, CallEnd>()
+
+    /** All that have begun, and those that are over. */
+    val started get() = starts.values.map { start ->
+        val end = ends[start.callId]
+        with(start) {
+            CallRecord(callId, telecomId, lineId, direction, remoteNumber, startedAt, end?.answeredAt, end?.endedAt, end?.endReason)
+        }
     }
-    override suspend fun setTelecomId(callId: String, telecomId: String?) {
-        records.replaceAll { if (it.callId == callId) it.copy(telecomId = telecomId) else it }
+    val records get() = started.filter { it.callId in ends }
+
+    override fun observeAll(): Flow<List<CallRecord>> = error("unused")
+    override suspend fun all(): List<CallRecord> = error("unused")
+    override suspend fun byTelecomId(telecomId: String): CallStart? = error("unused")
+    override suspend fun byId(callId: String) = started.find { it.callId == callId }
+    override suspend fun hasEnded(callId: String) = callId in ends
+    override suspend fun upsertStart(start: CallStart) {
+        starts[start.callId] = start
+    }
+    override suspend fun insertStart(start: CallStart) {
+        starts.putIfAbsent(start.callId, start)
+    }
+    override suspend fun setTelecomId(callId: String, telecomId: String) {
+        starts.computeIfPresent(callId) { _, start -> start.copy(telecomId = telecomId) }
+    }
+    override suspend fun insertEnd(end: CallEnd): Long = if (ends.putIfAbsent(end.callId, end) == null) 1 else -1
+    override suspend fun updateEnd(end: CallEnd) {
+        ends[end.callId] = end
     }
 }
 

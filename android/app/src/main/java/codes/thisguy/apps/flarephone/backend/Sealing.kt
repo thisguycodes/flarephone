@@ -18,7 +18,6 @@ import kotlinx.serialization.Serializable
 object Sealing {
     // The purpose is part of the encryption, so that one kind cannot be passed off as another.
     const val ENTRY = "flarephone/entry/1"
-    const val CALL = "flarephone/call/1"
     const val FILE = "flarephone/file/1"
 
     /** Ties a file to its place, so that files cannot be swapped. */

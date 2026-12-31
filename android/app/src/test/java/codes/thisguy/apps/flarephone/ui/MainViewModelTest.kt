@@ -144,6 +144,16 @@ class MainViewModelTest {
     }
 
     @Test
+    fun `short codes get texts, but no calls`() = runTest {
+        val viewModel = viewModel()
+        viewModel.placeCall("72345")
+        assertEquals(MainEvent.Notice(R.string.error_invalid_number), viewModel.events.first())
+        assertNull(placed)
+        viewModel.openThread(listOf("72345"))
+        assertEquals(MainEvent.OpenThread("l1:72345", null), viewModel.events.first())
+    }
+
+    @Test
     fun `a thread is opened with the numbers in wire form`() = runTest {
         val viewModel = viewModel()
         viewModel.openThread(listOf("020 7946 0958", "+442079460958", "+442079460018"), "hi")

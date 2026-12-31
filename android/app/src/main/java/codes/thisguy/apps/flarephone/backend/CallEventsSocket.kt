@@ -3,9 +3,11 @@ package codes.thisguy.apps.flarephone.backend
 import java.io.IOException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
 import kotlinx.serialization.SerializationException
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
@@ -21,7 +23,11 @@ import okhttp3.WebSocketListener
  *
  * [client] must carry the auth interceptor, which also applies to the upgrade request.
  */
-internal class CallEventsSocket(private val client: OkHttpClient, private val baseUrl: HttpUrl) {
+internal class CallEventsSocket(
+    private val client: OkHttpClient,
+    private val baseUrl: HttpUrl,
+    private val pingEveryMs: Long = 20_000,
+) {
 
     fun events(callId: String): Flow<CallEvent> = callbackFlow {
         val url = baseUrl.newBuilder()
@@ -34,7 +40,7 @@ internal class CallEventsSocket(private val client: OkHttpClient, private val ba
                 val event = try {
                     BackendJson.decodeFromString(CallEvent.serializer(), text)
                 } catch (e: SerializationException) {
-                    return // an event type this build does not know
+                    return // the answer to a ping, or an event type this build does not know
                 }
                 trySend(event)
                 if (event is CallEvent.State && event.state == CallState.ENDED) {
@@ -64,6 +70,13 @@ internal class CallEventsSocket(private val client: OkHttpClient, private val ba
             }
         }
         val socket = client.newWebSocket(Request.Builder().url(url).build(), listener)
+        // The backend's sign that this phone still has the call. It does not see OkHttp's own pings.
+        launch {
+            while (true) {
+                delay(pingEveryMs)
+                socket.send("ping")
+            }
+        }
         awaitClose { socket.cancel() }
     }.buffer(Channel.UNLIMITED)
 

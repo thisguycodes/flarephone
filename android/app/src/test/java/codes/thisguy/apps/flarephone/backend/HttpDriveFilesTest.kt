@@ -66,8 +66,8 @@ class HttpDriveFilesTest {
     fun `a new file is created in the folder, a known one replaced`() = runBlocking {
         for (id in listOf(null, "id1")) {
             reply(headers = arrayOf("Location" to server.url("/session?upload_id=7").toString()))
-            reply("{}")
-            drive.write(id, "a", "m", "content".toByteArray())
+            reply("""{"kind":"drive#file","id":"id1","name":"a"}""")
+            assertEquals("id1", drive.write(id, "a", "m", "content".toByteArray()))
 
             val start = take()
             val metadata = start.body?.utf8()
@@ -83,6 +83,13 @@ class HttpDriveFilesTest {
             assertEquals("content", upload.body?.utf8())
             assertNull(upload.headers["Authorization"])
         }
+    }
+
+    @Test
+    fun `a file is deleted`() = runBlocking {
+        reply(code = 204)
+        drive.delete("id1")
+        assertEquals("DELETE /drive/v3/files/id1", take().run { "$method $target" })
     }
 
     @Test
@@ -110,5 +117,7 @@ class HttpDriveFilesTest {
         reply(headers = arrayOf("Location" to server.url("/session").toString()))
         reply(code = 500)
         assertThrows(IOException::class.java) { runBlocking { drive.write(null, "a", "m", ByteArray(1)) } }
+        reply(code = 404)
+        assertThrows(IOException::class.java) { runBlocking { drive.delete("id1") } }
     }
 }

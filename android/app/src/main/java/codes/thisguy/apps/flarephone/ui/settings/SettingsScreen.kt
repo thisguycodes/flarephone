@@ -1,5 +1,6 @@
 package codes.thisguy.apps.flarephone.ui.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,7 +41,7 @@ import codes.thisguy.apps.flarephone.ui.common.signOutViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(onReceiveKey: () -> Unit, onSendKey: () -> Unit) {
     val container = LocalContext.current.appContainer
     val session by container.session.state.collectAsStateWithLifecycle()
     val call by container.callManager.call.collectAsStateWithLifecycle(null)
@@ -79,6 +80,18 @@ fun SettingsScreen() {
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
+
+            SectionHeader(R.string.settings_backup)
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.receive_key)) },
+                supportingContent = { Text(stringResource(R.string.settings_receive_key)) },
+                modifier = Modifier.clickable(role = Role.Button, onClick = onReceiveKey),
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.send_key)) },
+                supportingContent = { Text(stringResource(R.string.settings_send_key)) },
+                modifier = Modifier.clickable(role = Role.Button, onClick = onSendKey),
+            )
 
             if (DevTools.available) {
                 SectionHeader(R.string.settings_developer)

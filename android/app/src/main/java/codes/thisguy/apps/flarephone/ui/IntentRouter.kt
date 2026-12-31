@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.telecom.TelecomManager
 import codes.thisguy.apps.flarephone.AppIntents
+import codes.thisguy.apps.flarephone.data.PairingCode
 import codes.thisguy.apps.flarephone.data.PhoneNumbers
 
 /** Where an intent delivered to [MainActivity] should take the user. */
@@ -22,6 +23,12 @@ sealed interface IntentDestination : java.io.Serializable {
     }
     data class Conversation(val conversationId: String) : IntentDestination
     data object Recents : IntentDestination
+    /** The code for the backup key of another phone. */
+    data object GetKey : IntentDestination
+    /** The [link] in the code of another phone, scanned in some other app. Never log it. */
+    data class SendKey(val link: String) : IntentDestination {
+        override fun toString() = "SendKey"
+    }
 }
 
 object IntentRouter {
@@ -54,6 +61,7 @@ object IntentRouter {
                 conversationId?.takeIf { it.isNotBlank() }?.let(IntentDestination::Conversation)
             TelecomManager.ACTION_CALL_BACK -> telecomId?.let(IntentDestination::CallBack) ?: IntentDestination.Dial("")
             AppIntents.ACTION_OPEN_RECENTS -> IntentDestination.Recents
+            AppIntents.ACTION_GET_KEY -> IntentDestination.GetKey
             Intent.ACTION_DIAL -> when (scheme) {
                 null, "" -> IntentDestination.Dial("")
                 "tel" -> IntentDestination.Dial(telNumber(rest))
@@ -62,6 +70,7 @@ object IntentRouter {
             Intent.ACTION_VIEW, Intent.ACTION_SENDTO -> when (scheme) {
                 "tel" -> if (action == Intent.ACTION_VIEW) IntentDestination.Dial(telNumber(rest)) else null
                 in SMS_SCHEMES -> compose(rest, bodyExtra)
+                "https" -> if (action == Intent.ACTION_VIEW && data.substringBefore('#') + "#" == PairingCode.ADDRESS) IntentDestination.SendKey(data) else null
                 else -> null
             }
             else -> null

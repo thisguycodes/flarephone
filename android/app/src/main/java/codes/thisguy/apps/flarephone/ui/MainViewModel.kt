@@ -60,7 +60,9 @@ class MainViewModel(
             return
         }
         val line = line() ?: return notify(R.string.error_no_line)
-        val target = PhoneNumbers.dialable(number, line.countryIso) ?: return notify(R.string.error_invalid_number)
+        // Unlike texts, calls do not go to short codes.
+        val target = PhoneNumbers.dialable(number, line.countryIso)?.takeIf { it.startsWith('+') }
+            ?: return notify(R.string.error_invalid_number)
         viewModelScope.launch {
             callManager.placeCall(line.id, target, contactNames.nameFor(target))
             _events.send(MainEvent.ShowCall)

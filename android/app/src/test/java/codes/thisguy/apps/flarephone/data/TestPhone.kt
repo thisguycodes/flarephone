@@ -3,23 +3,19 @@ package codes.thisguy.apps.flarephone.data
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.room.Room
-import codes.thisguy.apps.flarephone.backend.BackendJson
-import codes.thisguy.apps.flarephone.backend.CallAlert
 import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.CallEndReason
-import codes.thisguy.apps.flarephone.backend.CallInfo
 import codes.thisguy.apps.flarephone.backend.Identity
 import codes.thisguy.apps.flarephone.backend.MediaRef
 import codes.thisguy.apps.flarephone.backend.Message
 import codes.thisguy.apps.flarephone.backend.MessageDirection
 import codes.thisguy.apps.flarephone.backend.MessageStatus
 import codes.thisguy.apps.flarephone.backend.QueueEntry
-import codes.thisguy.apps.flarephone.backend.Sealing
+import codes.thisguy.apps.flarephone.backend.QueueItem
 import codes.thisguy.apps.flarephone.backend.SendMessageRequest
 import codes.thisguy.apps.flarephone.backend.TokenRenewal
 import codes.thisguy.apps.flarephone.push.PushHandler
 import java.io.File
-import java.util.Base64
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
@@ -50,12 +46,15 @@ class TestPhone(
     val session = FakeSession()
     var syncRequests = 0
     var upToDates = 0
-    var unreadableCalls = 0
-    val rung = mutableListOf<Pair<CallAlert, String?>>()
+    val rung = mutableListOf<Pair<QueueItem.CallStarted, String?>>()
     private var now = 5_000_000L
 
     /** Of the backup. */
     var time = 1_000L
+
+    /** Since the phone was started. */
+    var uptime = 0L
+    var restoreRequests = 0
 
     private val onUpToDate = {
         upToDates++
@@ -68,11 +67,12 @@ class TestPhone(
     )
     private val pushes = PushHandler(
         session, identity, db, queue, names, ring = { call, name -> rung += call to name },
-        onUpToDate, requestSync = { syncRequests++ }, reportUnreadableCall = { unreadableCalls++ },
+        onUpToDate, requestSync = { syncRequests++ },
     )
 
     val backup = Backup(context, db, identity, backend, keys, drive, clock = { time })
     val restore = Restore(context, db, identity, backend, keys, drive, backup, notifications, requestSync = { syncRequests++ })
+    val keyTransfer = KeyTransfer(db, identity, keys, drive, restore, requestRestore = { restoreRequests++ }, clock = { uptime })
 
     init {
         runBlocking { db.stateDao().save(AppState("1", "thisguy@example.com", "ThisGuy", restored = restored, lastBackup = 0)) }
@@ -90,16 +90,6 @@ class TestPhone(
     )
 
     suspend fun push(data: Map<String, String>) = pushes.handle(data)
-
-    suspend fun pushCall(call: CallAlert, publicKey: String = identity.publicKey) {
-        val sealed = Sealing.seal(publicKey, BackendJson.encodeToString(call).toByteArray(), Sealing.CALL)
-        push(
-            mapOf(
-                "deviceId" to identity.deviceId, "keyId" to Sealing.keyId(publicKey),
-                "call" to Base64.getEncoder().encodeToString(sealed),
-            ),
-        )
-    }
 
     suspend fun thread(id: String = THREAD) = messages.messages(id).first()
 
@@ -120,7 +110,9 @@ fun sent(id: String, request: SendMessageRequest, files: Int) = Message(
     List(files) { MediaRef("image/jpeg") }, MessageStatus.SENT, FakeBackend.SENT_AT, request.attempt,
 )
 
-fun missedCall(id: String) = CallInfo(
-    id, CallDirection.INBOUND, "line1", from = REMOTE, to = FakeBackend.OWN_NUMBER,
-    endReason = CallEndReason.CALLER_CANCELLED, startedAt = 100, endedAt = 120,
-)
+fun started(id: String, direction: CallDirection = CallDirection.INBOUND) =
+    QueueItem.CallStarted(id, "line1", direction, REMOTE, startedAt = 100)
+
+/** Missed, if it was an inbound one. */
+fun ended(id: String, reason: CallEndReason = CallEndReason.CALLER_CANCELLED, answeredAt: Long? = null) =
+    QueueItem.CallEnded(id, reason, answeredAt, endedAt = 120)

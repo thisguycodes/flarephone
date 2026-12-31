@@ -38,17 +38,28 @@ class FolderDrive(private val folder: File, private val seed: suspend (DriveFile
 
     override suspend fun list(): List<DriveFile> {
         if (folder.mkdirs()) seed(this)
-        return folder.listFiles().orEmpty().filter { it.isFile }.map {
-            DriveFile.of(it.name, it.name, Instant.ofEpochMilli(it.lastModified()).toString(), File(macs, it.name).readText())
+        return synchronized(this) {
+            folder.listFiles().orEmpty().filter { it.isFile }.map {
+                DriveFile.of(it.name, it.name, Instant.ofEpochMilli(it.lastModified()).toString(), File(macs, it.name).readText())
+            }
         }
     }
 
-    override suspend fun read(id: String): ByteArray =
+    override suspend fun read(id: String): ByteArray = synchronized(this) {
         File(folder, id).takeIf { it.isFile }?.readBytes() ?: throw IOException("no such file")
+    }
 
-    override suspend fun write(id: String?, name: String, mac: String, content: ByteArray) {
+    override suspend fun write(id: String?, name: String, mac: String, content: ByteArray): String = synchronized(this) {
         macs.mkdirs()
         File(macs, name).writeText(mac)
         File(folder, name).writeBytes(content)
+        name
+    }
+
+    override suspend fun delete(id: String) {
+        synchronized(this) {
+            File(folder, id).delete()
+            File(macs, id).delete()
+        }
     }
 }

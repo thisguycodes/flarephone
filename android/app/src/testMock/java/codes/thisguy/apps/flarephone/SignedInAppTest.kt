@@ -1,6 +1,8 @@
 package codes.thisguy.apps.flarephone
 
+import android.Manifest
 import android.app.NotificationManager
+import android.os.Looper
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
@@ -10,6 +12,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
+import codes.thisguy.apps.flarephone.backend.CallEndReason
+import codes.thisguy.apps.flarephone.backend.FakeBackendApi
 import codes.thisguy.apps.flarephone.backend.GoogleAccount
 import codes.thisguy.apps.flarephone.backend.MessageStatus
 import codes.thisguy.apps.flarephone.backend.QueueRequest
@@ -19,6 +23,7 @@ import codes.thisguy.apps.flarephone.data.Backup
 import codes.thisguy.apps.flarephone.data.SessionState
 import codes.thisguy.apps.flarephone.data.messageFile
 import codes.thisguy.apps.flarephone.push.installInertWorkManager
+import codes.thisguy.apps.flarephone.telecom.CallPhase
 import codes.thisguy.apps.flarephone.ui.MainActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -32,6 +37,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** The whole app against the mock backend, with real encryption. */
@@ -82,6 +88,34 @@ class SignedInAppTest {
         // Nothing is left at the backend once it is in the backup.
         assertEquals(Backup.Result.COMPLETE, container.backup.run())
         assertTrue(container.backend.readQueue(QueueRequest(0, container.identity.publicKey)).entries.size <= 1)
+    }
+
+    @Test
+    fun `a call rings, one meanwhile is missed, and both are in the history`() = runBlocking {
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+        val backend = container.backend as FakeBackendApi
+        val calls = container.callManager
+        suspend fun await(what: suspend () -> Boolean) = withTimeout(5_000) {
+            while (!what()) {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(10)
+            }
+        }
+        val first = backend.simulateIncomingCall("+12025550123")
+        await { calls.active?.state?.value?.phase == CallPhase.RINGING }
+        await { container.calls.byId(first) != null }
+
+        val second = backend.simulateIncomingCall("+12025550142")
+        assertTrue(container.sync.run())
+        assertEquals(first, calls.active!!.state.value.callId)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        await { manager.activeNotifications.any { it.tag == second } }
+
+        calls.active!!.hangup()
+        await { container.calls.hasEnded(first) }
+        assertEquals(CallEndReason.DECLINED, container.calls.byId(first)?.endReason)
+        assertEquals("+12025550142" to true, container.calls.byId(second)!!.let { it.remoteNumber to it.missed })
+        assertTrue(manager.activeNotifications.none { it.tag == first })
     }
 
     @OptIn(ExperimentalTestApi::class)

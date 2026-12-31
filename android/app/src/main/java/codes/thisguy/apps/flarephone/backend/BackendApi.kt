@@ -3,9 +3,8 @@ package codes.thisguy.apps.flarephone.backend
 import kotlinx.coroutines.flow.Flow
 
 /**
- * The complete app-facing backend contract (docs/backend-api.yaml). The server is not part of
- * this repository. Implementations: `RetrofitBackendApi` (prod flavor) and `FakeBackendApi`
- * (mock flavor). Every suspend function throws [BackendException] on failure.
+ * The complete app-facing backend contract (docs/backend-api.yaml). Implementations:
+ * `RetrofitBackendApi` (prod flavor) and `FakeBackendApi` (mock flavor). Every suspend function throws [BackendException] on failure.
  *
  * The app chooses the ids of the calls and messages it creates, so repeating a request is safe.
  */

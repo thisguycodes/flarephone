@@ -36,9 +36,10 @@ class FakeBackendApi(
     /** What a new event stream starts with: the current state, and the offer nobody has answered yet. */
     private data class Live(val state: CallEvent.State, val offer: CallEvent.MediaOffer? = null)
 
-    private class FakeCall(var info: CallInfo, state: CallState) {
-        val live = MutableStateFlow(Live(CallEvent.State(state, info.endReason)))
+    private class FakeCall(val started: QueueItem.CallStarted, state: CallState) {
+        val live = MutableStateFlow(Live(CallEvent.State(state)))
         val state: CallState get() = live.value.state.state
+        var answeredAt: Long? = null
         var peer: LoopbackRemotePeer? = null
         /** The answers given and received, for repeated requests. */
         var publishAnswer: SdpAnswer? = null
@@ -89,9 +90,9 @@ class FakeBackendApi(
             calls[callId]?.let { return@synchronized it }
             if (callId in hungUpIds) throw callGone()
             val line = lineOrThrow(request.lineId)
-            if (request.to.isBlank()) throw invalid("missing destination")
+            if (!request.to.startsWith('+')) throw invalid("not an E.164 number")
             if (activeCallLocked() != null) throw BackendException(409, BackendException.LINE_BUSY, "another call is in progress")
-            val call = newCallLocked(callId, CallDirection.OUTBOUND, line, from = line.number, to = request.to, CallState.DIALING)
+            val call = newCallLocked(callId, CallDirection.OUTBOUND, line, request.to, CallState.DIALING)
             call.script = scope.launch {
                 when (request.to) {
                     NUMBER_BUSY -> {
@@ -131,7 +132,7 @@ class FakeBackendApi(
 
     private suspend fun publish(call: FakeCall, sdpOffer: String): SdpAnswer {
         call.publishAnswer?.let { return it }
-        val peer = peerOrThrow(call.info.callId)
+        val peer = peerOrThrow(call.started.callId)
         return SdpAnswer(negotiate { peer.answerPublishOffer(sdpOffer) }).also { call.publishAnswer = it }
     }
 
@@ -150,7 +151,6 @@ class FakeBackendApi(
     override suspend fun hangupCall(callId: String, request: HangupRequest) {
         delay(LATENCY_MS)
         val call = synchronized(lock) { calls[callId].also { if (it == null) hungUpIds += callId } } ?: return
-        val info = call.info
         val reason = when (request.reason) {
             HangupReason.DECLINED -> CallEndReason.DECLINED
             HangupReason.BUSY -> CallEndReason.BUSY
@@ -158,7 +158,7 @@ class FakeBackendApi(
             // An inbound call that is still pending cannot be hung up, only rejected.
             null -> if (call.state == CallState.RINGING) CallEndReason.DECLINED else CallEndReason.LOCAL_HANGUP
         }
-        if (end(call, reason) && info.direction == CallDirection.OUTBOUND && info.to == NUMBER_CALLS_BACK) {
+        if (end(call, reason) && call.started.direction == CallDirection.OUTBOUND && call.started.remoteNumber == NUMBER_CALLS_BACK) {
             scope.launch {
                 delay(CALL_BACK_MS)
                 simulateIncomingCall(NUMBER_CALLS_BACK)
@@ -185,40 +185,36 @@ class FakeBackendApi(
     }
 
     /**
-     * Rings the first line from [from]. Pushes a [CallAlert] and ends the call with
-     * `timeout` after [RING_MS] if nobody answers. While another call is up, the caller gets busy and
-     * the app learns of the missed call only from the queue.
+     * Rings the first line from [from] and ends the call with `timeout` after [RING_MS] if nobody answers.
+     * While another call is up, the caller gets busy and the app learns of the missed call only from the queue.
      */
     fun simulateIncomingCall(from: String = "+12025550123"): String {
         val line = LINES.first()
         return synchronized(lock) {
             if (activeCallLocked() != null) {
-                val missed = newCallLocked(newId(), CallDirection.INBOUND, line, from, line.number, CallState.ENDED)
-                missed.info = missed.info.copy(endReason = CallEndReason.BUSY, endedAt = missed.info.startedAt)
-                endedLocked(missed)
-                return@synchronized missed.info.callId
+                val missed = newCallLocked(newId(), CallDirection.INBOUND, line, from, CallState.RINGING, pushed = false)
+                end(missed, CallEndReason.BUSY)
+                return@synchronized missed.started.callId
             }
-            val call = newCallLocked(newId(), CallDirection.INBOUND, line, from, line.number, CallState.RINGING)
-            val info = call.info
-            queues.ring(info.callId, info.lineId, info.from)
+            val call = newCallLocked(newId(), CallDirection.INBOUND, line, from, CallState.RINGING)
             call.script = scope.launch {
                 delay(RING_MS)
                 end(call, CallEndReason.TIMEOUT)
             }
-            info.callId
+            call.started.callId
         }
     }
 
     private suspend fun connect(call: FakeCall) {
         val connected = synchronized(lock) {
             if (call.state == CallState.ENDED) return@synchronized false
-            call.info = call.info.copy(answeredAt = System.currentTimeMillis())
+            call.answeredAt = System.currentTimeMillis()
             call.enter(CallState.CONNECTED)
             true
         }
         if (!connected) return
         try {
-            val offer = peerOrThrow(call.info.callId).createSubscribeOffer()
+            val offer = peerOrThrow(call.started.callId).createSubscribeOffer()
             synchronized(lock) { call.live.value = call.live.value.copy(offer = CallEvent.MediaOffer(offer)) }
         } catch (e: CancellationException) {
             throw e
@@ -231,9 +227,8 @@ class FakeBackendApi(
     private fun end(call: FakeCall, reason: CallEndReason): Boolean {
         val peer = synchronized(lock) {
             if (call.state == CallState.ENDED) return false
-            call.info = call.info.copy(endReason = reason, endedAt = System.currentTimeMillis())
             call.live.value = Live(CallEvent.State(CallState.ENDED, reason))
-            endedLocked(call)
+            queues.put(QueueItem.CallEnded(call.started.callId, reason, call.answeredAt, endedAt = System.currentTimeMillis()))
             call.script?.cancel()
             call.script = null
             call.peer.also { call.peer = null }
@@ -242,26 +237,12 @@ class FakeBackendApi(
         return true
     }
 
-    private fun endedLocked(call: FakeCall) {
-        queues.put(QueueItem.EndedCall(call.info))
-    }
-
     private fun newCallLocked(
-        callId: String, direction: CallDirection, line: Line, from: String, to: String, state: CallState,
+        callId: String, direction: CallDirection, line: Line, remoteNumber: String, state: CallState, pushed: Boolean = true,
     ): FakeCall {
-        val call = FakeCall(
-            CallInfo(
-                callId = callId,
-                direction = direction,
-                lineId = line.id,
-                from = from,
-                to = to,
-                startedAt = System.currentTimeMillis(),
-            ),
-            state,
-        )
-        calls[callId] = call
-        return call
+        val started = QueueItem.CallStarted(callId, line.id, direction, remoteNumber, startedAt = System.currentTimeMillis())
+        queues.put(started, pushed = pushed)
+        return FakeCall(started, state).also { calls[callId] = it }
     }
 
     private fun activeCallLocked(): FakeCall? = calls.values.firstOrNull { it.state != CallState.ENDED }

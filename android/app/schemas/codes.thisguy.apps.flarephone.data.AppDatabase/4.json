@@ -1,12 +1,12 @@
 {
   "formatVersion": 1,
   "database": {
-    "version": 3,
-    "identityHash": "aaf4931e96506699469a088e3f59b928",
+    "version": 4,
+    "identityHash": "25bd1294fba4b9b96c5e7d3efc7d76d6",
     "entities": [
       {
         "tableName": "calls",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`callId` TEXT NOT NULL, `telecomId` TEXT, `lineId` TEXT NOT NULL, `direction` TEXT NOT NULL, `remoteNumber` TEXT NOT NULL, `startedAt` INTEGER NOT NULL, `answeredAt` INTEGER, `endedAt` INTEGER, `endReason` TEXT, PRIMARY KEY(`callId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`callId` TEXT NOT NULL, `telecomId` TEXT, `lineId` TEXT NOT NULL, `direction` TEXT NOT NULL, `remoteNumber` TEXT NOT NULL, `startedAt` INTEGER NOT NULL, PRIMARY KEY(`callId`))",
         "fields": [
           {
             "fieldPath": "callId",
@@ -42,21 +42,6 @@
             "columnName": "startedAt",
             "affinity": "INTEGER",
             "notNull": true
-          },
-          {
-            "fieldPath": "answeredAt",
-            "columnName": "answeredAt",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "endedAt",
-            "columnName": "endedAt",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "endReason",
-            "columnName": "endReason",
-            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
@@ -85,6 +70,41 @@
             "createSql": "CREATE INDEX IF NOT EXISTS `index_calls_startedAt` ON `${TABLE_NAME}` (`startedAt`)"
           }
         ]
+      },
+      {
+        "tableName": "call_ends",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`callId` TEXT NOT NULL, `answeredAt` INTEGER, `endedAt` INTEGER NOT NULL, `endReason` TEXT NOT NULL, PRIMARY KEY(`callId`))",
+        "fields": [
+          {
+            "fieldPath": "callId",
+            "columnName": "callId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "answeredAt",
+            "columnName": "answeredAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "endedAt",
+            "columnName": "endedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endReason",
+            "columnName": "endReason",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "callId"
+          ]
+        }
       },
       {
         "tableName": "messages",
@@ -242,7 +262,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'aaf4931e96506699469a088e3f59b928')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '25bd1294fba4b9b96c5e7d3efc7d76d6')"
     ]
   }
 }

@@ -55,8 +55,8 @@ class FakeBackendApiTest {
     private fun picture() = MessageFile(folder.newFile().apply { writeText("picture") }, "image/png", "a.png")
 
     /** Everything pushed from now on. */
-    private fun TestScope.pushesOf(backend: FakeBackendApi) = mutableListOf<Push?>().also { pushes ->
-        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { backend.pushes.collect { pushes += Push.parse(it) } }
+    private fun TestScope.pushesOf(backend: FakeBackendApi) = mutableListOf<Push>().also { pushes ->
+        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { backend.pushes.collect { pushes += Push.parse(it)!! } }
     }
 
     /** [advanceUntilIdle] does not wait for the collector of [pushesOf]. */
@@ -113,7 +113,7 @@ class FakeBackendApiTest {
         assertEquals("m1", (receipt.open() as QueueItem.NewMessage).message.id)
         settle()
 
-        val pushed = pushes.map { (it as Push.Entry).entry }
+        val pushed = pushes.map { it.entry }
         assertEquals(receipt.number, pushed.first().previous)
         assertEquals(QueueItem.NewStatus("m1", 1, MessageStatus.DELIVERED), pushed.first().open())
         assertEquals(pushed.first().number, pushed.last().previous)
@@ -168,21 +168,50 @@ class FakeBackendApiTest {
     }
 
     @Test
-    fun `a call rings and ends as an entry`() = runTest {
+    fun `a call starts and ends as an entry, the first with the number`() = runTest {
         val backend = backend(this)
         backend.signIn()
-        val last = backend.markRead(ReadRequest(listOf("m1"))).entry!!.number
         val pushes = pushesOf(backend)
         val callId = backend.simulateIncomingCall("+12025550123")
         settle()
 
-        val ringing = pushes.first() as Push.Call
-        assertEquals("d1" to key.id, ringing.deviceId to ringing.keyId)
-        val alert = key.open(Base64.getDecoder().decode(ringing.call), Sealing.CALL).decodeToString()
-        assertEquals(CallAlert(callId, "line-1", "+12025550123", last), BackendJson.decodeFromString<CallAlert>(alert))
-        val ended = (pushes.last() as Push.Entry).entry
-        assertEquals(last, ended.previous)
-        assertEquals(CallEndReason.TIMEOUT, (ended.open() as QueueItem.EndedCall).call.endReason)
+        val (started, ended) = pushes.map { it.entry }.also { assertEquals(2, it.size) }
+        assertEquals(last, started.previous)
+        val start = started.open() as QueueItem.CallStarted
+        assertEquals(QueueItem.CallStarted(callId, "line-1", CallDirection.INBOUND, "+12025550123", start.startedAt), start)
+        assertEquals(started.number, ended.previous)
+        val end = ended.open() as QueueItem.CallEnded
+        assertEquals(QueueItem.CallEnded(callId, CallEndReason.TIMEOUT, answeredAt = null, end.endedAt), end)
+    }
+
+    @Test
+    fun `of a call that finds the line busy only the end is pushed`() = runTest {
+        val backend = backend(backgroundScope)
+        backend.signIn()
+        backend.simulateIncomingCall()
+        val pushes = pushesOf(backend)
+        val callId = backend.simulateIncomingCall("+12025550142")
+        runCurrent()
+
+        val (start, end) = backend.read().entries.map { it.open() }.takeLast(3)
+        assertEquals("+12025550142", (start as QueueItem.CallStarted).remoteNumber)
+        assertEquals(callId to CallEndReason.BUSY, (end as QueueItem.CallEnded).let { it.callId to it.endReason })
+        assertEquals(end, pushes.single().entry.open())
+    }
+
+    @Test
+    fun `an own call is pushed as well, and a number without a plus is refused`() = runTest {
+        val backend = backend(backgroundScope)
+        backend.signIn()
+        val pushes = pushesOf(backend)
+        // There is no media in this test.
+        expectError(502) { backend.placeCall("c1", PlaceCallRequest("line-1", "+12025550123", "offer")) }
+        backend.hangupCall("c1", HangupRequest())
+        runCurrent()
+        val (start, end) = pushes.map { it.entry.open() }
+        assertEquals(CallDirection.OUTBOUND to "+12025550123", (start as QueueItem.CallStarted).let { it.direction to it.remoteNumber })
+        assertEquals(CallEndReason.LOCAL_HANGUP, (end as QueueItem.CallEnded).endReason)
+        expectError(400) { backend.placeCall("c2", PlaceCallRequest("line-1", "411", "offer")) }
         assertEquals(2, pushes.size)
     }
 

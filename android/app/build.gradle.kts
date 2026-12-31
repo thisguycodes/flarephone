@@ -41,7 +41,7 @@ android {
         // Real backend implementing docs/backend-api.yaml.
         create("prod") {
             dimension = "backend"
-            val url = (project.findProperty("backendBaseUrl") as String?) ?: "https://phone.example.com/v1/"
+            val url = (project.findProperty("backendBaseUrl") as String?) ?: "https://api.flarephone.app/v1/"
             buildConfigField("String", "BACKEND_BASE_URL", "\"$url\"")
         }
     }
@@ -141,11 +141,12 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.webrtc)
 
-    // Sign-in with Google, the permission for Drive, the key of the backup, Play Integrity. The mock flavor
-    // has local stand-ins.
+    // Sign-in with Google, the permission for Drive, the key of the backup, the code scanner, Play Integrity.
+    // The mock flavor has local stand-ins.
     "prodImplementation"(libs.googleid)
     "prodImplementation"(libs.play.services.auth)
     "prodImplementation"(libs.play.services.blockstore)
+    "prodImplementation"(libs.play.services.code.scanner)
     "prodImplementation"(libs.play.integrity)
 
     testImplementation(libs.junit)
@@ -154,4 +155,5 @@ dependencies {
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.zxing) // reads the code for the other phone
 }

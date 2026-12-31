@@ -18,7 +18,7 @@ class SealingTest {
 
     @Serializable
     class Vector(
-        val privateKey: String, val publicKey: String, val keyId: String, val entry: Sealed, val call: Sealed, val file: Sealed,
+        val privateKey: String, val publicKey: String, val keyId: String, val entry: Sealed, val file: Sealed,
     )
 
     // Made by the backend's library, so it proves that both sides use the same format.
@@ -48,10 +48,6 @@ class SealingTest {
             ),
             BackendJson.decodeFromString<QueueItem>(entry),
         )
-        val call = key.open(bytes(vector.call.sealed), Sealing.CALL).decodeToString()
-        assertEquals(
-            CallAlert("c_01JFD3", "line-1", "+12025550123", last = 1798700000123), BackendJson.decodeFromString<CallAlert>(call),
-        )
         val file = key.open(bytes(vector.file.sealed), Sealing.FILE, Sealing.fileContext(messageId, 0))
         assertArrayEquals(bytes(vector.file.plaintext), file)
     }
@@ -60,7 +56,7 @@ class SealingTest {
     fun `another key, purpose or place and damaged bytes are refused`() {
         val entry = bytes(vector.entry.sealed)
         assertRefused(entry, Sealing.ENTRY, key = SealingKey.generate())
-        assertRefused(entry, Sealing.CALL)
+        assertRefused(entry, Sealing.FILE)
         assertRefused(bytes(vector.file.sealed), Sealing.FILE, Sealing.fileContext(messageId, 1))
         for (position in listOf(0, 1_100, 1_120, entry.lastIndex)) {
             val changed = entry.clone().also { it[position] = (it[position] + 1).toByte() }

@@ -47,7 +47,8 @@ class RestoreTest {
         old.receive("m1")
         old.messages.markRead(THREAD)
         old.receive("m2")
-        old.queue.accept(old.backend.put(QueueItem.EndedCall(missedCall("c1"))))
+        old.queue.accept(old.backend.put(started("c1")))
+        old.queue.accept(old.backend.put(ended("c1")))
         old.messages.send(OTHER, "unsent", emptyList())
         assertEquals(Result.COMPLETE, old.backup.run())
 
@@ -126,6 +127,30 @@ class RestoreTest {
         val byId = new.thread().associateBy { it.id }
         assertEquals(ReadState.READ, byId.getValue("m1").read)
         assertEquals(MessageStatus.DELIVERED, byId.getValue("o1").status)
+    }
+
+    @Test
+    fun `a call that goes on during the backup is whole again on the new phone`() = runBlocking {
+        old.queue.accept(old.backend.put(started("c1")))
+        assertEquals(Result.COMPLETE, old.backup.run())
+        // Its start is not in the queue any more.
+        assertTrue(old.backend.entries.isEmpty())
+        old.backend.put(ended("c1"))
+
+        val new = newPhone()
+        // The end comes before the backup has been read.
+        new.backend.onAdopt = { new.sync.run() }
+        new.settle()
+        val call = new.db.callDao().all().single()
+        assertEquals(REMOTE to true, call.remoteNumber to call.missed)
+
+        // The same on the phone that stays, whose next backup has both.
+        assertTrue(old.sync.run())
+        assertEquals(listOf("c1" to "ThisGuy"), old.notifications.missed)
+        assertEquals(Result.COMPLETE, old.backup.run())
+        val third = newPhone("third").apply { backend.others.clear() }
+        third.settle()
+        assertEquals(old.db.callDao().all(), third.db.callDao().all())
     }
 
     @Test

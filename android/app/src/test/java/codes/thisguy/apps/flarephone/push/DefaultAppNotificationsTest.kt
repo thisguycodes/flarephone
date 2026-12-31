@@ -4,7 +4,9 @@ import android.Manifest
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.Intent
 import androidx.core.app.NotificationCompat.MessagingStyle
+import codes.thisguy.apps.flarephone.AppIntents
 import codes.thisguy.apps.flarephone.MessageNotice
 import codes.thisguy.apps.flarephone.Notice
 import codes.thisguy.apps.flarephone.backend.CallDirection
@@ -85,6 +87,17 @@ class DefaultAppNotificationsTest {
 
         notifications.cancelNotice(Notice.GAP)
         assertEquals(Notice.UNREADABLE_ENTRY.name, system.activeNotifications.single().tag)
+    }
+
+    @Test
+    fun `an earlier backup without its key leads to the code for another phone, other notices to the app`() {
+        fun opened(notice: Notice): String? {
+            notifications.showNotice(notice)
+            val posted = system.activeNotifications.single { it.tag == notice.name }.notification
+            return shadowOf(posted.contentIntent).savedIntent.action
+        }
+        assertEquals(AppIntents.ACTION_GET_KEY, opened(Notice.OTHER_BACKUP))
+        assertEquals(Intent.ACTION_MAIN, opened(Notice.GAP))
     }
 
     @Test

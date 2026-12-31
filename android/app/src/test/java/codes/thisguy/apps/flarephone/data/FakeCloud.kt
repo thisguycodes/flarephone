@@ -13,10 +13,17 @@ class FakeKeys(var key: ByteArray? = null) : BackupKeys {
     var broken = false
     var inCloud = false
 
+    /** Runs before each access to the key and may throw. */
+    var onAccess: suspend (what: String) -> Unit = { if (broken) throw IOException("no Block Store") }
+
     override suspend fun endToEnd(): Boolean = locked
-    override suspend fun read(owner: String): ByteArray? = if (broken) throw IOException("no Block Store") else key
+    override suspend fun read(owner: String): ByteArray? {
+        onAccess("read")
+        return key
+    }
+
     override suspend fun save(owner: String, key: ByteArray, cloud: Boolean) {
-        if (broken) throw IOException("no Block Store")
+        onAccess("save")
         this.key = key
         inCloud = cloud
     }
@@ -60,10 +67,17 @@ class FakeDrive : DriveFiles {
         return stored[id]?.content ?: throw IOException("404")
     }
 
-    override suspend fun write(id: String?, name: String, mac: String, content: ByteArray) {
+    override suspend fun write(id: String?, name: String, mac: String, content: ByteArray): String {
         access("write $name")
         written += name
-        if (id == null) add(name, content, mac) else put(id, name, content, mac)
+        if (id == null) return add(name, content, mac)
+        put(id, name, content, mac)
+        return id
+    }
+
+    override suspend fun delete(id: String) {
+        access("delete ${stored[id]?.file?.name}")
+        stored.remove(id) ?: throw IOException("404")
     }
 
     private suspend fun access(what: String) {

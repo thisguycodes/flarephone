@@ -69,7 +69,6 @@ class CallSession(
     private val _state = MutableStateFlow(initial)
     val state: StateFlow<CallUiState> = _state.asStateFlow()
 
-    val startedAt: Long = clock()
     var endedAt: Long? = null
         private set
 

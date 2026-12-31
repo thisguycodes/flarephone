@@ -42,8 +42,11 @@ interface DriveFiles {
     suspend fun list(): List<DriveFile>
     suspend fun read(id: String): ByteArray
 
-    /** Replaces the file [id], or creates one. */
-    suspend fun write(id: String?, name: String, mac: String, content: ByteArray)
+    /** Replaces the file [id], or creates one. Returns its id. */
+    suspend fun write(id: String?, name: String, mac: String, content: ByteArray): String
+
+    /** For good, without a bin. */
+    suspend fun delete(id: String)
 }
 
 class DriveNotAllowedException : IOException("the user has not allowed Google Drive")
@@ -65,6 +68,9 @@ class HttpDriveFiles(private val access: DriveAccess, baseUrl: String = "https:/
     @Serializable
     private class Metadata(val name: String, val appProperties: Map<String, String>, val parents: List<String>?)
 
+    @Serializable
+    private class Written(val id: String)
+
     private class Reply(val body: ByteArray, val location: HttpUrl?)
 
     private val base = baseUrl.toHttpUrl()
@@ -82,11 +88,7 @@ class HttpDriveFiles(private val access: DriveAccess, baseUrl: String = "https:/
                 addQueryParameter("pageSize", "1000")
                 page?.let { addQueryParameter("pageToken", it) }
             }
-            val list = try {
-                BackendJson.decodeFromString<FileList>(authorized(Request.Builder().url(url)).body.decodeToString())
-            } catch (e: SerializationException) {
-                throw IOException("unexpected reply", e)
-            }
+            val list = authorized(Request.Builder().url(url)).json<FileList>()
             files += list.files
             page = list.nextPageToken
         } while (page != null)
@@ -97,7 +99,7 @@ class HttpDriveFiles(private val access: DriveAccess, baseUrl: String = "https:/
         authorized(Request.Builder().url(url("drive/v3/files/$id") { addQueryParameter("alt", "media") })).body
 
     /** Drive's resumable upload, the one kind that is made for every size. */
-    override suspend fun write(id: String?, name: String, mac: String, content: ByteArray) {
+    override suspend fun write(id: String?, name: String, mac: String, content: ByteArray): String {
         val url = url("upload/drive/v3/files" + if (id == null) "" else "/$id") { addQueryParameter("uploadType", "resumable") }
         // A file cannot be given a parent again.
         val metadata = Metadata(name, mapOf("mac" to mac), if (id == null) listOf(FOLDER) else null)
@@ -105,8 +107,19 @@ class HttpDriveFiles(private val access: DriveAccess, baseUrl: String = "https:/
         val upload = authorized(Request.Builder().url(url).method(if (id == null) "POST" else "PATCH", body)).location
             ?: throw IOException("no address for the upload")
         // The address itself is the permission.
-        send(Request.Builder().url(upload).put(content.toRequestBody("application/octet-stream".toMediaType())).build())
+        val reply = send(Request.Builder().url(upload).put(content.toRequestBody("application/octet-stream".toMediaType())).build())
             ?: throw IOException("the upload was refused")
+        return reply.json<Written>().id
+    }
+
+    override suspend fun delete(id: String) {
+        authorized(Request.Builder().url(url("drive/v3/files/$id") {}).delete())
+    }
+
+    private inline fun <reified T> Reply.json(): T = try {
+        BackendJson.decodeFromString<T>(body.decodeToString())
+    } catch (e: SerializationException) {
+        throw IOException("unexpected reply", e)
     }
 
     private fun url(path: String, change: HttpUrl.Builder.() -> Unit) = base.newBuilder().addPathSegments(path).apply(change).build()

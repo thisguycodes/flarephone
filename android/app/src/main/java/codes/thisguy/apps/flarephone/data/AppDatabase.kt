@@ -6,7 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 
-@Database(entities = [CallRecord::class, MessageRecord::class, AppState::class], version = 3)
+@Database(entities = [CallStart::class, CallEnd::class, MessageRecord::class, AppState::class], version = 4)
 @TypeConverters(JsonConverters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun callDao(): CallDao
@@ -17,7 +17,7 @@ abstract class AppDatabase : RoomDatabase() {
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "flarephone.db")
                 // They only ever held the data of the mock backend.
-                .fallbackToDestructiveMigrationFrom(dropAllTables = true, 1, 2)
+                .fallbackToDestructiveMigrationFrom(dropAllTables = true, 1, 2, 3)
                 .build()
     }
 }

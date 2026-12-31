@@ -105,15 +105,15 @@ class FakeQueues(
 
     /**
      * Puts [item] into the queue of every device. The signed-in one is told by push, or by the
-     * [Receipt] if this answers its own request.
+     * [Receipt] if this answers its own request. Not [pushed] is what another entry follows at once.
      */
     @Synchronized
-    fun put(item: QueueItem, files: List<ByteArray> = emptyList(), asReply: Boolean = false): Receipt {
+    fun put(item: QueueItem, files: List<ByteArray> = emptyList(), asReply: Boolean = false, pushed: Boolean = true): Receipt {
         var receipt = Receipt()
         for (device in devices.values) {
             val entry = add(device, item, files)
             if (device !== current) continue
-            if (asReply) receipt = Receipt(entry) else push(entryPush(device.id, entry))
+            if (asReply) receipt = Receipt(entry) else if (pushed) push(entryPush(device.id, entry))
         }
         save()
         return receipt
@@ -123,14 +123,6 @@ class FakeQueues(
     @Synchronized
     fun receiptFor(id: String): Receipt =
         Receipt(current?.entries?.lastOrNull { (it.item as? QueueItem.NewMessage)?.message?.id == id }?.entry)
-
-    @Synchronized
-    fun ring(callId: String, lineId: String, from: String) {
-        val device = current ?: return
-        val alert = BackendJson.encodeToString(CallAlert(callId, lineId, from, device.last)).toByteArray()
-        val sealed = Base64.getEncoder().encodeToString(Sealing.seal(device.publicKey, alert, Sealing.CALL))
-        push(mapOf("deviceId" to device.id, "keyId" to Sealing.keyId(device.publicKey), "call" to sealed))
-    }
 
     private fun signedIn() = current ?: throw BackendException(401, BackendException.UNAUTHORIZED, "signed out")
 

@@ -47,9 +47,9 @@ class LoginViewModelTest {
         assertEquals(LoginUiState(error = R.string.error_generic), signIn { error("no Google here") })
         assertEquals(LoginUiState(error = R.string.login_error_integrity_failed), refused(BackendException.INTEGRITY_FAILED))
         session.onLogin = { throw BackendException(503, "unavailable", "") }
-        assertEquals(LoginUiState(error = R.string.login_error_integrity_unavailable), signIn { "id-token" })
+        assertEquals(LoginUiState(error = R.string.login_error_google_unavailable), signIn { "id-token" })
         session.onLogin = { throw IntegrityUnavailableException(IOException()) }
-        assertEquals(LoginUiState(error = R.string.login_error_integrity_unavailable), signIn { "id-token" })
+        assertEquals(LoginUiState(error = R.string.login_error_google_unavailable), signIn { "id-token" })
         session.onLogin = { throw DriveNotAllowedException() }
         assertEquals(LoginUiState(error = R.string.login_error_drive), signIn { "id-token" })
 

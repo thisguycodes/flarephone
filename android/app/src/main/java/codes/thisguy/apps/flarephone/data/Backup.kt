@@ -7,7 +7,6 @@ import codes.thisguy.apps.flarephone.backend.BackendException
 import codes.thisguy.apps.flarephone.backend.BackendJson
 import codes.thisguy.apps.flarephone.backend.BackupKeys
 import codes.thisguy.apps.flarephone.backend.CallDirection
-import codes.thisguy.apps.flarephone.backend.CallInfo
 import codes.thisguy.apps.flarephone.backend.ConfirmRequest
 import codes.thisguy.apps.flarephone.backend.DriveFile
 import codes.thisguy.apps.flarephone.backend.DriveFiles
@@ -74,6 +73,9 @@ class Backup(
         check()
         result
     }
+
+    /** Runs [block] while there is no backup in progress. */
+    suspend fun <T> pausedFor(block: suspend () -> T): T = lock.withLock { block() }
 
     /**
      * Looks for a [problem] without backing up. True if that should follow at once: what was missing is

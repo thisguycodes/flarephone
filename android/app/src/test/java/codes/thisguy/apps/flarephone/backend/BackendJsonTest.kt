@@ -2,6 +2,7 @@ package codes.thisguy.apps.flarephone.backend
 
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
+import codes.thisguy.apps.flarephone.data.CallInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -34,8 +35,12 @@ class BackendJsonTest {
         val items = mapOf(
             """{"type":"status","messageId":"m1","attempt":2,"status":"delivered"}""" to
                 QueueItem.NewStatus("m1", 2, MessageStatus.DELIVERED),
-            """{"type":"call","call":{"callId":"c1","direction":"inbound","lineId":"l1","from":"","to":"+1","startedAt":5}}""" to
-                QueueItem.EndedCall(CallInfo("c1", CallDirection.INBOUND, "l1", "", "+1", startedAt = 5)),
+            """{"type":"call_started","callId":"c1","lineId":"l1","direction":"inbound","remoteNumber":"","startedAt":5}""" to
+                QueueItem.CallStarted("c1", "l1", CallDirection.INBOUND, "", startedAt = 5),
+            """{"type":"call_ended","callId":"c1","endReason":"timeout","endedAt":9}""" to
+                QueueItem.CallEnded("c1", CallEndReason.TIMEOUT, answeredAt = null, endedAt = 9),
+            """{"type":"call_ended","callId":"c1","endReason":"abducted_by_aliens","answeredAt":7,"endedAt":9}""" to
+                QueueItem.CallEnded("c1", CallEndReason.UNKNOWN, answeredAt = 7, endedAt = 9),
             """{"type":"read","messageIds":["m1"],"future":1}""" to QueueItem.Read(listOf("m1")),
             """{"type":"lines","lines":[{"id":"l1","number":"+1","countryIso":"US","label":"Work"}]}""" to
                 QueueItem.Lines(listOf(Line("l1", "+1", "US", "Work"))),

@@ -52,6 +52,11 @@ class BackupCipherTest {
         assertNull(cipher.deviceOfKeys(BackupCipher(ByteArray(32)).keysName("d1")))
         assertTrue(cipher.isMonth(month))
         assertFalse(cipher.isMonth(cipher.keysName("d1")) || cipher.isMonth(cipher.pictureName("m1", 0)))
+        val older = cipher.olderKeyName(BackupCipher(ByteArray(32)))
+        assertTrue(cipher.isOlderKey(older) && cipher.owns(older))
+        assertFalse(BackupCipher(ByteArray(32)).run { owns(older) || isOlderKey(older) })
+        assertFalse(cipher.isOlderKey(month) || cipher.isMonth(older))
+        assertNull(cipher.deviceOfKeys(older))
         assertNotEquals(cipher.mac("a", ByteArray(1)), cipher.mac("b", ByteArray(1)))
     }
 

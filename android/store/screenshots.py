@@ -4,7 +4,8 @@
     screenshots.py <package> <output folder>
 
 Only the screens named in main() are taken; the Settings tab with its developer tools is none of
-them. The run ends with a real call, so it also shows that the shrunk build works.
+them. The run ends with a real call and with the backup key for another phone, so it also shows that the
+shrunk build works.
 """
 import pathlib
 import re
@@ -113,6 +114,17 @@ def main():
     wait_for(r"00:\d\d")
     photograph("5")
     tap("Hang up")
+
+    # The mock's scanner plays the new phone; the encryption is real. Nothing of this is photographed.
+    shell("wm dismiss-keyguard")
+    shell(f"monkey -p {PACKAGE} -c android.intent.category.LAUNCHER 1")
+    tap("Settings")
+    tap("Set up another phone")
+    tap("Send")
+    wait_for(r"Key sent\..*")
+    tap("OK")
+    shell(f"am start -p {PACKAGE} -a android.intent.action.VIEW -d 'https://flarephone.app/pair#0'")
+    wait_for(r"That is not a Flarephone code\.")
 
 
 main()
