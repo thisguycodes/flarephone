@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "codes.thisguy.apps.flarephone.internal",
+      "sha256_cert_fingerprints": ["E0:A9:BD:E5:51:78:9C:FA:9F:94:5D:60:94:2A:B3:A9:DA:A7:31:EC:06:6F:15:59:A2:B9:95:E3:EB:53:C7:87"]
+    }
+  }
+]

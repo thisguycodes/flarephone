@@ -1,0 +1,10 @@
+{
+  "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
+  // Only static files: no script runs for them.
+  "name": "flarephone-web",
+  "compatibility_date": "2026-12-31",
+  "assets": { "directory": "public" },
+  "routes": [{ "pattern": "flarephone.app", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}
