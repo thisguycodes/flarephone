@@ -10,6 +10,7 @@ import codes.thisguy.apps.flarephone.R
 import codes.thisguy.apps.flarephone.backend.BackendException
 import codes.thisguy.apps.flarephone.backend.DriveNotAllowedException
 import codes.thisguy.apps.flarephone.backend.IntegrityUnavailableException
+import codes.thisguy.apps.flarephone.backend.NotSignedInByGoogleException
 import codes.thisguy.apps.flarephone.data.OtherAccountException
 import codes.thisguy.apps.flarephone.data.SessionRepository
 import kotlinx.coroutines.CancellationException
@@ -21,20 +22,19 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * [owner] is the address that the text of [error] names. [driveQuestion] is Google's question about
+ * [detail] is what the text of [error] names: an address, or Google's reason. [driveQuestion] is Google's question about
  * Drive, to be shown.
  */
 data class LoginUiState(
     val loading: Boolean = false,
     @StringRes val error: Int? = null,
-    val owner: String = "",
+    val detail: String = "",
     val driveQuestion: PendingIntent? = null,
 )
 
 class LoginViewModel(
     private val session: SessionRepository,
-    /** Null if the user changed their mind. */
-    private val googleIdToken: suspend (activity: Context) -> String?,
+    private val googleIdToken: suspend (activity: Context) -> String,
     private val prepareIntegrity: (Context) -> Unit,
 ) : ViewModel() {
     private val _state = MutableStateFlow(LoginUiState())
@@ -48,10 +48,12 @@ class LoginViewModel(
         _state.value = LoginUiState(loading = true)
         viewModelScope.launch {
             _state.value = try {
-                googleIdToken(activity)?.let { session.login(it, ::askForDrive) }
+                session.login(googleIdToken(activity), ::askForDrive)
                 LoginUiState()
             } catch (e: OtherAccountException) {
-                LoginUiState(error = R.string.login_error_other_account, owner = e.email)
+                LoginUiState(error = R.string.login_error_other_account, detail = e.email)
+            } catch (e: NotSignedInByGoogleException) {
+                LoginUiState(error = R.string.login_error_google, detail = e.message)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

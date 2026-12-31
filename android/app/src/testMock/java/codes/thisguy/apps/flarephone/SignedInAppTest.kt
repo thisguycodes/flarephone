@@ -53,7 +53,7 @@ class SignedInAppTest {
     @Before
     fun signIn() = runBlocking {
         installInertWorkManager(app)
-        container.session.login(GoogleAccount.idToken(app)!!) {}
+        container.session.login(GoogleAccount.idToken(app)) {}
         // A text can come before the history.
         assertTrue(container.sync.run())
         assertTrue(container.restore.run())

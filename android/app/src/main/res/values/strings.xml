@@ -45,6 +45,7 @@
 
     <!-- Login -->
     <string name="login_google">Sign in with Google</string>
+    <string name="login_error_google">Google did not sign you in: %1$s</string>
     <string name="login_error_network">Can\'t reach the server. Check your connection.</string>
     <string name="login_error_not_allowed">Flarephone is by invitation for now, and this Google account is not invited. Try another one.</string>
     <string name="login_error_other_account">This phone holds the messages of %1$s. Sign in with that account, or erase them.</string>

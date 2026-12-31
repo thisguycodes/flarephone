@@ -7,7 +7,7 @@ import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.ClearCredentialException
-import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
 import codes.thisguy.apps.flarephone.BuildConfig
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -17,19 +17,18 @@ object GoogleAccount {
     private const val TAG = "GoogleAccount"
 
     /**
-     * Shows the account picker over [activity] and returns an ID token for the backend, or null if the
-     * user closed the picker. Any exception means that signing in did not work.
+     * Shows the account picker over [activity] and returns an ID token for the backend. Google reports an
+     * app it does not know the same way as a closed picker, so its reason is always passed on.
      */
-    @SuppressLint("CredentialManagerMisuse") // Wants NoCredentialException handled here; the caller shows a message for it.
-    suspend fun idToken(activity: Context): String? {
+    @SuppressLint("CredentialManagerMisuse") // Wants NoCredentialException handled on its own.
+    suspend fun idToken(activity: Context): String {
         val request = GetCredentialRequest(listOf(GetSignInWithGoogleOption.Builder(BuildConfig.GOOGLE_CLIENT_ID).build()))
         return try {
             val credential = CredentialManager.create(activity).getCredential(activity, request).credential
             GoogleIdTokenCredential.createFrom(credential.data).idToken
-        } catch (e: GetCredentialCancellationException) {
-            // Google also reports a wrong client id or signing key like this.
-            Log.i(TAG, "Sign-in cancelled: ${e.message}")
-            null
+        } catch (e: GetCredentialException) {
+            Log.w(TAG, "No ID token", e)
+            throw NotSignedInByGoogleException(e.message ?: e.type)
         }
     }
 

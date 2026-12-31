@@ -7,6 +7,7 @@ import codes.thisguy.apps.flarephone.R
 import codes.thisguy.apps.flarephone.backend.BackendException
 import codes.thisguy.apps.flarephone.backend.DriveNotAllowedException
 import codes.thisguy.apps.flarephone.backend.IntegrityUnavailableException
+import codes.thisguy.apps.flarephone.backend.NotSignedInByGoogleException
 import codes.thisguy.apps.flarephone.data.FakeSession
 import codes.thisguy.apps.flarephone.data.OtherAccountException
 import java.io.IOException
@@ -22,16 +23,19 @@ class LoginViewModelTest {
     private val session = FakeSession()
     private var logins = 0
 
-    private fun signIn(idToken: suspend (Context) -> String?): LoginUiState {
+    private fun signIn(idToken: suspend (Context) -> String): LoginUiState {
         val viewModel = LoginViewModel(session, idToken) {}
         viewModel.signIn(context)
         return viewModel.state.value
     }
 
     @Test
-    fun `closing the account picker changes nothing`() {
+    fun `says why Google gave no token, and does not ask the backend`() {
         session.onLogin = { logins++ }
-        assertEquals(LoginUiState(), signIn { null })
+        assertEquals(
+            LoginUiState(error = R.string.login_error_google, detail = "[16] reason"),
+            signIn { throw NotSignedInByGoogleException("[16] reason") },
+        )
         assertEquals(0, logins)
     }
 
@@ -54,7 +58,7 @@ class LoginViewModelTest {
         assertEquals(LoginUiState(error = R.string.login_error_drive), signIn { "id-token" })
 
         session.onLogin = { throw OtherAccountException("thisguy@example.com") }
-        assertEquals(LoginUiState(error = R.string.login_error_other_account, owner = "thisguy@example.com"), signIn { "id-token" })
+        assertEquals(LoginUiState(error = R.string.login_error_other_account, detail = "thisguy@example.com"), signIn { "id-token" })
     }
 
     @Test

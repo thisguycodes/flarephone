@@ -8,7 +8,7 @@ import java.util.Base64
 object GoogleAccount {
     const val ID = "1"
 
-    suspend fun idToken(activity: Context): String? {
+    suspend fun idToken(activity: Context): String {
         val claims = """{"sub":"$ID","email":"thisguy@example.com","name":"ThisGuy"}"""
         return "unsigned." + Base64.getUrlEncoder().withoutPadding().encodeToString(claims.toByteArray()) + "."
     }

@@ -84,7 +84,7 @@ fun LoginScreen() {
             }
             state.error?.let {
                 Text(
-                    stringResource(it, state.owner),
+                    stringResource(it, state.detail),
                     color = MaterialTheme.colorScheme.error,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },

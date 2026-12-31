@@ -59,7 +59,7 @@ class PairingTest {
     @Before
     fun signIn() = runBlocking {
         installInertWorkManager(app)
-        container.session.login(GoogleAccount.idToken(app)!!) {}
+        container.session.login(GoogleAccount.idToken(app)) {}
         assertTrue(container.restore.run())
     }
 
