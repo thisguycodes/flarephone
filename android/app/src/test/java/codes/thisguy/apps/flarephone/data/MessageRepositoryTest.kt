@@ -1,175 +1,68 @@
 package codes.thisguy.apps.flarephone.data
 
-import android.content.Context
 import android.net.Uri
-import androidx.room.Room
-import codes.thisguy.apps.flarephone.backend.BackendException
-import codes.thisguy.apps.flarephone.backend.ChangesPage
 import codes.thisguy.apps.flarephone.backend.MediaRef
 import codes.thisguy.apps.flarephone.backend.Message
-import codes.thisguy.apps.flarephone.backend.MessageDirection
 import codes.thisguy.apps.flarephone.backend.MessageStatus
+import codes.thisguy.apps.flarephone.backend.QueueItem
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 
 @RunWith(RobolectricTestRunner::class)
 class MessageRepositoryTest {
-    private val context: Context = RuntimeEnvironment.getApplication()
-    private val backend = FakeBackend()
-    private val notifications = RecordingNotifications()
-    private var syncRequests = 0
-    private var now = 5_000_000L
-    private val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
-    private val repository = MessageRepository(
-        context, db, backend, notifications, CoroutineScope(SupervisorJob()),
-        requestSync = { syncRequests++ },
-        clock = { now++ },
-    )
+    private val phone = TestPhone()
+    private val repository = phone.messages
 
     @After
-    fun tearDown() = db.close()
+    fun tearDown() = phone.db.close()
 
-    private suspend fun thread(id: String = THREAD) = repository.messages(id).first()
-
-    private suspend fun statuses() = thread().map { it.status }
-
-    private fun picked(name: String, content: String) =
-        OutgoingAttachment(Uri.fromFile(File(context.cacheDir, name).apply { writeText(content) }), "image/jpeg", name)
-
-    /** [messages] arrive through the change feed. */
-    private suspend fun receive(vararg messages: Message) {
-        backend.changes[db.syncStateDao().get()?.cursor] = ChangesPage(messages.toList(), cursor = "c${now++}", hasMore = false)
-        ChangeSync(db, backend, FakeSession(), notifications, FakeContactNames(), onComplete = {}).sync()
-    }
-
-    private fun inbound(id: String, text: String?, vararg media: MediaRef) = Message(
-        id, "line1", MessageDirection.INBOUND, REMOTE, listOf(REMOTE), text, media.toList(), MessageStatus.RECEIVED, sentAt = now++,
-    )
-
-    private fun rejection() = BackendException(400, "invalid_request", "bad destination")
+    private suspend fun receive(message: Message) =
+        assertTrue(phone.queue.accept(phone.backend.put(QueueItem.NewMessage(message))))
 
     @Test
-    fun `a message is stored as queued, sent once, and then reported by the feed`() = runBlocking {
+    fun `a message is stored as queued and asks to be sent`() = runBlocking {
         repository.send(THREAD, "hello", emptyList())
-
-        val id = thread().single().id
-        assertEquals(listOf(MessageStatus.QUEUED), statuses())
-        assertEquals(1, syncRequests)
-        assertTrue(backend.sendCalls.isEmpty())
-
-        assertTrue(repository.sendQueued())
-        assertTrue(repository.sendQueued())
-
-        val (sentId, request) = backend.sendCalls.single()
-        assertEquals(id, sentId)
-        assertEquals("line1", request.lineId)
-        assertEquals(listOf(REMOTE), request.to)
-        assertEquals("hello", request.text)
-        assertEquals(listOf(MessageStatus.SENT), statuses())
-
-        receive(inbound(id, "hello").copy(direction = MessageDirection.OUTBOUND, status = MessageStatus.DELIVERED))
-        assertEquals(listOf(MessageStatus.DELIVERED), statuses())
+        val message = phone.thread().single()
+        assertEquals(MessageStatus.QUEUED to 1, message.status to message.attempt)
+        assertEquals(1, phone.syncRequests)
     }
 
     @Test
-    fun `a temporary failure holds back its conversation only, and the same id is sent again`() = runBlocking {
-        repository.send(THREAD, "one", emptyList())
-        repository.send(THREAD, "two", emptyList())
-        repository.send(OTHER, "other", emptyList())
-        backend.sendErrors += FakeBackend.networkError()
-
-        assertFalse(repository.sendQueued())
-        assertEquals(listOf("one", "other"), backend.sendCalls.map { it.second.text })
-        assertEquals(listOf(MessageStatus.QUEUED, MessageStatus.QUEUED), statuses())
-
-        backend.sendCalls.clear()
-        assertTrue(repository.sendQueued())
-        assertEquals(thread().map { it.id }, backend.sendCalls.map { it.first })
-        assertEquals(listOf("one", "two"), backend.sendCalls.map { it.second.text })
-    }
-
-    @Test
-    fun `a job that replaces the running one does not start its upload again`() = runBlocking {
-        val upload = CompletableDeferred<Unit>()
-        backend.onSend = { upload.await() }
-        repository.send(THREAD, "photo", listOf(picked("a.jpg", "A")))
-        val replaced = launch(start = CoroutineStart.UNDISPATCHED) { repository.sendQueued() }
-        withTimeout(5_000) { while (backend.sendCalls.isEmpty()) delay(5) }
-        replaced.cancel()
-
-        val next = async(start = CoroutineStart.UNDISPATCHED) { repository.sendQueued() }
-        upload.complete(Unit)
-        assertTrue(next.await())
-        assertEquals(1, backend.sendCalls.size)
-        assertEquals(listOf(MessageStatus.SENT), statuses())
-    }
-
-    @Test
-    fun `a rejected message fails without blocking the ones behind it, and can be sent again`() = runBlocking {
-        repository.send(THREAD, "one", listOf(picked("1.jpg", "first")))
-        repository.send(THREAD, "two", emptyList())
-        backend.sendErrors += rejection()
-
-        assertTrue(repository.sendQueued())
-        assertEquals(listOf(MessageStatus.FAILED, MessageStatus.SENT), statuses())
-
-        val failed = thread().first()
-        repository.retry(failed.id)
-
-        // Written again, so it is the newest now.
-        assertEquals(listOf("two", "one"), thread().map { it.text })
-        assertTrue(repository.sendQueued())
-        assertEquals(failed.id, backend.sendCalls.last().first)
-        assertEquals(listOf("1.jpg" to "first"), backend.sentFiles.last())
-        assertEquals(listOf(MessageStatus.SENT, MessageStatus.SENT), statuses())
-    }
-
-    @Test
-    fun `a message that failed at the backend is sent again without its files`() = runBlocking {
-        receive(
-            inbound("m1", null, MediaRef("media-1", "image/png"))
-                .copy(direction = MessageDirection.OUTBOUND, status = MessageStatus.FAILED),
+    fun `only a failed message is sent again, as the next attempt and as the newest`() = runBlocking {
+        receive(outbound("m1", MessageStatus.FAILED))
+        receive(outbound("m2", MessageStatus.SENT))
+        repository.retry("m1")
+        repository.retry("m2")
+        assertEquals(
+            listOf(Triple("m2", 1, MessageStatus.SENT), Triple("m1", 2, MessageStatus.QUEUED)),
+            phone.thread().map { Triple(it.id, it.attempt, it.status) },
         )
-        repository.retry("m1")
-        assertTrue(repository.sendQueued())
-        assertEquals("m1", backend.sendCalls.single().first)
-        assertTrue(backend.sentFiles.single().isEmpty())
     }
 
     @Test
-    fun `retry ignores messages that have not failed`() = runBlocking {
-        receive(inbound("m1", "hello").copy(direction = MessageDirection.OUTBOUND, status = MessageStatus.SENT))
-        repository.retry("m1")
-        assertEquals(listOf(MessageStatus.SENT), statuses())
-    }
+    fun `an answer that comes after the queue, or to an earlier attempt, changes nothing`() = runBlocking {
+        val dao = phone.db.messageDao()
+        receive(outbound("m1", MessageStatus.DELIVERED))
+        dao.settle("m1", 1, MessageStatus.SENT)
+        assertEquals(MessageStatus.DELIVERED, phone.thread().single().status)
 
-    @Test
-    fun `an answer that comes after the feed changes nothing`() = runBlocking {
-        repository.send(THREAD, "hello", emptyList())
-        val id = thread().single().id
-        receive(inbound(id, "hello").copy(direction = MessageDirection.OUTBOUND, status = MessageStatus.DELIVERED))
-        db.messageDao().settle(id, MessageStatus.SENT)
-        assertEquals(listOf(MessageStatus.DELIVERED), statuses())
+        receive(outbound("m1", MessageStatus.FAILED))
+        repository.retry("m1")
+        dao.settle("m1", 1, MessageStatus.SENT)
+        assertEquals(MessageStatus.QUEUED, phone.thread().single().status)
     }
 
     @Test
@@ -177,7 +70,7 @@ class MessageRepositoryTest {
         val reading = CompletableDeferred<Unit>()
         val finish = CountDownLatch(1)
         val uri = Uri.parse("content://cloud/photo")
-        shadowOf(context.contentResolver).registerInputStreamSupplier(uri) {
+        shadowOf(phone.context.contentResolver).registerInputStreamSupplier(uri) {
             reading.complete(Unit)
             finish.await()
             byteArrayOf(1, 2).inputStream()
@@ -190,49 +83,43 @@ class MessageRepositoryTest {
         finish.countDown()
 
         val message = withTimeout(5_000) { repository.messages(THREAD).first { it.isNotEmpty() } }.single()
-        assertEquals(2, File(message.attachments.single().localPath!!).length())
+        assertEquals(2, phone.context.messageFile(message.id, 0).length())
     }
 
     @Test
-    fun `attachments are copied and sent in order, and a missing one fails the message`() = runBlocking {
-        val names = listOf("1.jpg", "2.jpg", "3.jpg")
-        repository.send(THREAD, null, names.map { picked(it, "content of $it") })
-        names.forEach { File(context.cacheDir, it).delete() }
-        assertEquals("Photo", repository.conversations.first().single().snippet)
-
-        assertTrue(repository.sendQueued())
-        assertEquals(names.map { it to "content of $it" }, backend.sentFiles.single())
-
-        repository.send(THREAD, "gone", listOf(picked("4.jpg", "")))
-        File(thread().last().attachments.single().localPath!!).delete()
-        assertTrue(repository.sendQueued())
-        assertEquals(MessageStatus.FAILED, thread().last().status)
-        assertEquals(1, backend.sendCalls.size)
+    fun `a message whose attachment cannot be copied is not queued and leaves no file`() = runBlocking {
+        val good = File(phone.context.cacheDir, "a.jpg").apply { writeText("A") }
+        val attachments = listOf(good, File(phone.context.cacheDir, "missing.jpg"))
+            .map { OutgoingAttachment(Uri.fromFile(it), "image/jpeg", it.name) }
+        assertTrue(runCatching { repository.send(THREAD, null, attachments) }.isFailure)
+        assertTrue(phone.thread().isEmpty())
+        assertEquals(0, phone.context.messageFile("x", 0).parentFile!!.list()!!.size)
     }
 
     @Test
     fun `conversations show their newest message, are sorted by it, and count what is unread`() = runBlocking {
-        receive()
         repository.send(THREAD, "first", emptyList())
         repository.send(OTHER, "second", emptyList())
         assertEquals(listOf(OTHER, THREAD), repository.conversations.first().map { it.id })
 
-        receive(inbound("in-1", "third"), inbound("in-2", null, MediaRef("media-1", "video/mp4")))
+        receive(inbound("in-1", "third", sentAt = 6_000_000))
+        receive(inbound("in-2", null, MediaRef("video/mp4"), sentAt = 6_000_001))
 
         val conversations = repository.conversations.first()
         assertEquals(listOf(THREAD, OTHER), conversations.map { it.id })
         assertEquals(listOf("Video", "second"), conversations.map { it.snippet })
         assertEquals(listOf(2, 0), conversations.map { it.unreadCount })
         assertEquals(listOf(REMOTE, "+12025550142"), conversations.last().participants)
-
-        repository.markRead(THREAD)
-        assertEquals(listOf(0, 0), repository.conversations.first().map { it.unreadCount })
-        assertEquals(listOf(THREAD), notifications.cancelled)
     }
 
-    private companion object {
-        const val REMOTE = "+12025550123"
-        const val THREAD = "line1:$REMOTE"
-        const val OTHER = "line1:$REMOTE,+12025550142"
+    @Test
+    fun `reading removes the notification, and only news is reported`() = runBlocking {
+        receive(inbound("m1"))
+        repository.markRead(THREAD)
+        assertEquals(1, phone.syncRequests)
+        assertEquals(0, repository.conversations.first().single().unreadCount)
+        repository.markRead(THREAD)
+        assertEquals(1, phone.syncRequests)
+        assertEquals(listOf(THREAD, THREAD), phone.notifications.cancelled)
     }
 }

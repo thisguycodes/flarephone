@@ -2,10 +2,7 @@ package codes.thisguy.apps.flarephone.backend
 
 import codes.thisguy.apps.flarephone.media.LoopbackRemotePeer
 import java.io.File
-import java.util.Base64
 import java.util.UUID
-import javax.crypto.Cipher
-import javax.crypto.spec.SecretKeySpec
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -22,8 +19,8 @@ import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
 
 /**
- * In-memory backend for the mock flavor: one account with two lines, seeded history, scripted
- * calls and message delivery.
+ * In-memory backend for the mock flavor: one account with two lines, scripted calls and message
+ * delivery. The history comes from the [SeedBackup].
  *
  * Numbers with scripted behaviour when dialled: [NUMBER_CALLS_BACK], [NUMBER_BUSY],
  * [NUMBER_NO_ANSWER]; when texted: [NUMBER_UNDELIVERABLE].
@@ -32,18 +29,16 @@ class FakeBackendApi(
     private val scope: CoroutineScope,
     /** The far side of a call's media: stands in for the SFU. */
     private val remotePeerFactory: () -> LoopbackRemotePeer,
-    /** Holds each picture under its media id, also for later processes: the app keeps only the id. */
-    private val media: File,
+    folder: File,
+    now: () -> Long = System::currentTimeMillis,
 ) : BackendApi, PushSource {
 
     /** What a new event stream starts with: the current state, and the offer nobody has answered yet. */
     private data class Live(val state: CallEvent.State, val offer: CallEvent.MediaOffer? = null)
 
-    /** [seq] is the number of the last change in the feed; 0 until there is one. */
     private class FakeCall(var info: CallInfo, state: CallState) {
         val live = MutableStateFlow(Live(CallEvent.State(state, info.endReason)))
         val state: CallState get() = live.value.state.state
-        var seq = 0L
         var peer: LoopbackRemotePeer? = null
         /** The answers given and received, for repeated requests. */
         var publishAnswer: SdpAnswer? = null
@@ -55,48 +50,36 @@ class FakeBackendApi(
         }
     }
 
-    private class FakeMessage(val dto: Message, val seq: Long)
-
     private val lock = Any()
-
-    /** Starts at the clock, so that the cursor of an earlier process still works: this one's data is newer. */
-    private var lastSeq = System.currentTimeMillis()
-    private val lines = listOf(
-        Line("line-1", "+12025550100", "US", "Personal"),
-        Line("line-2", "+12025550199", "US", "Work"),
-    )
-    private val account = Account("ThisGuy", "thisguy@example.com", lines)
-
     private val calls = LinkedHashMap<String, FakeCall>()
 
     /** Hung up before they were placed. */
     private val hungUpIds = HashSet<String>()
-    private val messages = LinkedHashMap<String, FakeMessage>()
+    private val messages = HashMap<String, Message>()
 
-    private val _pushes = MutableSharedFlow<String>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val _pushes =
+        MutableSharedFlow<Map<String, String>>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /** What FCM would deliver; route it through the same handler as real pushes. */
-    override val pushes: SharedFlow<String> = _pushes.asSharedFlow()
-
-    init {
-        seed()
-    }
+    override val pushes: SharedFlow<Map<String, String>> = _pushes.asSharedFlow()
+    private val queues = FakeQueues(File(folder, "mock-server.json"), LINES, now) { _pushes.tryEmit(it) }
 
     // ---- Auth / account -----------------------------------------------------------------------
 
     override suspend fun login(request: LoginRequest): LoginResponse {
         delay(LATENCY_MS)
-        return LoginResponse("mock-token-${UUID.randomUUID()}", PUSH_KEY)
+        return LoginResponse(queues.signIn(request.deviceId, request.publicKey))
     }
 
-    override suspend fun logout() = delay(LATENCY_MS)
-
-    override suspend fun getAccount(): Account {
+    override suspend fun renewToken(request: RenewRequest) {
         delay(LATENCY_MS)
-        return account
+        queues.renew(request.nextToken)
     }
 
-    override suspend fun registerDevice(installationId: String) = Unit
+    override suspend fun logout() {
+        delay(LATENCY_MS)
+        queues.signOut()
+    }
 
     // ---- Calls --------------------------------------------------------------------------------
 
@@ -202,37 +185,28 @@ class FakeBackendApi(
     }
 
     /**
-     * Rings the first line from [from]. Pushes [PushPayload.IncomingCall] and ends the call with
+     * Rings the first line from [from]. Pushes a [CallAlert] and ends the call with
      * `timeout` after [RING_MS] if nobody answers. While another call is up, the caller gets busy and
-     * the app learns of the missed call only from the change feed.
+     * the app learns of the missed call only from the queue.
      */
     fun simulateIncomingCall(from: String = "+12025550123"): String {
-        val line = lines.first()
+        val line = LINES.first()
         return synchronized(lock) {
             if (activeCallLocked() != null) {
                 val missed = newCallLocked(newId(), CallDirection.INBOUND, line, from, line.number, CallState.ENDED)
                 missed.info = missed.info.copy(endReason = CallEndReason.BUSY, endedAt = missed.info.startedAt)
-                missed.seq = ++lastSeq
-                push(PushPayload.Changes)
+                endedLocked(missed)
                 return@synchronized missed.info.callId
             }
             val call = newCallLocked(newId(), CallDirection.INBOUND, line, from, line.number, CallState.RINGING)
             val info = call.info
-            push(PushPayload.IncomingCall(info.callId, info.lineId, info.from))
+            queues.ring(info.callId, info.lineId, info.from)
             call.script = scope.launch {
                 delay(RING_MS)
                 end(call, CallEndReason.TIMEOUT)
             }
             info.callId
         }
-    }
-
-    private fun push(payload: PushPayload) {
-        val cipher = Cipher.getInstance(PushPayload.CIPHER)
-        // Without parameters the cipher makes a random nonce of 12 bytes and a tag of 128 bits.
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(Base64.getDecoder().decode(PUSH_KEY), "AES"))
-        val encrypted = cipher.doFinal(BackendJson.encodeToString(payload).encodeToByteArray())
-        _pushes.tryEmit(Base64.getEncoder().encodeToString(cipher.iv + encrypted))
     }
 
     private suspend fun connect(call: FakeCall) {
@@ -259,14 +233,17 @@ class FakeBackendApi(
             if (call.state == CallState.ENDED) return false
             call.info = call.info.copy(endReason = reason, endedAt = System.currentTimeMillis())
             call.live.value = Live(CallEvent.State(CallState.ENDED, reason))
-            call.seq = ++lastSeq
-            push(PushPayload.Changes)
+            endedLocked(call)
             call.script?.cancel()
             call.script = null
             call.peer.also { call.peer = null }
         }
         peer?.close()
         return true
+    }
+
+    private fun endedLocked(call: FakeCall) {
+        queues.put(QueueItem.EndedCall(call.info))
     }
 
     private fun newCallLocked(
@@ -313,88 +290,89 @@ class FakeBackendApi(
         throw mediaFailed(e)
     }
 
-    // ---- Change feed and messaging --------------------------------------------------------------
+    // ---- Queue and messaging ------------------------------------------------------------------------
 
-    override suspend fun getChanges(since: String?): ChangesPage {
+    override suspend fun readQueue(request: QueueRequest): QueuePage {
         delay(LATENCY_MS)
-        val after = since?.toLong() ?: 0
-        return synchronized(lock) {
-            ChangesPage(
-                messages = messages.values.filter { it.seq > after }.map { it.dto },
-                calls = calls.values.filter { it.seq > after }.map { it.info },
-                cursor = "$lastSeq",
-                hasMore = false,
-            )
-        }
+        return queues.read(request)
     }
 
-    override suspend fun sendMessage(messageId: String, request: SendMessageRequest, files: List<MessageFile>) {
+    override suspend fun confirmQueue(request: ConfirmRequest): ConfirmReply {
         delay(LATENCY_MS)
-        synchronized(lock) {
-            val known = messages[messageId]?.dto
-            if (known != null && known.status != MessageStatus.FAILED) return
-            val message = known?.copy(status = MessageStatus.SENT, sentAt = System.currentTimeMillis()) ?: Message(
+        return queues.confirm(request)
+    }
+
+    override suspend fun adoptQueues(request: AdoptRequest) {
+        delay(LATENCY_MS)
+        queues.adopt(request.deviceIds)
+    }
+
+    override suspend fun downloadFile(number: Long, position: Int): SealedFile {
+        delay(LATENCY_MS)
+        return queues.file(number, position)
+    }
+
+    override suspend fun markRead(request: ReadRequest): Receipt {
+        delay(LATENCY_MS)
+        return queues.put(QueueItem.Read(request.messageIds), asReply = true)
+    }
+
+    override suspend fun sendMessage(messageId: String, request: SendMessageRequest, files: List<MessageFile>): Receipt {
+        delay(LATENCY_MS)
+        return synchronized(lock) {
+            val known = messages[messageId]
+            if (known != null && request.attempt <= known.attempt) return@synchronized queues.receiptFor(messageId)
+            val contents = files.map { it.file.readBytes() }
+            val message = Message(
                 id = messageId,
                 lineId = lineOrThrow(request.lineId).id,
                 direction = MessageDirection.OUTBOUND,
                 from = lineOrThrow(request.lineId).number,
                 participants = request.to,
                 text = request.text,
-                media = files.map { storeMedia(newId(), it.file.readBytes(), it.contentType, it.fileName) },
+                media = files.map { MediaRef(it.contentType, it.fileName) },
                 status = MessageStatus.SENT,
                 sentAt = System.currentTimeMillis(),
+                attempt = request.attempt,
             )
-            storeLocked(message)
+            messages[messageId] = message
             scope.launch { deliver(message) }
+            queues.put(QueueItem.NewMessage(message), contents, asReply = true)
         }
     }
 
-    override fun mediaUrl(mediaId: String): String = "file://${File(media, mediaId).path}"
-
-    /** An inbound message arrives and is announced with [PushPayload.Changes]. */
-    private fun simulateIncomingMessage(lineId: String, participants: List<String>, text: String) = synchronized(lock) {
-        storeLocked(
-            Message(
-                id = newId(),
-                lineId = lineId,
-                direction = MessageDirection.INBOUND,
-                from = participants.first(),
-                participants = participants,
-                text = text,
-                status = MessageStatus.RECEIVED,
-                sentAt = System.currentTimeMillis(),
-            ),
+    /** An inbound message arrives and is pushed. */
+    private fun simulateIncomingMessage(lineId: String, participants: List<String>, text: String) {
+        val message = Message(
+            id = newId(),
+            lineId = lineId,
+            direction = MessageDirection.INBOUND,
+            from = participants.first(),
+            participants = participants,
+            text = text,
+            status = MessageStatus.RECEIVED,
+            sentAt = System.currentTimeMillis(),
+            attempt = 1,
         )
+        queues.put(QueueItem.NewMessage(message))
     }
 
     private suspend fun deliver(message: Message) {
         delay(DELIVERY_MS)
         val failed = NUMBER_UNDELIVERABLE in message.participants
-        synchronized(lock) {
-            storeLocked(message.copy(status = if (failed) MessageStatus.FAILED else MessageStatus.DELIVERED))
-        }
+        val status = if (failed) MessageStatus.FAILED else MessageStatus.DELIVERED
+        queues.put(QueueItem.NewStatus(message.id, message.attempt, status))
         if (failed) return
         delay(AUTO_REPLY_MS)
         val reply = message.text?.takeIf { it.isNotEmpty() }?.let { "You said: \"$it\"" } ?: "Got your attachment!"
         simulateIncomingMessage(message.lineId, message.participants, reply)
     }
 
-    private fun storeLocked(message: Message) {
-        messages[message.id] = FakeMessage(message, ++lastSeq)
-        push(PushPayload.Changes)
-    }
-
-    private fun storeMedia(id: String, bytes: ByteArray, contentType: String, fileName: String?): MediaRef {
-        media.mkdirs()
-        File(media, id).writeBytes(bytes)
-        return MediaRef(id, contentType, fileName)
-    }
-
     // ---- Shared helpers -----------------------------------------------------------------------
 
     private fun newId() = UUID.randomUUID().toString()
 
-    private fun lineOrThrow(lineId: String): Line = lines.firstOrNull { it.id == lineId } ?: throw notFound("line $lineId")
+    private fun lineOrThrow(lineId: String): Line = LINES.firstOrNull { it.id == lineId } ?: throw notFound("line $lineId")
 
     private fun notFound(what: String) = BackendException(404, "not_found", "unknown $what")
 
@@ -405,85 +383,12 @@ class FakeBackendApi(
     private fun mediaFailed(cause: Exception) =
         BackendException(502, "media_failed", cause.message ?: "media negotiation failed", cause)
 
-    // ---- Seed data ----------------------------------------------------------------------------
-
-    private fun seed() {
-        val now = System.currentTimeMillis()
-        val personal = lines[0]
-        val work = lines[1]
-
-        // The same ids in every process, so that the history is not doubled when the app starts again.
-        var seeded = 0
-
-        fun call(
-            direction: CallDirection,
-            line: Line,
-            remote: String,
-            startedAgoMs: Long,
-            talkMs: Long?,
-            reason: CallEndReason,
-        ) {
-            val started = now - startedAgoMs
-            val info = CallInfo(
-                callId = "seed-call-${++seeded}",
-                direction = direction,
-                lineId = line.id,
-                from = if (direction == CallDirection.INBOUND) remote else line.number,
-                to = if (direction == CallDirection.INBOUND) line.number else remote,
-                endReason = reason,
-                startedAt = started,
-                answeredAt = talkMs?.let { started + 6_000 },
-                endedAt = started + 6_000 + (talkMs ?: 20_000),
-            )
-            calls[info.callId] = FakeCall(info, CallState.ENDED).also { it.seq = ++lastSeq }
-        }
-        call(CallDirection.INBOUND, personal, "+12025550123", 2 * HOUR, 5 * MINUTE, CallEndReason.REMOTE_HANGUP)
-        call(CallDirection.OUTBOUND, personal, "+12025550142", 5 * HOUR, 90_000, CallEndReason.LOCAL_HANGUP)
-        call(CallDirection.INBOUND, personal, "+12025550167", 26 * HOUR, null, CallEndReason.TIMEOUT)
-        call(CallDirection.OUTBOUND, work, "+12025550188", 30 * HOUR, null, CallEndReason.BUSY)
-        call(CallDirection.INBOUND, work, "+12025550188", 49 * HOUR, 12 * MINUTE, CallEndReason.LOCAL_HANGUP)
-
-        class Seed(val inbound: Boolean, val agoMs: Long, val text: String, val media: MediaRef? = null)
-
-        fun conversation(line: Line, remote: String, vararg entries: Seed) {
-            for (entry in entries) {
-                val message = Message(
-                    id = "seed-message-${++seeded}",
-                    lineId = line.id,
-                    direction = if (entry.inbound) MessageDirection.INBOUND else MessageDirection.OUTBOUND,
-                    from = if (entry.inbound) remote else line.number,
-                    participants = listOf(remote),
-                    text = entry.text,
-                    media = listOfNotNull(entry.media),
-                    status = if (entry.inbound) MessageStatus.RECEIVED else MessageStatus.DELIVERED,
-                    sentAt = now - entry.agoMs,
-                )
-                messages[message.id] = FakeMessage(message, ++lastSeq)
-            }
-        }
-
-        val photo = storeMedia("seed-photo", Base64.getDecoder().decode(SEED_PNG_BASE64), "image/png", "sunset.png")
-        conversation(
-            personal, "+12025550123",
-            Seed(true, 3 * HOUR, "Are we still on for lunch tomorrow?"),
-            Seed(false, 3 * HOUR - MINUTE, "Yes! 12:30 at the usual place?"),
-            Seed(true, 2 * HOUR + 10 * MINUTE, "Perfect. I'll call you when I'm outside."),
-            Seed(true, 40 * MINUTE, "Running five minutes late, sorry!"),
-        )
-        conversation(
-            personal, "+12025550142",
-            Seed(false, 27 * HOUR, "How was the trip?"),
-            Seed(true, 26 * HOUR, "Look at this view", photo),
-            Seed(false, 26 * HOUR - 2 * MINUTE, "Wow. Jealous."),
-        )
-        conversation(
-            work, "+12025550188",
-            Seed(true, 50 * HOUR, "Can you send over the Q4 numbers?"),
-            Seed(false, 49 * HOUR, "Sent. Let me know if anything looks off."),
-        )
-    }
-
     companion object {
+        val LINES = listOf(
+            Line("line-1", "+12025550100", "US", "Personal"),
+            Line("line-2", "+12025550199", "US", "Work"),
+        )
+
         /** Dial it and, 5 s after you hang up, it calls you back. */
         const val NUMBER_CALLS_BACK = "+12025550101"
         /** Always busy. */
@@ -492,9 +397,6 @@ class FakeBackendApi(
         const val NUMBER_NO_ANSWER = "+12025550103"
         /** Messages to it end `failed`. */
         const val NUMBER_UNDELIVERABLE = "+12025550104"
-
-        /** Not a secret, unlike a real one: the same for every sign-in, so that it survives a restart of the app. */
-        const val PUSH_KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
 
         /** Simulated round trip of each request. */
         private const val LATENCY_MS = 120L
@@ -507,11 +409,5 @@ class FakeBackendApi(
         private const val CALL_BACK_MS = 5_000L
         private const val DELIVERY_MS = 2_000L
         private const val AUTO_REPLY_MS = 3_000L
-        private const val MINUTE = 60_000L
-        private const val HOUR = 60 * MINUTE
-
-        // 1x1 PNG.
-        private const val SEED_PNG_BASE64 =
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
     }
 }

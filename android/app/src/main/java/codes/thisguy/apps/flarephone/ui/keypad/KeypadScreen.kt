@@ -63,7 +63,7 @@ fun KeypadScreen(number: String, onChange: ((String) -> String) -> Unit, onCall:
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         val line = (session as? SessionState.LoggedIn)?.line
-        val lines = (session as? SessionState.LoggedIn)?.account?.lines.orEmpty()
+        val lines = (session as? SessionState.LoggedIn)?.lines.orEmpty()
         if (line != null && lines.size > 1) LinePicker(lines, line, sessionRepository::selectLine)
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val pasteLabel = stringResource(R.string.keypad_paste)

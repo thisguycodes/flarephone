@@ -3,6 +3,7 @@ package codes.thisguy.apps.flarephone.push
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Context
+import android.text.format.DateUtils
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -10,11 +11,12 @@ import androidx.core.app.Person
 import codes.thisguy.apps.flarephone.AppIntents
 import codes.thisguy.apps.flarephone.AppNotifications
 import codes.thisguy.apps.flarephone.MessageNotice
+import codes.thisguy.apps.flarephone.Notice
 import codes.thisguy.apps.flarephone.R
 import codes.thisguy.apps.flarephone.data.CallRecord
 import codes.thisguy.apps.flarephone.data.PhoneNumbers
 
-/** Missed-call and message notifications. Call notifications live in telecom/CallNotifications. */
+/** Missed calls, messages and notices. Call notifications live in telecom/CallNotifications. */
 class DefaultAppNotifications(context: Context) : AppNotifications {
     private val context = context.applicationContext
     private val manager = NotificationManagerCompat.from(this.context)
@@ -33,6 +35,11 @@ class DefaultAppNotifications(context: Context) : AppNotifications {
                 .setName("Messages")
                 .build(),
         )
+        manager.createNotificationChannel(
+            NotificationChannelCompat.Builder(CHANNEL_NOTICES, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+                .setName("Problems")
+                .build(),
+        )
     }
 
     override fun showMissedCall(call: CallRecord, name: String?) {
@@ -44,7 +51,7 @@ class DefaultAppNotifications(context: Context) : AppNotifications {
             .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
-            // It may be learned from the change feed long after the call.
+            // It may be learned from the queue long after the call.
             .setWhen(call.startedAt)
             .setShowWhen(true)
             .setContentIntent(activity(call.callId.hashCode(), AppIntents.openRecents(context)))
@@ -78,6 +85,22 @@ class DefaultAppNotifications(context: Context) : AppNotifications {
         manager.cancel(conversationId, ID_MESSAGE)
     }
 
+    override fun showNotice(notice: Notice, time: Long) {
+        val text = context.getString(notice.text)
+        val notification = NotificationCompat.Builder(context, CHANNEL_NOTICES)
+            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setContentTitle(context.getString(notice.title, DateUtils.formatDateTime(context, time, WITH_DATE)))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .setAutoCancel(true)
+            .setContentIntent(activity(notice.ordinal, AppIntents.openApp(context)))
+            .build()
+        post(notice.name, ID_NOTICE, notification)
+    }
+
+    override fun cancelNotice(notice: Notice) = manager.cancel(notice.name, ID_NOTICE)
+
     private fun activity(requestCode: Int, intent: android.content.Intent): PendingIntent =
         PendingIntent.getActivity(
             context, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -89,8 +112,11 @@ class DefaultAppNotifications(context: Context) : AppNotifications {
     companion object {
         const val CHANNEL_MISSED_CALLS = "missed_calls"
         const val CHANNEL_MESSAGES = "messages"
-        // One notification per call / conversation: the tag carries the id.
+        const val CHANNEL_NOTICES = "notices"
+        private const val WITH_DATE = DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_SHOW_TIME
+        // One notification per call, conversation or notice: the tag says which.
         private const val ID_MISSED_CALL = 2001
         private const val ID_MESSAGE = 2002
+        private const val ID_NOTICE = 2003
     }
 }

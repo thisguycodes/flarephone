@@ -22,6 +22,13 @@ object AppIntents {
     fun answerCall(context: Context, callId: String): Intent =
         callScreen(context).setIdentifier(callId).putExtra(EXTRA_ANSWER_CALL_ID, callId)
 
+    /** As from the launcher. */
+    fun openApp(context: Context): Intent =
+        Intent(Intent.ACTION_MAIN)
+            .setClassName(context, MAIN_ACTIVITY)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
     fun openConversation(context: Context, conversationId: String): Intent =
         Intent(ACTION_OPEN_CONVERSATION)
             .setClassName(context, MAIN_ACTIVITY)

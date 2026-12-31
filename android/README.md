@@ -20,8 +20,9 @@ mock flavor. Everything else on a device, and anything against a real backend, i
   with `ACTION_VIEW` can offer this one.
 - **Not the default SMS app.** It requests no SMS permission and no `ROLE_SMS`, and never sees the SIM's
   messages. Only `sms:` and `smsto:` links opened with `ACTION_VIEW` can offer it.
-- **Not for emergency calls.** For an emergency number the app opens the phone's own dialer with the number
-  filled in. On a phone without one it shows a message.
+- **Not for emergency calls.** It hands an emergency number to Android, which places no call for this app but
+  opens the phone's own dialer with the number filled in. That takes the phone permission; if it is refused, the
+  app shows a message.
 - **Not the RealtimeKit SDK.** Only the SFU's SIP path keeps an inbound call pending while the phone rings.
   The app uses a prebuilt libwebrtc (`io.github.webrtc-sdk:android`, BSD 3-Clause).
 
@@ -36,12 +37,32 @@ Requirements: JDK 21, and the Android SDK with platform `android-37.2` (`ANDROID
 | `prodDebug` | `codes.thisguy.apps.flarephone` | a server that implements `../docs/backend-api.yaml` |
 | `mockRelease`, `prodRelease` | `codes.thisguy.apps.flarephone.internal` | as above; the first is what `main` publishes |
 
-After the sign-in the app asks for the microphone and notifications. Without them it places no calls, and
-declines incoming ones with a missed-call notification. Recents and Messages offer to show names from the
+After the sign-in the app asks for the microphone, notifications and the phone permission. Without the first two
+it places no calls, and declines incoming ones with a missed-call notification. Recents and Messages offer to show names from the
 contacts, and ask for that permission only then.
 
-Signing out erases the app's data, as "Clear storage" in the system settings does: the app closes, and the
-permissions have to be given again. The same happens when the backend refuses the token (`401`).
+When the backend refuses the token (`401` for `/auth/renew`), nothing is
+erased: a bar at the top asks for a new sign-in, and until then there are no calls and no texts.
+
+### Backup
+
+Texts, pictures and calls are kept on the phone and, encrypted, in a hidden folder of the user's Google Drive.
+The backend keeps what is new, encrypted for the phone, only until it is in there, for 30 days at most.
+
+- The backup runs while the phone is charging, typically at night. If something is in its way, a bar at the top
+  says so: no screen lock, no permission for Drive, or four days without a backup.
+- The key is in Android's Block Store, whose copy in Google's backup is encrypted with the screen lock. It is
+  neither in Drive nor at the backend. **Without a screen lock there is no backup.** Texts arrive all the same.
+- **Set up a new phone from the old one or from Google's backup.** Only that brings the key along. Otherwise the
+  phone starts without the history, which stays in Drive, unreadable, and begins a backup of its own.
+- **To leave a phone, sign out in the app; do not clear its storage.** Signing out backs up, deletes the messages
+  from the phone and closes the app; after signing in again on this phone they come back. Clearing the storage can
+  delete the key as well.
+- "Disconnect from Drive" or "Delete hidden app data" in the settings of Google Drive deletes the backup.
+
+Not tried on a phone yet, and not known: whether Block Store brings the key to a new phone from a **work profile**.
+Other things to know about a work profile: while it is paused, the app does not ring; after a restart it rings only
+once the work lock has been entered; do not install the app in both profiles, or both ring.
 
 ### Mock
 
@@ -49,7 +70,9 @@ permissions have to be given again. The same happens when the backend refuses th
 ./gradlew :app:installMockDebug
 ```
 
-The sign-in button needs no Google account here. Scripted numbers:
+The sign-in button needs no Google account here, and the mock needs no screen lock. Folders of the app stand in for
+Drive and Block Store. The first sign-in finds a backup there with some calls and texts. Signing out deletes these
+folders, too, so what you add does not come back. Scripted numbers:
 
 | Dial or text | What happens |
 |---|---|
@@ -93,10 +116,18 @@ Clients). None of the ids is a secret.
   that `./gradlew :app:signingReport` shows. Google reports a missing one as if the user had cancelled;
   `adb logcat -s GoogleAccount` shows the message.
 
+**Backup.** Enable the Google Drive API in the same project, and add the scope `drive.appdata` to its consent
+screen (Google Auth Platform > Data Access). The app asks for the permission during the sign-in, and does not sign in
+without it. Always keep this project: the folder in Drive belongs to it.
+
+**Play Integrity.** If the backend asks for it, the sign-in works only in an app installed from Google Play. Link the
+project in the Play Console (App integrity). The app takes the project's number from the beginning
+of `googleClientId`.
+
 **Push.** Incoming calls and messages are announced by FCM. Create a Firebase project with an Android app for
 each application id, put `google-services.json` at `app/` (it is git-ignored), and give the backend the FCM
 server credentials. Without the file everything builds and runs, but the phone does not ring, and new
-messages only come in when the app is opened, when a message is sent, or one hour after the last sync.
+messages only come in when the app is opened, when a message is sent, or one hour after the last contact.
 
 ### Checks
 

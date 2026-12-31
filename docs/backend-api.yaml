@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Flarephone app-facing backend API
-  version: 1.0.0
+  version: 2.0.0
   summary: Contract between the Android softphone and its backend.
   description: |
     Normative definition of the API the Android app (`codes.thisguy.apps.flarephone`) calls. The server is
@@ -11,7 +11,8 @@ info:
 
     Conventions
     - Base URL `https://{host}/v1`. JSON (`application/json; charset=utf-8`) unless stated.
-    - `Authorization: Bearer <token>` on every operation except `login`.
+    - `Authorization: Bearer <token>` on every operation except `login`. The token belongs to one
+      **device**: an install of the app that is signed in, named by the `deviceId` it made.
     - Phone numbers are E.164 strings (`+12025550123`). The one exception is a short code: 3 to 6
       digits without a `+`, sent as bare digits (`24273`). The app converts what the user enters
       before it sends it, in the country of the line (`Line.countryIso`); the backend uses numbers
@@ -29,6 +30,8 @@ info:
       | 400 | `invalid_request` | The request can never succeed as sent |
       | 401 | `unauthorized` | On `login`: the ID token is not valid. Anywhere else: the device token is not valid (any more) |
       | 403 | `not_allowed` | Only on `login`: this Google account may not use the service |
+      | 403 | `integrity_required` | Only on `login`: repeat it with the answer to `challenge` |
+      | 403 | `integrity_failed` | Only on `login`: this phone or this copy of the app is not accepted |
       | 404 | `not_found` | The addressed resource does not exist for this user |
       | 409 | `call_gone` | The call ended, or no longer allows this |
       | 409 | `line_busy` | The line already has a call |
@@ -42,14 +45,27 @@ info:
     - Client-chosen ids: the app names an outbound call or message with a new random UUID (version
       4, lower case, with hyphens) and creates it with `PUT`. Repeating the `PUT` is always safe:
       the first request that arrives decides, later ones with the same id create nothing and are
-      answered like the first. (A repeat for a message that has failed sends that message again, see
-      `sendMessage`.) Ids the backend chooses (inbound calls and messages, media) are 1 to 64
+      answered like the first. (A message has an `attempt` as well, see `sendMessage`.) Ids the
+      backend chooses (inbound calls and messages) are 1 to 64
       characters of `A-Z a-z 0-9 . _ ~ -` and never collide with others of the same user. An id
       that already exists for another user is answered `400 invalid_request`.
     - Everything is scoped to the user of the token.
 
-    Push: the backend also sends FCM data messages to registered devices; they are defined under
-    the `x-fcm-messages` extension and the `PushPayload` schemas.
+    How the app learns of changes
+
+    Every change of what the app stores or shows is a numbered entry (`QueueEntry`) in the queue of
+    **every** device of the user, also of the device that caused it: messages in and out, their
+    status, ended calls of any kind, read marks, and the list of phone lines. There is no other way to
+    learn of a change, and no change without an entry.
+
+    The backend seals an entry once for each device (`x-sealing`) and keeps it until that device
+    confirms that it is in the device's own backup (`confirmQueue`), 30 days at most from its arrival.
+    It keeps no other history. Readable content exists at the backend only within a request, apart
+    from live calls and from files the provider has to fetch (`sendMessage`).
+
+    The same sealed entry reaches the device by push (`x-fcm-messages`), as the reply to its own
+    request (`Receipt`) or from the queue (`readQueue`), and may come more than once. Its `number` and
+    `previous` tell the app whether it has missed anything.
 
     Sequences, timing budgets and the Cloudflare Realtime SFU calls the backend is expected to
     make are described in `backend-api.md` (informative).
@@ -65,16 +81,12 @@ servers:
 tags:
   - name: auth
     description: The device token.
-  - name: account
-    description: Account, lines and device (push) registration.
+  - name: queue
+    description: The changes that wait for this device.
   - name: calls
-    description: Call control, call media signalling and call history.
+    description: Call control and call media signalling.
   - name: messaging
     description: Backend-relayed SMS/MMS.
-  - name: sync
-    description: The change feed for messages and call history.
-  - name: media
-    description: MMS attachments.
 security:
   - bearerAuth: []
 
@@ -95,14 +107,40 @@ paths:
         decides who may use the service; anyone else gets `403 not_allowed`, for which the app has its
         own message.
 
-        Each login issues a new opaque token for this device. There is no refresh: the token stays
-        valid until `logout` or until the backend revokes it (lost device, long inactivity, a user who
-        may not use the service any more).
+        `deviceId` is a UUID the app has made before its first sign-in. Signing in with a known one of
+        the same user ends its earlier tokens and keeps its queue; one of another user is
+        `400 invalid_request`. A new one starts a new queue, whose first entry is a `lines` entry with
+        `previous` 0. `publicKey` is stored as in `readQueue`.
 
-        On every other operation, including the WebSocket upgrade, `401` means that the token is not
-        valid any more. The app then erases all its data and closes, without another request, so the
-        backend must not use `401` for anything else, in particular not for a temporary failure or a
-        missing right.
+        **Integrity.** For a user who may use the service, a request without `integrityToken` is
+        answered `403 integrity_required` with a `challenge`: HMAC-SHA256 of `idToken`, `deviceId`
+        and `publicKey` under a secret of the backend, base64url without padding (at most 500 bytes,
+        the limit of Google Play). Nothing is stored for it. The app gets a Play Integrity token with
+        the challenge as `requestHash` and repeats the request with it. Every try uses a newly
+        requested integrity token. The backend computes the challenge again and has Google decode the
+        token, once. It requires the same challenge, the app's package, an age of at most 5 minutes,
+        `PLAY_RECOGNIZED`, `LICENSED` and `MEETS_DEVICE_INTEGRITY`; otherwise `403 integrity_failed`.
+        `503` means that Google could not be reached; the app then tries again, up to 3 times in all.
+        No other operation asks for an integrity token.
+
+        **Token.** `<person key>.<n>.<32 random bytes, base64url>`; sign-in gives n = 1. The app
+        replaces it with `renewToken`. A token is valid for 30 days from its issue. The backend keeps
+        the current token of a device and the previous one, both only as a hash:
+
+        | Request | Backend |
+        |---|---|
+        | Any, with the current token | accepts it; the previous token ends now |
+        | Any, with the previous token before its end | accepts it |
+        | `renewToken` from T to N, T is current | previous = T, which ends in 1 h, but never after its own 30 days; current = N |
+        | The same renewal again | `204`; nothing changes and the hour does not start again, also after T has ended |
+        | `renewToken` from T to X, T is previous and has not ended | X replaces N, which was never used; the end of T stays |
+        | `renewToken` from a previous token that has ended, to a new one | a copy is in use: all tokens of the device end, `401` |
+        | Anything else, or the user may not use the service any more | `401` |
+
+        So there is at most one successor, and its first accepted use ends the token before it. `401`
+        must not be used for anything else, in particular not for a temporary failure. It never makes
+        the app delete anything: the app renews, and only if `renewToken` itself answers `401`, it asks
+        the user to sign in again.
       security: []
       requestBody:
         required: true
@@ -120,14 +158,45 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: "`not_allowed`: this Google account may not use the service."
+          description: "`not_allowed`, `integrity_required` (with `challenge`) or `integrity_failed`."
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
               example:
-                code: not_allowed
-                message: No account for this user.
+                code: integrity_required
+                message: Answer the challenge.
+                challenge: 3q2-7wABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhs
+        default:
+          $ref: '#/components/responses/Error'
+
+  /auth/renew:
+    post:
+      tags: [auth]
+      operationId: renewToken
+      summary: Replace the token by one the app has made.
+      description: |
+        The bearer is the token to be replaced. The app makes `nextToken` itself (the same person key,
+        n + 1, new random bytes) and stores it before it sends it, so a lost reply does no harm: a
+        repeat sends the same one. The rules are in the table at `login`. The app renews when
+        `readQueue` says so, or after a `401`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenewRequest'
+      responses:
+        '204':
+          description: "`nextToken` is the current token, now or by an earlier request."
+        '400':
+          description: "`invalid_request`: not in the format of a token, or not the number after the bearer's."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/Error'
 
@@ -135,63 +204,181 @@ paths:
     post:
       tags: [auth]
       operationId: logout
-      summary: Revoke this device's token and its push registration.
+      summary: End this device's token and its push address.
       description: |
-        No request body. Other devices of the user stay signed in. The app calls it once, waits a
-        few seconds at most, and then erases its data whatever the answer is.
+        No request body. Other devices of the user stay signed in. The device, its key and its queue
+        stay, and new entries keep coming in, until 30 days after its last contact: a later sign-in,
+        which is a new device, takes them over with `adoptQueues`. The app calls it once, waits a few
+        seconds at most, and then erases its data whatever the answer is.
       responses:
         '204':
-          description: Token revoked; no more pushes go to the device registered with it.
+          description: Token ended; no more pushes go to the device.
         '401':
           $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/Error'
 
-  /account:
-    get:
-      tags: [account]
-      operationId: getAccount
-      summary: The signed-in user and their phone lines.
+  /queue:
+    post:
+      tags: [queue]
+      operationId: readQueue
+      summary: The entries after a number, and the device's key and push address.
       description: |
-        The only source of the lines: a user can have none, one or several. The app reads it at
-        sign-in and before every read of `getChanges`. Without a line it places no calls and sends
-        no messages.
+        Returns the entries whose `number` is above `after`, in order, at most 200 of them and about
+        1 MB. The app stores a page in one database transaction together with its last number, and asks
+        again with that number while `more` is true. Reading deletes nothing.
+
+        Every new queue starts with a `lines` entry (`login`). If `after` is 0 and none waits any more, the
+        backend adds one before it answers: a device that has restored its backup starts at 0. This is
+        how the app learns the user's lines; there can be none, one or several. Without a line it places
+        no calls and sends no messages.
+
+        `publicKey` is the key everything for this device is sealed for from now on. It is stored before
+        the reply is made, so what comes back can be opened. A key other than the one before starts a new
+        period of 7 days (`ConfirmReply.rotate`). Entries that wait already keep their `keyId`.
+
+        `installationId` is the Firebase installation id that the app has registered with FCM; the
+        backend addresses the device with it (field `fid` of the FCM HTTP v1 message). It is sent once
+        it is known and replaces the one before. An id has one device, the last one that sent it. It is
+        forgotten at `logout` and when FCM answers `UNREGISTERED`.
+
+        When the app calls it: after sign-in, when it is opened, after a push that did not bring
+        everything or left a gap, when it sends, when FCM reports deleted messages, and one hour after
+        the last completed read or the last push without a gap. Nothing may depend on it coming sooner.
+
+        Any request with a valid token counts as contact. A device without contact for 30 days is
+        deleted with its queue. Signing in again with the same `deviceId` then starts a new queue. The app
+        may still ask with its old number; the `previous` 0 of the first entry tells it that something
+        is missing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QueueRequest'
       responses:
         '200':
-          description: The account.
+          description: One page of entries.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Account'
+                $ref: '#/components/schemas/QueuePage'
+              example:
+                entries:
+                  - number: 1798700000123
+                    previous: 1798699000456
+                    keyId: 18666c004f5a4543
+                    payload: TikWsxyS/MVK3ru2...
+                more: false
+                renew: false
         '401':
           $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/Error'
 
-  /devices/{installationId}:
-    parameters:
-      - $ref: '#/components/parameters/InstallationId'
-    put:
-      tags: [account]
-      operationId: registerDevice
-      summary: Register this device for push.
+  /queue/confirm:
+    post:
+      tags: [queue]
+      operationId: confirmQueue
+      summary: Everything up to a number is in the device's backup.
       description: |
-        No request body. Idempotent. `installationId` is the Firebase installation id that the app
-        has registered with FCM; the backend addresses the device with it (field `fid` of the FCM
-        HTTP v1 message). The app calls this at sign-in and at every start while signed in, also when
-        the id is unchanged. Erasing the app's data at sign-out gives the device a new id.
-
-        The registration belongs to the token of the request:
-        - An installation id has one owner, the last token that registered it. An earlier
-          registration of the same id, also by another user, is replaced.
-        - A token has one installation id; registering another one replaces it.
-        - It ends with the token (`logout` or revocation), and when FCM answers a send with
-          `UNREGISTERED`.
+        Deletes this device's entries up to and including `number`, with their files. The queues of
+        other devices are not touched. The app sends it only after its backup is complete, typically
+        once a night. Repeating it is safe. `publicKey` is stored as in `readQueue`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmRequest'
       responses:
-        '204':
-          description: Registered.
+        '200':
+          description: Deleted, now or before.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfirmReply'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /queue/adopt:
+    post:
+      tags: [queue]
+      operationId: adoptQueues
+      summary: Copy what waits for other devices of this user to the end of this device's queue.
+      description: |
+        For a device that has restored the backup, and with it the private keys, of those devices. The
+        backend copies all their unconfirmed entries with the files, unchanged: same `payload`, same
+        `keyId`, same date of arrival for the 30 days. Only `number` and `previous` are new. The
+        originals stay. No pushes are sent; the app reads the queue afterwards.
+
+        This includes messages of those devices that still wait for their files (`QueueItemMessage`):
+        when they are released, they go to the end of the caller's queue as well, and are pushed.
+
+        Unknown ids, ids of other users and the caller's own are ignored. For each pair of devices it
+        happens once: a repeat copies nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdoptRequest'
+      responses:
+        '204':
+          description: Copied, now or before.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /queue/{number}/files/{position}:
+    parameters:
+      - name: number
+        in: path
+        required: true
+        description: The number of this device's `message` entry.
+        schema:
+          type: integer
+          format: int64
+      - name: position
+        in: path
+        required: true
+        description: The position in `Message.media`, from 0.
+        schema:
+          type: integer
+          minimum: 0
+    get:
+      tags: [queue]
+      operationId: downloadFile
+      summary: One file of a message, sealed for this device.
+      description: |
+        Available from the moment the entry is in the queue until it is confirmed.
+      responses:
+        '200':
+          description: The sealed bytes (`x-sealing`). The media type is in `Message.media`.
+          headers:
+            X-Key-Id:
+              required: true
+              description: The key it is sealed for, as `keyId`. It can differ from that of the entry.
+              schema:
+                $ref: '#/components/schemas/KeyId'
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: |
+            `not_found`: there is no such file and there never will be, because the provider did not
+            deliver it within an hour or because the entry was confirmed. A temporary failure must be a `5xx`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
         default:
           $ref: '#/components/responses/Error'
 
@@ -261,15 +448,15 @@ paths:
         when the user has answered, because the media server discards a track that carries no media
         after 30 s.
 
-        A repeat with the token that answered the call returns the same `sdpAnswer` while the call is
-        not over. The app repeats the identical request once after a temporary failure; if that fails
-        too, it sends `hangupCall`. After a temporary failure of its own (`5xx`) the backend starts
-        over with a repeat, unless the call was accepted.
+        A repeat by the device that answered the call returns the same `sdpAnswer` while the call is
+        not over, also with a renewed token. The app repeats the identical request once after a
+        temporary failure; if that fails too, it sends `hangupCall`. After a temporary failure of its
+        own (`5xx`) the backend starts over with a repeat, unless the call was accepted.
 
         `409 call_gone`: the call no longer rings (caller cancelled, the answer window passed, or
         another device answered). The app then ends the call on this device at once, for `answerMedia`
-        as well, and never sends `hangupCall`: the call may be live on another device. The call's
-        record in `getChanges` later corrects the app's history.
+        as well, and never sends `hangupCall`: the call may be live on another device. The `call`
+        entry later corrects the app's history.
       requestBody:
         required: true
         content:
@@ -456,82 +643,6 @@ paths:
         default:
           $ref: '#/components/responses/Error'
 
-  /changes:
-    get:
-      tags: [sync]
-      operationId: getChanges
-      summary: Messages and ended calls that changed since a cursor.
-      description: |
-        The only way the app reads messages and call history. The app applies each page as upserts by
-        id, in one database transaction together with the new `cursor`, and asks again with that
-        cursor while `hasMore` is true.
-
-        Pushes are only a hint to read the feed now; they can be late, repeated or lost. So every ended
-        call and every new message or change of `status` must be in the feed, whether it was pushed or
-        not. The app also reads it on its own: at sign-in, when it is opened, when it sends a message, when
-        FCM reports deleted messages, and one hour after the last complete read. What it learns this way
-        it announces like something pushed: new inbound messages, and inbound calls that were missed
-        and did not ring on this phone.
-
-        Sequence: the backend keeps one increasing change sequence per user. Creating or changing a
-        message or an ended call gives that row the next number; a row has only its latest number,
-        so it appears once, in its current state, and not once per change. What counts as a change:
-        - Message: created (in either direction), or `status` changed.
-        - Call: ended. Calls in progress are not in the feed.
-
-        Messages and calls are never deleted, so there is no entry for that.
-
-        A page holds the entries with the lowest numbers above `since`, at most 200 of them, and its
-        `cursor` stands for the highest one included. A row that changes while the app is paging
-        gets a higher number and simply comes (again) later. Numbers must become visible in order:
-        if a transaction with a lower number is still open, the page ends before it, otherwise the
-        app would skip that change for good.
-
-        Cursor: opaque to the app, which only stores the last one and sends it back. In effect it is
-        the number, so it is valid for any device of the user and never expires. The backend must
-        therefore never restart a user's sequence at lower numbers, also not after a restore. A page
-        without entries returns `hasMore` false and a cursor that is still usable.
-
-        First sync: without `since` the feed starts at the beginning and returns everything the
-        backend keeps for the user. Until the app has reached the end once (`hasMore` false), it
-        counts what comes as read and posts no notifications.
-
-        Conversations and what has been read are the app's own business. It groups messages by
-        `lineId` and `participants`, and counts an inbound message as unread when it sees its `id` for
-        the first time. Reading on one device does not mark anything as read on another.
-      parameters:
-        - name: since
-          in: query
-          required: false
-          description: The `cursor` of the last page applied; omit for the first sync.
-          schema:
-            type: string
-      responses:
-        '200':
-          description: One page of changes.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ChangesPage'
-              example:
-                messages:
-                  - id: 0b8f6c1e-6a5d-4a52-9d0e-6f1f4f3b2a10
-                    lineId: line_1
-                    direction: inbound
-                    from: '+12025550123'
-                    participants: ['+12025550123']
-                    text: On my way
-                    media: []
-                    status: received
-                    sentAt: 1798000000000
-                calls: []
-                cursor: c2VxOjQy
-                hasMore: false
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        default:
-          $ref: '#/components/responses/Error'
-
   /messages/{messageId}:
     parameters:
       - $ref: '#/components/parameters/MessageId'
@@ -540,31 +651,34 @@ paths:
       operationId: sendMessage
       summary: Send an SMS or MMS under an id chosen by the app.
       description: |
-        `messageId` is a new UUID. What the backend does depends on what it knows about that id:
-        - Unknown: it stores the message with `status` `sent`, answers `204` and has the provider send
-          it.
-        - A message with `status` `failed`: it sets the `status` back to `sent` and `sentAt` to now,
-          and has the provider send the stored message again, with its stored attachments. The body of
-          the request is ignored. This is how the user sends a failed message again.
-        - Any other message: `204`, and nothing happens.
+        `messageId` is a new UUID. `attempt` is 1, and one more each time the user has the message sent
+        again; the request is always complete, with all files. `attempt` alone decides:
+        - Higher than the last one the backend knows for this id, or the id is unknown: it puts a
+          `message` entry with `status` `sent` into every queue, and has the provider send it.
+        - Otherwise nothing is sent and nothing changes.
 
-        The message, its server time and every later status reach the app through `getChanges`.
+        Either way the reply holds this device's `message` entry of the latest attempt, unless it is
+        confirmed already. The other devices get theirs by push. Every later report of the provider
+        becomes a `status` entry with the attempt it belongs to.
+
+        For this the backend keeps id, attempt and status of a message for 30 days, but not its content.
 
         A message without files is the JSON object. With files the request is `multipart/form-data`:
         one part `message` with the JSON object, then one part `file` for each attachment, in order.
         The `Content-Type` of a file part is the attachment's media type and its `filename` the
         original file name.
 
-        A new message needs a non-empty `text` or a file, otherwise it is refused with
+        The files are sealed for every device like received ones. Where the provider fetches files by
+        URL, they are readable in addition, under an address that cannot be guessed, until they have
+        been fetched, 2 hours at most.
+
+        A message needs a non-empty `text` or a file, otherwise it is refused with
         `400 invalid_request`. More than one recipient or any file makes it an MMS; a line that cannot
         send it answers `501 not_supported`.
 
-        After a temporary failure the app keeps the message and repeats the request with backoff, for as
-        long as it takes; until then it sends no later message of the same conversation. After a
-        definite failure nothing was stored, and the app shows the message as failed.
-
-        The backend matches a report of the provider to the attempt it belongs to: a late report about
-        the first attempt must not change the `status` of the second.
+        After a temporary failure, and after a `401`, the app keeps the message and repeats the request
+        with the same `attempt`, for as long as it takes; until then it sends no later message of the same
+        conversation. After any other failure nothing was sent, and the app shows the message as failed.
       requestBody:
         required: true
         content:
@@ -587,8 +701,12 @@ paths:
               message:
                 contentType: application/json
       responses:
-        '204':
-          description: Message accepted, now or by an earlier request with this id.
+        '200':
+          description: Message accepted, now or by an earlier request with this attempt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -604,32 +722,31 @@ paths:
         default:
           $ref: '#/components/responses/Error'
 
-  /media/{mediaId}:
-    parameters:
-      - name: mediaId
-        in: path
-        required: true
-        schema:
-          type: string
-    get:
-      tags: [media]
-      operationId: downloadMedia
-      summary: Download one attachment (inbound or own).
+  /messages/read:
+    post:
+      tags: [messaging]
+      operationId: markRead
+      summary: Received messages the user has read on this device.
       description: |
-        The content behind an id never changes. The app loads pictures when they are shown and keeps
-        them in a cache that Android may clear, so attachments must stay available.
+        Puts a `read` entry with these ids into every queue; the reply holds this device's own. The app
+        collects read marks and sends them in the background, later if there is no network. The backend
+        does not check the ids and keeps nothing but the entries. A repeat adds another entry, which
+        changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReadRequest'
       responses:
         '200':
-          description: The attachment bytes; `Content-Type` is the attachment's media type.
+          description: Recorded.
           content:
-            '*/*':
+            application/json:
               schema:
-                type: string
-                format: binary
+                $ref: '#/components/schemas/Receipt'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/Error'
 
@@ -638,7 +755,7 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      description: The `token` from `login`.
+      description: The `token` from `login`, or the last one made for `renewToken`.
 
   parameters:
     CallId:
@@ -655,13 +772,6 @@ components:
       description: Chosen by the app for an outbound message (a UUID) and by the backend for an inbound one.
       schema:
         $ref: '#/components/schemas/Id'
-    InstallationId:
-      name: installationId
-      in: path
-      required: true
-      description: Firebase installation id of this app install.
-      schema:
-        type: string
 
   responses:
     Error:
@@ -678,7 +788,7 @@ components:
             $ref: '#/components/schemas/ApiError'
           example:
             code: unauthorized
-            message: The token has been revoked.
+            message: The token has ended.
     NotFound:
       description: "`not_found`: the addressed resource does not exist for this user."
       content:
@@ -724,43 +834,238 @@ components:
         provider reports it, trimmed and with any comma removed. A message to an alphanumeric id
         is refused with `400 invalid_request`.
       pattern: '^[^,]+$'
-    # ---- Auth / account ----
+    PublicKey:
+      type: string
+      contentEncoding: base64
+      description: |
+        The raw public key (1,216 bytes, 1,624 characters) of the key pair the device uses now. The device
+        makes its pairs itself; private keys never reach the backend.
+      minLength: 1624
+      maxLength: 1624
+    KeyId:
+      type: string
+      description: The first 8 bytes of SHA-256 of the raw public key, in lower-case hex.
+      pattern: '^[0-9a-f]{16}$'
+    Token:
+      type: string
+      description: As described at `login`. To the app only the number in the middle has a meaning.
+      pattern: '^[A-Za-z0-9_-]+\.[1-9][0-9]*\.[A-Za-z0-9_-]{43}$'
+
+    # ---- Auth ----
     LoginRequest:
       type: object
-      required: [idToken]
+      required: [idToken, deviceId, publicKey]
       properties:
         idToken:
           type: string
           description: The Google ID token (a JWT) that Android's Credential Manager gave the app.
+        deviceId:
+          type: string
+          format: uuid
+        publicKey:
+          $ref: '#/components/schemas/PublicKey'
+        integrityToken:
+          type: string
+          description: The Play Integrity token for the `challenge` of the request before.
     LoginResponse:
       type: object
-      required: [token, pushKey]
+      description: The app takes the user's name and e-mail address from the ID token.
+      required: [token]
       properties:
         token:
+          $ref: '#/components/schemas/Token'
+    RenewRequest:
+      type: object
+      required: [nextToken]
+      properties:
+        nextToken:
+          $ref: '#/components/schemas/Token'
+
+    # ---- Queue ----
+    QueueRequest:
+      type: object
+      required: [after, publicKey]
+      properties:
+        after:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The last number the app has stored; 0 if it has none or has restored its backup.
+        publicKey:
+          $ref: '#/components/schemas/PublicKey'
+        installationId:
           type: string
-          description: Opaque; the app only stores it and sends it back.
-        pushKey:
+          description: Firebase installation id of this app install. Omitted while it is not known.
+    QueuePage:
+      type: object
+      required: [entries, more, renew]
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueueEntry'
+        more:
+          type: boolean
+          description: More entries are waiting right now.
+        renew:
+          type: boolean
+          description: |
+            The app should call `renewToken`: the current token is over 24 h old, or the request came with
+            the previous one.
+    QueueEntry:
+      type: object
+      description: |
+        One change for one device. The numbers stay outside the seal, because a message that waits for its
+        files is sealed before it gets its number.
+      required: [number, previous, keyId, payload]
+      properties:
+        number:
+          type: integer
+          format: int64
+          description: |
+            The time of the backend in milliseconds, or the device's last number + 1 if that is higher.
+            Given at the moment the entry is put into the queue, so nothing ever appears below a number
+            that was handed out. Based on time, so that a backend restored to an earlier state does not
+            hand out numbers the app has seen.
+        previous:
+          type: integer
+          format: int64
+          description: |
+            The number this device got before, 0 for its first; also when that entry is deleted by now. If
+            it is the last number the app has stored, nothing is missing in between.
+        keyId:
+          $ref: '#/components/schemas/KeyId'
+        payload:
           type: string
           contentEncoding: base64
-          description: |
-            256 random bits, new for every sign-in. The backend encrypts every push to the device
-            registered with this token with it (`x-fcm-messages`), and forgets it with the token.
-          examples: [AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=]
-    Account:
+          description: The JSON text of a `QueueItem`, sealed (`x-sealing`).
+    QueueItem:
+      description: |
+        What an entry holds. Kotlin `QueueItem` (sealed). Applying one twice changes nothing. An entry the
+        app cannot open or read counts as stored, and the user is told.
+      oneOf:
+        - $ref: '#/components/schemas/QueueItemMessage'
+        - $ref: '#/components/schemas/QueueItemStatus'
+        - $ref: '#/components/schemas/QueueItemCall'
+        - $ref: '#/components/schemas/QueueItemRead'
+        - $ref: '#/components/schemas/QueueItemLines'
+      discriminator:
+        propertyName: type
+        mapping:
+          message: '#/components/schemas/QueueItemMessage'
+          status: '#/components/schemas/QueueItemStatus'
+          call: '#/components/schemas/QueueItemCall'
+          read: '#/components/schemas/QueueItemRead'
+          lines: '#/components/schemas/QueueItemLines'
+    QueueItemMessage:
       type: object
-      description: The app only shows `displayName` and `email`; both come from the ID token.
-      required: [displayName, email, lines]
+      description: |
+        Kotlin `QueueItem.NewMessage`. A message was received, or an attempt to send one was accepted.
+
+        A received message with files is sealed at once, but gets its number and goes into the queue only
+        when all files are copied from the provider, or after one hour without those that are missing. If
+        the queue is adopted meanwhile (`adoptQueues`), it goes to the adopting device as well.
+      required: [type, message]
       properties:
-        displayName:
+        type:
           type: string
-        email:
+          const: message
+        message:
+          $ref: '#/components/schemas/Message'
+    QueueItemStatus:
+      type: object
+      description: |
+        Kotlin `QueueItem.NewStatus`. The provider reports on an attempt. The app ignores a report about an
+        earlier attempt than the one it knows, and one that would lower the status.
+      required: [type, messageId, attempt, status]
+      properties:
+        type:
           type: string
+          const: status
+        messageId:
+          $ref: '#/components/schemas/Id'
+        attempt:
+          $ref: '#/components/schemas/Attempt'
+        status:
+          $ref: '#/components/schemas/MessageStatus'
+    QueueItemCall:
+      type: object
+      description: |
+        Kotlin `QueueItem.EndedCall`. A call ended, whatever happened to it: talked, missed, declined,
+        answered on another device, never answered by the other side.
+      required: [type, call]
+      properties:
+        type:
+          type: string
+          const: call
+        call:
+          $ref: '#/components/schemas/CallInfo'
+    QueueItemRead:
+      type: object
+      description: Kotlin `QueueItem.Read`. These received messages were read on one of the user's devices.
+      required: [type, messageIds]
+      properties:
+        type:
+          type: string
+          const: read
+        messageIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+    QueueItemLines:
+      type: object
+      description: |
+        Kotlin `QueueItem.Lines`. The complete list of the user's phone lines, which replaces the one the
+        app has. Sent whenever it changes, and to a device that reads from 0.
+      required: [type, lines]
+      properties:
+        type:
+          type: string
+          const: lines
         lines:
           type: array
           items:
             $ref: '#/components/schemas/Line'
+    ConfirmRequest:
+      type: object
+      required: [number, publicKey]
+      properties:
+        number:
+          type: integer
+          format: int64
+        publicKey:
+          $ref: '#/components/schemas/PublicKey'
+    ConfirmReply:
+      type: object
+      required: [rotate]
+      properties:
+        rotate:
+          type: boolean
+          description: |
+            The key of the device is over 7 days old, and no message for the device waits for its files:
+            it may be sealed for a key that the app drops now. The app makes a new pair, and sends its
+            public half once the private half is in the backup.
+    AdoptRequest:
+      type: object
+      required: [deviceIds]
+      properties:
+        deviceIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+    Receipt:
+      type: object
+      description: |
+        The reply to a request that changes something. `entry` is what it has put into this device's own
+        queue, so that the app's own change does not look like a gap. That entry is not pushed to this
+        device. Omitted if it no longer waits.
+      properties:
+        entry:
+          $ref: '#/components/schemas/QueueEntry'
     Line:
       type: object
+      description: A phone number of the user.
       required: [id, number, countryIso, label]
       properties:
         id:
@@ -797,10 +1102,10 @@ components:
         - `remote_hangup`: the other party hung up.
         - `caller_cancelled`: the caller hung up before the call was answered.
         - `timeout`: nobody answered inside the answer window. That is 30 s from the
-          `incoming_call` push: the app rings for exactly that long, on its monotonic clock.
+          call push: the app rings for exactly that long, on its monotonic clock.
         - `declined`, `busy`: the callee (this user for inbound) declined, or was busy.
         - `answered_elsewhere`: another device of the same user answered. Only in call events; the
-          call's record in `getChanges` has the reason the answered call ended with.
+          `call` entry has the reason the answered call ended with.
         - `failed`: setup or media failure.
         - `unknown`: anything else.
       enum:
@@ -941,33 +1246,15 @@ components:
         - `failed`: the provider refused it or could not deliver it.
         - `received`: inbound.
       enum: [sent, delivered, failed, received]
-    ChangesPage:
-      type: object
-      required: [cursor, hasMore]
-      properties:
-        messages:
-          type: array
-          default: []
-          items:
-            $ref: '#/components/schemas/Message'
-        calls:
-          type: array
-          default: []
-          items:
-            $ref: '#/components/schemas/CallInfo'
-        cursor:
-          type: string
-          description: Pass as `since` in the next request.
-        hasMore:
-          type: boolean
-          description: More changes are available right now.
+    Attempt:
+      type: integer
+      minimum: 1
+      description: How often the user has had the message sent, including this time. 1 for a received one.
     Message:
       type: object
       description: |
-        After creation only `status` changes, and `sentAt` when the message is sent again. `status`
-        never moves back, apart from `failed` to `sent` by a repeated `sendMessage`: the backend drops
-        late or repeated provider reports.
-      required: [id, lineId, direction, from, participants, status, sentAt]
+        A message as it is at the moment of the entry; `status` entries report what changes later.
+      required: [id, lineId, direction, from, participants, status, attempt, sentAt]
       properties:
         id:
           $ref: '#/components/schemas/Id'
@@ -996,25 +1283,25 @@ components:
             $ref: '#/components/schemas/MediaRef'
         status:
           $ref: '#/components/schemas/MessageStatus'
+        attempt:
+          $ref: '#/components/schemas/Attempt'
         sentAt:
           type: integer
           format: int64
           description: |
-            When the backend received the message, from the app (the last time, if it was sent again) or
-            from the provider.
+            When the backend received the message, from the app (this attempt) or from the provider.
     MediaRef:
       type: object
-      required: [id, contentType]
+      description: A file of a message, without an id. `downloadFile` takes its position in `media`.
+      required: [contentType]
       properties:
-        id:
-          type: string
         contentType:
           type: string
         fileName:
           type: [string, 'null']
     SendMessageRequest:
       type: object
-      required: [lineId, to]
+      required: [lineId, to, attempt]
       properties:
         lineId:
           type: string
@@ -1026,44 +1313,37 @@ components:
             $ref: '#/components/schemas/PhoneNumber'
         text:
           type: [string, 'null']
+        attempt:
+          $ref: '#/components/schemas/Attempt'
+    ReadRequest:
+      type: object
+      required: [messageIds]
+      properties:
+        messageIds:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/Id'
 
     # ---- Push ----
-    PushPayload:
-      description: |
-        The JSON text that a push carries encrypted (`x-fcm-messages`). Kotlin `PushPayload` (sealed).
-      oneOf:
-        - $ref: '#/components/schemas/PushIncomingCall'
-        - $ref: '#/components/schemas/PushChanges'
-      discriminator:
-        propertyName: type
-        mapping:
-          incoming_call: '#/components/schemas/PushIncomingCall'
-          changes: '#/components/schemas/PushChanges'
-    PushIncomingCall:
+    CallAlert:
       type: object
-      description: Kotlin `PushPayload.IncomingCall`.
-      required: [type, callId, lineId, from]
+      description: The JSON text sealed in a call push (`x-fcm-messages`). Kotlin `CallAlert`.
+      required: [callId, lineId, from, last]
       properties:
-        type:
-          type: string
-          const: incoming_call
         callId:
           $ref: '#/components/schemas/Id'
         lineId:
           type: string
-          description: The app does not check it; it may be newer than the account the app has read.
+          description: The app does not check it; it may be newer than the lines the app knows.
         from:
           type: string
           description: Caller number; an empty string if the caller ID is withheld.
-    PushChanges:
-      type: object
-      description: |
-        Kotlin `PushPayload.Changes`. No content: the app reads the change feed.
-      required: [type]
-      properties:
-        type:
-          type: string
-          const: changes
+        last:
+          type: integer
+          format: int64
+          description: The number of the device's latest entry. If the app has not got that far, it reads the queue.
 
     # ---- Errors ----
     ApiError:
@@ -1078,48 +1358,74 @@ components:
           type: string
           default: ''
           description: Human-readable detail; not shown to the user verbatim.
+        challenge:
+          type: string
+          maxLength: 500
+          description: Only with `integrity_required`, see `login`.
 
-# FCM messages sent by the backend to every registered device of the user, addressed by `fid`.
-# Data messages only (no `notification` block). `fcm` below is the `android` block of the FCM HTTP v1
+# How the backend protects what it keeps or pushes for a device.
+x-sealing:
+  description: |
+    HPKE (RFC 9180), base mode, with KEM X-Wing (0x647A), KDF HKDF-SHA256 (0x0001) and AEAD AES-256-GCM
+    (0x0002). There is no second suite. Everything is sealed for the `publicKey` the device sent last:
+
+        sealed = enc (1,120 bytes) || ciphertext || tag (16 bytes)
+
+    `info` names the purpose, so that one kind cannot be passed off as another. `aad` is empty except for
+    files, where it ties the file to its place. `keyId` tells which key it was sealed for.
+
+    Sealing for a public key does not prove who sent something. HTTPS and the sender login of FCM do. A
+    public key is not a secret, but does not belong into logs.
+
+    `sealing-vector.json` has a key pair made only for tests and one sealed example of each kind. The app
+    and the backend must both open them.
+  entry: {info: flarephone/entry/1, aad: '', content: '#/components/schemas/QueueItem'}
+  call: {info: flarephone/call/1, aad: '', content: '#/components/schemas/CallAlert'}
+  file: {info: flarephone/file/1, aad: '<message id>/<position>', content: the bytes of the file}
+
+# FCM messages sent by the backend to the devices of the user, addressed by `fid`. Data messages only
+# (no `notification` block). All values are strings. `fcm` below is the `android` block of the FCM HTTP v1
 # message.
 x-fcm-messages:
-  encryption:
-    description: |
-      The data map has exactly one key, `payload`, in every push:
+  description: |
+    A push is only a faster way: it can be late, repeated or lost, and pushes can overtake each other. What it
+    brings is in the queue as well, apart from a ringing call.
 
-          payload = base64( nonce (12 bytes) || ciphertext || tag (16 bytes) )
+    `deviceId` is in every push. The app ignores one that is meant for another device, for example for one
+    that signed out on this phone while it was offline. Unknown keys are ignored.
 
-      It is AES-256-GCM over the UTF-8 JSON text of a `PushPayload`, with the `pushKey` that `login`
-      returned to that device, without additional data, in standard base64 with padding. The nonce is
-      random and new for every push: one nonce must never be used twice with the same key.
-
-      The app ignores a payload that does not decrypt with the key of its sign-in, has an unknown
-      `type` or lacks a property. That also covers a push meant for a user who has signed out on this
-      phone. Unknown properties are ignored, as in every other JSON of this API.
-
-      Google can still see which device gets a push, when, its size, its priority and its ttl, but
-      no number, id or text. Priority and ttl do tell calls from messages.
-    example:
-      pushKey: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
-      nonce: oKGio6Slpqeoqaqr
-      json: '{"type":"incoming_call","callId":"c_01JFD3","lineId":"line_1","from":"+12025550123"}'
-      payload: oKGio6SlpqeoqaqrnToIVDWuIIVADOmwaBepsBfzOnH+22BAvm1H6hPiESPoVCSgnxMZexuvJuQrFuqXIlIialjydhcvO1Rvhlyn1sbT6E0Kh8/RxtLNLbr7/Iv/OInZ1tfqGZyiThHWdE1tLO1+lQ==
-  incoming_call:
-    payload: '#/components/schemas/PushIncomingCall'
+    Google can see which device gets a push, when, its size, its priority, its ttl and the numbers of the
+    entry, which are times. It sees no phone number, id or text.
+  call:
+    data:
+      deviceId: The device.
+      keyId: As in `KeyId`.
+      call: A `CallAlert`, sealed as `call`, base64.
     fcm: {priority: HIGH, ttl: 0s}
     description: |
-      A call is ringing for this user. Sent once, as soon as the backend knows the caller. `ttl` 0
-      makes FCM deliver it now or never, so a device that comes online later does not ring for an
-      old call. The app starts its call service, registers the call with Android Telecom, rings and
-      opens `callEvents`, whose first frame tells it if the call is already over. If the call
-      cannot be presented, the app sends `hangupCall` with `failed` and shows a missed-call
-      notification. That includes a push that FCM delivers with normal priority to a background app,
-      because Android then refuses the service. There is no push for the end of a call.
-  changes:
-    payload: '#/components/schemas/PushChanges'
-    fcm: {priority: HIGH for a new inbound message and NORMAL otherwise, ttl: default}
+      A call is ringing for this user. Sent once to every device with a valid token, as soon as the backend
+      knows the caller. It changes nothing that is stored, so it has no number. `ttl` 0 makes FCM deliver
+      it now or never, so a device that comes online later does not ring for an old call. The app starts
+      its call service, registers the call with Android Telecom, rings and opens `callEvents`, whose first
+      frame tells it if the call is already over. If the call cannot be presented, the app sends
+      `hangupCall` with `failed` and shows a missed-call notification. That includes a push that FCM
+      delivers with normal priority to a background app, because Android then refuses the service. There is
+      no push for the end of ringing; the `call` entry follows when the call has ended.
+  entry:
+    data:
+      deviceId: The device.
+      number: As in `QueueEntry`, in decimal.
+      previous: As in `QueueEntry`, in decimal.
+      keyId: As in `QueueEntry`. Left out together with `entry`.
+      entry: The `payload` of the `QueueEntry`, unchanged. Left out if it does not fit.
+    fcm: {priority: HIGH for a received message and NORMAL otherwise, ttl: 604800s}
     description: |
-      There is something new in `getChanges`: an inbound message, a new `status` of an outbound
-      one, or an ended call. Sent after the change is visible in the feed. The app enqueues one job
-      that reads the feed; it takes nothing from the push itself, so lost, repeated and reordered
-      pushes do no harm.
+      A new entry is in the queue of this device. Sent after the entry is stored, to every device of the
+      user that has a push address, except the one that gets the entry as the reply to its own request.
+
+      FCM allows 4,096 bytes of data. `keyId` and `entry` are included if all keys and values together
+      stay within that, otherwise both are left out. The other keys and values take 110 bytes and the seal
+      1,136, so a `QueueItem` of up to 1,852 bytes of JSON fits.
+
+      If `previous` is the last number the app has stored, it stores and announces the entry without
+      contacting the backend. In every other case, and for a message with files, it reads the queue.

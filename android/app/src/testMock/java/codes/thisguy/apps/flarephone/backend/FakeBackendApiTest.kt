@@ -1,41 +1,247 @@
 package codes.thisguy.apps.flarephone.backend
 
-import java.io.File
-import java.net.URI
+import java.util.Base64
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class FakeBackendApiTest {
     @get:Rule
     val folder = TemporaryFolder()
 
-    private fun backend(scope: CoroutineScope) = FakeBackendApi(scope, { error("no media") }, File(folder.root, "media"))
+    private val key = SealingKey.generate()
+    private var now = 1_000_000L
 
-    @Test
-    fun `a simulated call is pushed encrypted with the key of the sign-in`() = runTest {
-        val backend = backend(backgroundScope)
-        val key = backend.login(LoginRequest("id-token")).pushKey
-        val push = async(start = CoroutineStart.UNDISPATCHED) { backend.pushes.first() }
-        val callId = backend.simulateIncomingCall("+12025550123")
-        assertEquals(PushPayload.IncomingCall(callId, "line-1", "+12025550123"), PushPayload.decrypt(push.await(), key))
+    private fun backend(scope: CoroutineScope) = FakeBackendApi(scope, { error("no media") }, folder.root) { now }
+
+    /** The number of the last entry at the sign-in. */
+    private var last = 0L
+
+    /** With the lines read and confirmed. */
+    private suspend fun FakeBackendApi.signIn(deviceId: String = "d1"): String {
+        val token = login(LoginRequest("id-token", deviceId, key.publicKey)).token
+        last = read().entries.last().number
+        confirmQueue(ConfirmRequest(last, key.publicKey))
+        return token
+    }
+
+    private suspend fun FakeBackendApi.read(after: Long = 0) = readQueue(QueueRequest(after, key.publicKey))
+
+    private suspend fun FakeBackendApi.send(id: String, attempt: Int, to: String = "+12025550123", vararg files: MessageFile) =
+        sendMessage(id, SendMessageRequest("line-1", listOf(to), "hi", attempt), files.toList())
+
+    private fun QueueEntry.open(): QueueItem {
+        assertEquals(key.id, keyId)
+        return BackendJson.decodeFromString(key.open(Base64.getDecoder().decode(payload), Sealing.ENTRY).decodeToString())
+    }
+
+    private fun picture() = MessageFile(folder.newFile().apply { writeText("picture") }, "image/png", "a.png")
+
+    /** Everything pushed from now on. */
+    private fun TestScope.pushesOf(backend: FakeBackendApi) = mutableListOf<Push?>().also { pushes ->
+        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { backend.pushes.collect { pushes += Push.parse(it) } }
+    }
+
+    /** [advanceUntilIdle] does not wait for the collector of [pushesOf]. */
+    private fun TestScope.settle() {
+        advanceUntilIdle()
+        runCurrent()
+    }
+
+    private suspend fun expectError(httpStatus: Int, block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: BackendException) {
+            assertEquals(httpStatus, e.httpStatus)
+            return
+        }
+        fail("expected HTTP $httpStatus")
     }
 
     @Test
-    fun `a picture is still there after a restart of the app`() = runTest {
-        val picture = folder.newFile().apply { writeText("picture") }
+    fun `a new device always finds the lines, once`() = runTest {
         val backend = backend(backgroundScope)
-        backend.sendMessage(
-            "m1", SendMessageRequest("line-1", listOf("+12025550123"), null), listOf(MessageFile(picture, "image/png", "a.png")),
-        )
-        val mediaId = backend.getChanges(null).messages.single { it.id == "m1" }.media.single().id
+        backend.signIn()
+        val page = backend.read()
+        val lines = page.entries.single()
+        assertEquals(last, lines.previous)
+        assertEquals("+12025550100", (lines.open() as QueueItem.Lines).lines.first().number)
+        assertFalse(page.more || page.renew)
 
-        assertEquals("picture", File(URI(backend(backgroundScope).mediaUrl(mediaId))).readText())
+        assertEquals(listOf(lines), backend.read().entries)
+        assertEquals(emptyList<QueueEntry>(), backend.read(lines.number).entries)
+        backend.confirmQueue(ConfirmRequest(lines.number, key.publicKey))
+        // After a restore the app starts at 0 again.
+        val again = backend.read().entries.single()
+        assertEquals(lines.number, again.previous)
+        assertTrue(again.open() is QueueItem.Lines)
+    }
+
+    @Test
+    fun `a device the backend has forgotten finds the lines, also when it asks with its old number`() = runTest {
+        val backend = backend(backgroundScope)
+        backend.login(LoginRequest("id-token", "d1", key.publicKey))
+        val first = backend.read(after = now - 1).entries.single()
+        assertEquals(0L, first.previous)
+        assertTrue(first.open() is QueueItem.Lines)
+    }
+
+    @Test
+    fun `a text, its delivery and the reply form one chain, by receipt and by push`() = runTest {
+        val backend = backend(this)
+        backend.signIn()
+        val pushes = pushesOf(backend)
+        val receipt = backend.send("m1", 1).entry!!
+        assertEquals(last, receipt.previous)
+        assertEquals("m1", (receipt.open() as QueueItem.NewMessage).message.id)
+        settle()
+
+        val pushed = pushes.map { (it as Push.Entry).entry }
+        assertEquals(receipt.number, pushed.first().previous)
+        assertEquals(QueueItem.NewStatus("m1", 1, MessageStatus.DELIVERED), pushed.first().open())
+        assertEquals(pushed.first().number, pushed.last().previous)
+        val reply = (pushed.last().open() as QueueItem.NewMessage).message
+        assertEquals(MessageDirection.INBOUND, reply.direction)
+        assertEquals(2, pushed.size)
+        // The queue has the very same sealed entries.
+        assertEquals(listOf(receipt) + pushed, backend.read().entries.dropLast(1))
+    }
+
+    @Test
+    fun `only a higher attempt sends again, and a repeat gets the same entry`() = runTest {
+        val backend = backend(this)
+        backend.signIn()
+        val first = backend.send("m1", 1, FakeBackendApi.NUMBER_UNDELIVERABLE)
+        assertEquals(first, backend.send("m1", 1, FakeBackendApi.NUMBER_UNDELIVERABLE))
+        advanceUntilIdle()
+        val second = backend.send("m1", 2)
+        assertEquals(2, (second.entry!!.open() as QueueItem.NewMessage).message.attempt)
+        assertEquals(second, backend.send("m1", 1))
+        assertEquals(second, backend.send("m1", 2))
+        advanceUntilIdle()
+        val statuses = backend.read().entries.map { it.open() }.filterIsInstance<QueueItem.NewStatus>()
+        assertEquals(
+            listOf(QueueItem.NewStatus("m1", 1, MessageStatus.FAILED), QueueItem.NewStatus("m1", 2, MessageStatus.DELIVERED)), statuses,
+        )
+
+        backend.confirmQueue(ConfirmRequest(Long.MAX_VALUE, key.publicKey))
+        assertNull(backend.send("m1", 2).entry)
+    }
+
+    @Test
+    fun `files are sealed for their place and end with the entry`() = runTest {
+        val backend = backend(backgroundScope)
+        backend.signIn()
+        val number = backend.send("m1", 1, files = arrayOf(picture())).entry!!.number
+        val file = backend.downloadFile(number, 0)
+        assertEquals(key.id, file.keyId)
+        assertEquals("picture", key.open(file.bytes, Sealing.FILE, Sealing.fileContext("m1", 0)).decodeToString())
+        expectError(404) { backend.downloadFile(number, 1) }
+        backend.confirmQueue(ConfirmRequest(number, key.publicKey))
+        expectError(404) { backend.downloadFile(number, 0) }
+    }
+
+    @Test
+    fun `read marks come back as a receipt`() = runTest {
+        val backend = backend(backgroundScope)
+        backend.signIn()
+        val pushes = pushesOf(backend)
+        assertEquals(QueueItem.Read(listOf("m1", "m2")), backend.markRead(ReadRequest(listOf("m1", "m2"))).entry!!.open())
+        assertEquals(emptyList<Push>(), pushes)
+    }
+
+    @Test
+    fun `a call rings and ends as an entry`() = runTest {
+        val backend = backend(this)
+        backend.signIn()
+        val last = backend.markRead(ReadRequest(listOf("m1"))).entry!!.number
+        val pushes = pushesOf(backend)
+        val callId = backend.simulateIncomingCall("+12025550123")
+        settle()
+
+        val ringing = pushes.first() as Push.Call
+        assertEquals("d1" to key.id, ringing.deviceId to ringing.keyId)
+        val alert = key.open(Base64.getDecoder().decode(ringing.call), Sealing.CALL).decodeToString()
+        assertEquals(CallAlert(callId, "line-1", "+12025550123", last), BackendJson.decodeFromString<CallAlert>(alert))
+        val ended = (pushes.last() as Push.Entry).entry
+        assertEquals(last, ended.previous)
+        assertEquals(CallEndReason.TIMEOUT, (ended.open() as QueueItem.EndedCall).call.endReason)
+        assertEquals(2, pushes.size)
+    }
+
+    @Test
+    fun `a new sign-in adopts what waits for the earlier device, once`() = runTest {
+        val backend = backend(backgroundScope)
+        backend.signIn("d1")
+        val waiting = backend.send("m1", 1, files = arrayOf(picture())).entry!!
+        backend.logout()
+        expectError(401) { backend.read() }
+
+        backend.signIn("d2")
+        val own = backend.read().entries.single().number
+        repeat(2) { backend.adoptQueues(AdoptRequest(listOf("d1", "d2", "unknown"))) }
+        val adopted = backend.read(own).entries.single()
+        assertEquals(own, adopted.previous)
+        assertEquals(waiting.payload, adopted.payload)
+        assertEquals("picture", key.open(backend.downloadFile(adopted.number, 0).bytes, Sealing.FILE, "m1/0").decodeToString())
+    }
+
+    @Test
+    fun `numbers go on after a restart, so that lost entries leave a gap`() = runTest {
+        val before = backend(backgroundScope)
+        before.signIn()
+        val lost = before.markRead(ReadRequest(listOf("m1"))).entry!!
+        val after = backend(backgroundScope)
+        now -= 1_000
+        val next = after.markRead(ReadRequest(listOf("m2"))).entry!!
+        assertEquals(lost.number, next.previous)
+        assertEquals(lost.number + 1, next.number)
+    }
+
+    @Test
+    fun `token and key are renewed by age`() = runTest {
+        val backend = backend(backgroundScope)
+        val token = backend.signIn()
+        now += TimeUnit.HOURS.toMillis(25)
+        assertTrue(backend.read().renew)
+        expectError(400) { backend.renewToken(RenewRequest(token.replaceFirst(".1.", ".3."))) }
+        expectError(400) { backend.renewToken(RenewRequest("next")) }
+        repeat(2) { backend.renewToken(RenewRequest(token.replaceFirst(".1.", ".2."))) }
+        assertFalse(backend.read().renew)
+
+        assertFalse(backend.confirmQueue(ConfirmRequest(0, key.publicKey)).rotate)
+        now += TimeUnit.DAYS.toMillis(7)
+        assertTrue(backend.confirmQueue(ConfirmRequest(0, key.publicKey)).rotate)
+        assertFalse(backend.confirmQueue(ConfirmRequest(0, SealingKey.generate().publicKey)).rotate)
+    }
+
+    @Test
+    fun `a push carries 1852 bytes and leaves out the entry above that`() {
+        fun push(size: Int): Map<String, String> {
+            val payload = Base64.getEncoder().encodeToString(Sealing.seal(key.publicKey, ByteArray(size), Sealing.ENTRY))
+            val entry = QueueEntry(1_798_700_000_001, 1_798_700_000_000, key.id, payload)
+            return FakeQueues.entryPush("0b8f6c1e-6a5d-4a52-9d0e-6f1f4f3b2a10", entry)
+        }
+        val whole = push(1_852)
+        assertEquals(4_094, whole.entries.sumOf { it.key.length + it.value.length })
+        assertEquals(setOf("deviceId", "number", "previous", "keyId", "entry"), whole.keys)
+        assertEquals(setOf("deviceId", "number", "previous"), push(1_853).keys)
     }
 }

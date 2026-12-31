@@ -2,15 +2,12 @@ package codes.thisguy.apps.flarephone.ui
 
 import android.Manifest
 import android.app.Application
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.telecom.TelecomManager
 import codes.thisguy.apps.flarephone.R
-import codes.thisguy.apps.flarephone.backend.Account
 import codes.thisguy.apps.flarephone.backend.Line
 import codes.thisguy.apps.flarephone.data.ContactNames
 import codes.thisguy.apps.flarephone.data.FakeSession
-import codes.thisguy.apps.flarephone.data.SessionState
 import codes.thisguy.apps.flarephone.telecom.CallManager
 import codes.thisguy.apps.flarephone.telecom.CallingSetup
 import codes.thisguy.apps.flarephone.telecom.FakeBackend
@@ -37,7 +34,7 @@ import org.robolectric.annotation.Config
 class MainViewModelTest {
     private val app: Application = RuntimeEnvironment.getApplication()
     private val line = Line("l1", "+442079460000", "GB", "Work")
-    private val session = FakeSession(Account("u", "User", listOf(line)))
+    private val session = FakeSession(listOf(line))
     private val names = object : ContactNames {
         override val version = MutableStateFlow(0)
         override suspend fun nameFor(number: String) = "Grace".takeIf { number == "+442079460018" }
@@ -68,7 +65,7 @@ class MainViewModelTest {
 
     @Test
     fun `without a line there are no calls and no texts`() = runTest {
-        session.state.value = SessionState.LoggedIn(Account("u", "User", emptyList()), "l1")
+        session.state.value = session.loggedIn.copy(lines = emptyList(), selectedLineId = "l1")
         val viewModel = viewModel()
         viewModel.placeCall("+442079460958")
         assertEquals(MainEvent.Notice(R.string.error_no_line), viewModel.events.first())
@@ -82,6 +79,15 @@ class MainViewModelTest {
         val viewModel = viewModel(notifications = false)
         viewModel.placeCall("+442079460958")
         assertEquals(MainEvent.PermissionMissing, viewModel.events.first())
+        assertNull(placed)
+    }
+
+    @Test
+    fun `without a token nothing is dialled and the user is told why`() = runTest {
+        val viewModel = viewModel()
+        session.state.value = session.loggedIn.copy(signInAgain = true)
+        viewModel.placeCall("+442079460958")
+        assertEquals(MainEvent.Notice(R.string.sign_in_again), viewModel.events.first())
         assertNull(placed)
     }
 
@@ -105,23 +111,19 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `emergency numbers go to the phone's own dialer, also without the permissions and during a call`() = runTest {
+    fun `emergency numbers are handed to Telecom, also without the other permissions and during a call`() {
         knowEmergencyNumber("911")
-        shadowOf(app.getSystemService(TelecomManager::class.java)).setSystemDialerPackage("com.example.dialer")
+        shadowOf(app).grantPermissions(Manifest.permission.CALL_PHONE)
         calls.placeCall("l1", "+442079460018", null)
-        val viewModel = viewModel(notifications = false)
-        viewModel.placeCall("911")
-        val intent = (viewModel.events.first() as MainEvent.OpenDialer).intent
-        assertEquals(Intent.ACTION_DIAL, intent.action)
-        assertEquals("com.example.dialer", intent.`package`)
-        assertEquals("tel:911", intent.dataString)
+        viewModel(notifications = false).placeCall("911")
+        val telecom = shadowOf(app.getSystemService(TelecomManager::class.java))
+        assertEquals("tel:911", telecom.allOutgoingCalls.single().address.toString())
         assertEquals("+442079460018", placed?.remoteNumber)
     }
 
     @Test
-    fun `without a system dialer an emergency number is refused`() = runTest {
+    fun `an emergency number is refused if Telecom may not be asked`() = runTest {
         knowEmergencyNumber("911")
-        shadowOf(app.getSystemService(TelecomManager::class.java)).setSystemDialerPackage(null)
         val viewModel = viewModel()
         viewModel.placeCall("911")
         assertEquals(MainEvent.Notice(R.string.error_emergency_number), viewModel.events.first())

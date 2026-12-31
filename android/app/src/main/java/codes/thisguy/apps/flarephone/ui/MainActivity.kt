@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         SyncWorker.enqueue(this)
+        appContainer.checkBackup()
     }
 
     override fun onResume() {

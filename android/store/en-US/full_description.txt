@@ -5,10 +5,11 @@ Flarephone is a phone app for numbers that live on the internet instead of on a 
 • Send and receive texts and pictures
 • Use several numbers side by side
 • Names come from your contacts, if you allow it
+• Your messages are backed up, encrypted, to your own Google Drive
 • Follows your phone's colors, in light and dark
 
 Good to know
 
 • Flarephone cannot call emergency numbers. It hands them to your phone's own app.
 • It needs a Flarephone server, which runs on Cloudflare Workers, and an account on it.
-• This version is a demo: it runs without a server, and calls play your own voice back to you.
+• This version is a demo: it runs without a server, and calls play your own voice back to you. It has no real backup: signing out deletes your messages.

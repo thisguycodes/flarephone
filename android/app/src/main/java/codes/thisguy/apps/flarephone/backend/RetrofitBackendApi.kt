@@ -1,8 +1,9 @@
 package codes.thisguy.apps.flarephone.backend
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import okhttp3.HttpUrl
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -10,6 +11,7 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
@@ -17,16 +19,17 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 class RetrofitBackendApi internal constructor(
     private val service: BackendService,
     private val eventsSocket: CallEventsSocket,
-    private val baseUrl: HttpUrl,
 ) : BackendApi {
 
     override suspend fun login(request: LoginRequest): LoginResponse = call { service.login(request) }
 
+    /** Not in OkHttp's queue: the requests that wait for the new token may take up all of its places. */
+    override suspend fun renewToken(request: RenewRequest) = call {
+        val response = withContext(Dispatchers.IO) { service.renewToken(request).execute() }
+        if (!response.isSuccessful) throw HttpException(response)
+    }
+
     override suspend fun logout() = call { service.logout() }
-
-    override suspend fun getAccount(): Account = call { service.getAccount() }
-
-    override suspend fun registerDevice(installationId: String) = call { service.registerDevice(installationId) }
 
     override suspend fun placeCall(callId: String, request: PlaceCallRequest): SdpAnswer =
         call { service.placeCall(callId, request) }
@@ -41,9 +44,19 @@ class RetrofitBackendApi internal constructor(
 
     override fun callEvents(callId: String): Flow<CallEvent> = eventsSocket.events(callId)
 
-    override suspend fun getChanges(since: String?): ChangesPage = call { service.getChanges(since) }
+    override suspend fun readQueue(request: QueueRequest): QueuePage = call { service.readQueue(request) }
 
-    override suspend fun sendMessage(messageId: String, request: SendMessageRequest, files: List<MessageFile>) = call {
+    override suspend fun confirmQueue(request: ConfirmRequest): ConfirmReply = call { service.confirmQueue(request) }
+
+    override suspend fun adoptQueues(request: AdoptRequest) = call { service.adoptQueues(request) }
+
+    override suspend fun downloadFile(number: Long, position: Int): SealedFile = call {
+        val response = service.downloadFile(number, position)
+        val body = response.body() ?: throw HttpException(response)
+        SealedFile(response.headers()["X-Key-Id"].orEmpty(), body.bytes())
+    }
+
+    override suspend fun sendMessage(messageId: String, request: SendMessageRequest, files: List<MessageFile>): Receipt = call {
         val json = BackendJson.encodeToString(request).toRequestBody(JSON)
         val body = if (files.isEmpty()) {
             json
@@ -57,8 +70,7 @@ class RetrofitBackendApi internal constructor(
         service.sendMessage(messageId, body)
     }
 
-    override fun mediaUrl(mediaId: String): String =
-        baseUrl.newBuilder().addPathSegment("media").addPathSegment(mediaId).build().toString()
+    override suspend fun markRead(request: ReadRequest): Receipt = call { service.markRead(request) }
 
     private inline fun <T> call(block: () -> T): T = try {
         block()
@@ -83,7 +95,7 @@ class RetrofitBackendApi internal constructor(
                 .addConverterFactory(BackendJson.asConverterFactory(JSON))
                 .build()
                 .create(BackendService::class.java)
-            return RetrofitBackendApi(service, CallEventsSocket(client, root), root)
+            return RetrofitBackendApi(service, CallEventsSocket(client, root))
         }
     }
 }

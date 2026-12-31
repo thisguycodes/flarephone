@@ -7,6 +7,6 @@ import kotlinx.coroutines.flow.Flow
  * flavor's fake backend). The app container routes them exactly like FCM data messages.
  */
 interface PushSource {
-    /** Encrypted, as in the data key [PushPayload.DATA_KEY] of an FCM message. */
-    val pushes: Flow<String>
+    /** The data of FCM messages, see [Push]. */
+    val pushes: Flow<Map<String, String>>
 }

@@ -2,9 +2,13 @@ package codes.thisguy.apps.flarephone.backend
 
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
@@ -17,21 +21,29 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class RetrofitBackendApiTest {
+    @get:Rule
+    val folder = TemporaryFolder()
 
     private val server = MockWebServer()
-    private val tokens = object : TokenStore {
-        override var login: LoginResponse? = LoginResponse("token-1", "key-1")
-    }
-    private var refusals = 0
+    private lateinit var identity: Identity
+    private lateinit var tokens: TokenRenewal
     private lateinit var api: RetrofitBackendApi
 
     @Before
     fun setUp() {
         server.start()
-        api = RetrofitBackendApi.create(server.url("/v1").toString(), backendClient(tokens) { refusals++ })
+        identity = Identity(File(folder.root, "identity.json"))
+        identity.signedIn("token.1.first")
+        api = RetrofitBackendApi.create(server.url("/v1").toString(), backendClient(identity) { tokens.tokenAfter(it) })
+        tokens = TokenRenewal(identity, api)
     }
 
     @After
@@ -60,41 +72,26 @@ class RetrofitBackendApiTest {
         error("unreachable")
     }
 
-    private val accountJson =
-        """{"displayName":"Sam","email":"sam@example.com","lines":[{"id":"line-1","number":"+12025550100","countryIso":"US","label":"Personal"}]}"""
-
-    @Test
-    fun `requests carry the bearer token and parse the body`() = runBlocking {
-        server.enqueue(json(accountJson))
-
-        val account = api.getAccount()
-
-        assertEquals("+12025550100", account.lines.single().number)
-        val request = take()
-        assertEquals("GET", request.method)
-        assertEquals("/v1/account", request.url.encodedPath)
-        assertEquals("Bearer token-1", request.headers["Authorization"])
-    }
-
     @Test
     fun `login sends the ID token without a bearer token`() = runBlocking {
-        server.enqueue(json("""{"token":"token-2","pushKey":"key-2"}"""))
+        server.enqueue(json("""{"token":"token-2"}"""))
 
-        assertEquals(LoginResponse("token-2", "key-2"), api.login(LoginRequest("id-token")))
+        val login = LoginRequest("id-token", "device-1", "public")
+        assertEquals(LoginResponse("token-2"), api.login(login))
 
         val request = take()
         assertEquals("/v1/auth/google", request.url.encodedPath)
         assertNull(request.headers["Authorization"])
-        assertEquals(LoginRequest("id-token"), BackendJson.decodeFromString(LoginRequest.serializer(), request.text()))
+        assertEquals(login, BackendJson.decodeFromString(LoginRequest.serializer(), request.text()))
     }
 
     @Test
     fun `calls and messages are created under the id the app chose`() = runBlocking {
         server.enqueue(json("""{"sdpAnswer":"v=0"}"""))
-        server.enqueue(noContent())
+        server.enqueue(json("{}"))
 
         assertEquals("v=0", api.placeCall("call-1", PlaceCallRequest("line-1", "+12025550123", "offer")).sdpAnswer)
-        api.sendMessage("msg-1", SendMessageRequest("line-1", listOf("+12025550123"), "hi"), emptyList())
+        api.sendMessage("msg-1", SendMessageRequest("line-1", listOf("+12025550123"), "hi", attempt = 1), emptyList())
 
         val call = take()
         assertEquals("PUT", call.method)
@@ -103,23 +100,18 @@ class RetrofitBackendApiTest {
         val message = take()
         assertEquals("PUT", message.method)
         assertEquals("/v1/messages/msg-1", message.url.encodedPath)
-        assertEquals("""{"lineId":"line-1","to":["+12025550123"],"text":"hi"}""", message.text())
+        assertEquals("""{"lineId":"line-1","to":["+12025550123"],"text":"hi","attempt":1}""", message.text())
     }
 
     @Test
-    fun `paths, queries and empty responses`() = runBlocking {
-        repeat(5) { server.enqueue(noContent()) }
-        server.enqueue(json("""{"cursor":"c 1","hasMore":true}"""))
-        server.enqueue(json("""{"cursor":"c 2","hasMore":false}"""))
+    fun `paths and empty responses`() = runBlocking {
+        repeat(4) { server.enqueue(noContent()) }
         server.enqueue(json("""{"sdpAnswer":"v=0"}"""))
 
         api.hangupCall("call 1", HangupRequest())
         api.hangupCall("call-1", HangupRequest(HangupReason.BUSY))
         api.answerMedia("call-1", SdpAnswer("v=1"))
-        api.registerDevice("fid-1")
         api.logout()
-        assertEquals("c 1", api.getChanges(null).cursor)
-        assertEquals(false, api.getChanges("c 1").hasMore)
         assertEquals("v=0", api.answerCall("call-1", SdpOffer("offer")).sdpAnswer)
 
         val hangup = take()
@@ -129,19 +121,78 @@ class RetrofitBackendApiTest {
         val media = take()
         assertEquals("/v1/calls/call-1/media/answer", media.url.encodedPath)
         assertEquals("""{"sdpAnswer":"v=1"}""", media.text())
-        val register = take()
-        assertEquals("PUT", register.method)
-        assertEquals("/v1/devices/fid-1", register.url.encodedPath)
         val logout = take()
         assertEquals("/v1/auth/logout", logout.url.encodedPath)
-        assertEquals("Bearer token-1", logout.headers["Authorization"])
-        assertNull(take().url.query)
-        val changes = take()
-        assertEquals("/v1/changes", changes.url.encodedPath)
-        assertEquals("c 1", changes.url.queryParameter("since"))
+        assertEquals("Bearer token.1.first", logout.headers["Authorization"])
         val answer = take()
         assertEquals("/v1/calls/call-1/answer", answer.url.encodedPath)
         assertEquals("""{"sdpOffer":"offer"}""", answer.text())
+    }
+
+    @Test
+    fun `sign-in answers a challenge`() = runBlocking {
+        server.enqueue(json("""{"code":"integrity_required","challenge":"hash"}""", code = 403))
+        server.enqueue(json("""{"token":"token-2"}"""))
+        val login = LoginRequest("id-token", "device-1", "public")
+
+        assertEquals("hash", expectError(403, BackendException.INTEGRITY_REQUIRED) { api.login(login) }.challenge)
+        assertEquals("token-2", api.login(login.copy(integrityToken = "verdict")).token)
+
+        assertEquals("""{"idToken":"id-token","deviceId":"device-1","publicKey":"public"}""", take().text())
+        assertEquals(
+            """{"idToken":"id-token","deviceId":"device-1","publicKey":"public","integrityToken":"verdict"}""", take().text(),
+        )
+    }
+
+    @Test
+    fun `renewal is sent with the current token`() = runBlocking {
+        server.enqueue(noContent())
+        api.renewToken(RenewRequest("token-2"))
+        val request = take()
+        assertEquals("POST /v1/auth/renew", "${request.method} ${request.url.encodedPath}")
+        assertEquals("Bearer token.1.first", request.headers["Authorization"])
+        assertEquals("""{"nextToken":"token-2"}""", request.text())
+    }
+
+    @Test
+    fun `the queue is read, confirmed and adopted`() = runBlocking {
+        server.enqueue(json("""{"entries":[{"number":7,"previous":5,"keyId":"k1","payload":"c2VhbGVk"}],"more":true,"renew":false}"""))
+        server.enqueue(json("""{"entries":[],"more":false,"renew":true}"""))
+        server.enqueue(json("""{"rotate":true}"""))
+        server.enqueue(noContent())
+        server.enqueue(json("{}"))
+
+        val page = api.readQueue(QueueRequest(5, "public", "fid-1"))
+        assertEquals(QueuePage(listOf(QueueEntry(7, 5, "k1", "c2VhbGVk")), more = true, renew = false), page)
+        assertTrue(api.readQueue(QueueRequest(7, "public")).renew)
+        assertTrue(api.confirmQueue(ConfirmRequest(7, "public")).rotate)
+        api.adoptQueues(AdoptRequest(listOf("device-0")))
+        assertNull(api.markRead(ReadRequest(listOf("m1", "m2"))).entry)
+
+        val sent = List(5) { take().let { "${it.method} ${it.url.encodedPath} ${it.text()}" } }
+        assertEquals(
+            listOf(
+                """POST /v1/queue {"after":5,"publicKey":"public","installationId":"fid-1"}""",
+                """POST /v1/queue {"after":7,"publicKey":"public"}""",
+                """POST /v1/queue/confirm {"number":7,"publicKey":"public"}""",
+                """POST /v1/queue/adopt {"deviceIds":["device-0"]}""",
+                """POST /v1/messages/read {"messageIds":["m1","m2"]}""",
+            ),
+            sent,
+        )
+    }
+
+    @Test
+    fun `a file comes as bytes with the id of its key`() = runBlocking<Unit> {
+        val body = okio.Buffer().write(byteArrayOf(0, -1, 7))
+        server.enqueue(MockResponse.Builder().addHeader("X-Key-Id", "k1").body(body).build())
+        server.enqueue(json("""{"code":"not_found"}""", code = 404))
+
+        val file = api.downloadFile(7, 0)
+        assertEquals("k1", file.keyId)
+        assertEquals(listOf<Byte>(0, -1, 7), file.bytes.toList())
+        assertEquals("/v1/queue/7/files/0", take().url.encodedPath)
+        expectError(404, "not_found") { api.downloadFile(7, 1) }
     }
 
     @Test
@@ -164,40 +215,129 @@ class RetrofitBackendApiTest {
         expectError(0, "invalid_response") { api.answerCall("call-1", SdpOffer("offer")) }
 
         server.close()
-        expectError(0, BackendException.NETWORK) { api.getAccount() }
+        expectError(0, BackendException.NETWORK) { api.logout() }
+    }
+
+    /** Knows the tokens; everything else gets [reply]. */
+    private fun requireTokens(renewalStatus: Int = 204, reply: (RecordedRequest) -> MockResponse) {
+        var valid = "token.1.newer"
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = synchronized(this) {
+                if (request.url.encodedPath == "/v1/auth/renew") {
+                    if (renewalStatus == 204) valid = BackendJson.decodeFromString<RenewRequest>(request.text()).nextToken
+                    MockResponse.Builder().code(renewalStatus).build()
+                } else if (request.headers["Authorization"] != "Bearer $valid") {
+                    json("""{"code":"unauthorized"}""", code = 401)
+                } else {
+                    reply(request)
+                }
+            }
+        }
+    }
+
+    private var taken = 0
+
+    /** Those since the last time. */
+    private fun requests() = List(server.requestCount - taken) { take() }.also { taken = server.requestCount }
+
+    @Test
+    fun `a refused request, upload or event stream is repeated with a new token`() = runBlocking {
+        val bytes = ByteArray(100_000) { (it % 251).toByte() }
+        val file = folder.newFile().apply { writeBytes(bytes) }
+        val message = SendMessageRequest("line-1", listOf("+12025550123"), attempt = 1)
+        val uses = listOf<suspend () -> Unit>(
+            { api.hangupCall("c1", HangupRequest()) },
+            { api.sendMessage("m1", message, listOf(MessageFile(file, "image/png", null))) },
+            { withTimeout(10_000) { api.callEvents("c1").toList() } },
+        )
+        for (use in uses) {
+            requireTokens { request ->
+                when {
+                    request.url.encodedPath.endsWith("events") -> webSocket { it.send("""{"type":"state","state":"ended"}""") }
+                    request.method == "PUT" -> json("{}")
+                    else -> noContent()
+                }
+            }
+            use()
+            val (refused, renewal, repeated) = requests().also { assertEquals(3, it.size) }
+            assertEquals("/v1/auth/renew", renewal.url.encodedPath)
+            assertEquals(refused.headers["Authorization"], renewal.headers["Authorization"])
+            assertEquals("Bearer ${identity.token.value}", repeated.headers["Authorization"])
+            assertEquals(refused.url, repeated.url)
+            assertEquals(refused.body, repeated.body)
+        }
     }
 
     @Test
-    fun `a 401 is reported, also on the event stream`() = runBlocking<Unit> {
-        server.enqueue(json("""{"code":"unauthorized"}""", code = 401))
-        expectError(401, BackendException.UNAUTHORIZED) { api.getAccount() }
-        assertEquals(1, refusals)
-
-        server.enqueue(json("""{"code":"unauthorized"}""", code = 401))
-        expectError(401, BackendException.UNAUTHORIZED) { withTimeout(10_000) { api.callEvents("call-1").toList() } }
-        assertEquals(2, refusals)
-        assertEquals(2, server.requestCount)
+    fun `requests that are refused together renew the token once`() = runBlocking {
+        requireTokens { noContent() }
+        // As many as OkHttp has under way at the same time, and some that wait for a place.
+        withTimeout(20_000) { List(8) { async(Dispatchers.IO) { api.hangupCall("c$it", HangupRequest()) } }.awaitAll() }
+        assertEquals(1, requests().count { it.url.encodedPath == "/v1/auth/renew" })
+        assertTrue(identity.token.value!!.startsWith("token.2."))
     }
 
     @Test
-    fun `wrong credentials and other errors do not count as a refused token`() = runBlocking<Unit> {
+    fun `only a refused renewal ends the sign-in`() = runBlocking<Unit> {
+        requireTokens(renewalStatus = 503) { noContent() }
+        expectError(401, BackendException.UNAUTHORIZED) { api.logout() }
+        val sent = requests()
+        // Left alone: a sign-out needs no new token.
+        assertEquals(1, sent.size)
+
+        expectError(401, BackendException.UNAUTHORIZED) { api.hangupCall("c1", HangupRequest()) }
+        assertEquals("token.1.first", identity.token.value)
+        val next = BackendJson.decodeFromString<RenewRequest>(requests().last().text()).nextToken
+
+        requireTokens(renewalStatus = 401) { noContent() }
+        expectError(401, BackendException.UNAUTHORIZED) { api.hangupCall("c1", HangupRequest()) }
+        // The same successor as before: the first try may have arrived.
+        assertEquals(next, BackendJson.decodeFromString<RenewRequest>(requests().last().text()).nextToken)
+        assertNull(identity.token.value)
+
+        expectError(401, BackendException.UNAUTHORIZED) { api.hangupCall("c1", HangupRequest()) }
+        assertNull(requests().single().headers["Authorization"])
+    }
+
+    @Test
+    fun `without a network the token stays`() = runBlocking<Unit> {
+        server.close()
+        expectError(0, BackendException.NETWORK) { tokens.renew() }
+        assertEquals("token.1.first", identity.token.value)
+    }
+
+    @Test
+    fun `a new token that is refused as well is not tried for ever`() = runBlocking<Unit> {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) =
+                if (request.url.encodedPath == "/v1/auth/renew") noContent() else MockResponse.Builder().code(401).build()
+        }
+        expectError(401, BackendException.UNAUTHORIZED) { api.hangupCall("c1", HangupRequest()) }
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun `wrong credentials and other errors renew nothing`() = runBlocking<Unit> {
         server.enqueue(json("""{"code":"unauthorized"}""", code = 401))
-        expectError(401, BackendException.UNAUTHORIZED) { api.login(LoginRequest("expired")) }
+        expectError(401, BackendException.UNAUTHORIZED) { api.login(LoginRequest("expired", "device-1", "public")) }
         for (status in listOf(400, 403, 404, 429, 500)) {
             server.enqueue(MockResponse.Builder().code(status).build())
-            expectError(status, "http_$status") { api.getAccount() }
+            expectError(status, "http_$status") { api.hangupCall("c1", HangupRequest()) }
         }
-        assertEquals(0, refusals)
+        assertEquals(6, server.requestCount)
+        assertEquals("token.1.first", identity.token.value)
     }
 
     @Test
     fun `files travel with the message`() = runBlocking {
         val bytes = ByteArray(300) { (it % 251).toByte() }
         val file = File.createTempFile("cat", null).apply { writeBytes(bytes) }
-        server.enqueue(noContent())
+        server.enqueue(json("""{"entry":{"number":7,"previous":5,"keyId":"k1","payload":"c2VhbGVk"}}"""))
 
-        api.sendMessage("msg-1", SendMessageRequest("line-1", listOf("+12025550123")), listOf(MessageFile(file, "image/png", "cat.png")))
+        val message = SendMessageRequest("line-1", listOf("+12025550123"), attempt = 2)
+        val receipt = api.sendMessage("msg-1", message, listOf(MessageFile(file, "image/png", "cat.png")))
         file.delete()
+        assertEquals(QueueEntry(7, 5, "k1", "c2VhbGVk"), receipt.entry)
 
         val request = take()
         assertEquals("PUT", request.method)
@@ -205,15 +345,10 @@ class RetrofitBackendApiTest {
         assertTrue(request.headers["Content-Type"]!!.startsWith("multipart/form-data"))
         val body = request.body!!
         assertTrue(body.utf8().contains("name=\"message\""))
-        assertTrue(body.utf8().contains("""{"lineId":"line-1","to":["+12025550123"]}"""))
+        assertTrue(body.utf8().contains("""{"lineId":"line-1","to":["+12025550123"],"attempt":2}"""))
         assertTrue(body.utf8().contains("name=\"file\"; filename=\"cat.png\""))
         assertTrue(body.utf8().contains("Content-Type: image/png"))
         assertTrue(body.indexOf(bytes) > 0)
-    }
-
-    @Test
-    fun `media has an address at the backend`() {
-        assertEquals(server.url("/v1/media/media%2F1").toString(), api.mediaUrl("media/1"))
     }
 
     // ---- Call event WebSocket -----------------------------------------------------------------
@@ -256,7 +391,7 @@ class RetrofitBackendApiTest {
         )
         val upgrade = take()
         assertEquals("/v1/calls/call-1/events", upgrade.url.encodedPath)
-        assertEquals("Bearer token-1", upgrade.headers["Authorization"])
+        assertEquals("Bearer token.1.first", upgrade.headers["Authorization"])
     }
 
     @Test

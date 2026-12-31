@@ -70,7 +70,10 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.isReturnDefaultValues = true
-        unitTests.all { it.jvmArgs("-XX:+UseParallelGC", "-XX:TieredStopAtLevel=1") }
+        unitTests.all {
+            it.jvmArgs("-XX:+UseParallelGC", "-XX:TieredStopAtLevel=1")
+            it.inputs.file(rootProject.file("../docs/sealing-vector.json"))
+        }
     }
     lint {
         // The lint tasks check everything; release builds would run a part of it a second time.
@@ -92,6 +95,10 @@ androidComponents {
             BuildConfigField("String", "\"$id\"", null)
         })
     }
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 kotlin {
@@ -132,15 +139,14 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.coil.compose)
-    implementation(libs.coil.network.okhttp)
     implementation(libs.webrtc)
 
-    // Sign in with Google; the mock flavor makes up its user.
+    // Sign-in with Google, the permission for Drive, the key of the backup, Play Integrity. The mock flavor
+    // has local stand-ins.
     "prodImplementation"(libs.googleid)
-    // The checks in ProfileChecks.kt.
-    "mockImplementation"(libs.googleid)
-    "mockImplementation"(libs.play.services.auth)
-    "mockImplementation"(libs.play.services.blockstore)
+    "prodImplementation"(libs.play.services.auth)
+    "prodImplementation"(libs.play.services.blockstore)
+    "prodImplementation"(libs.play.integrity)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

@@ -21,6 +21,7 @@ webrtc = "150.7871.10"
 googleid = "1.2.1"
 playServicesAuth = "22.0.0"
 playServicesBlockstore = "16.4.0"
+playIntegrity = "1.7.0"
 junit = "4.13.2"
 robolectric = "4.18.1"
 
@@ -51,11 +52,11 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
-coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
 webrtc = { module = "io.github.webrtc-sdk:android", version.ref = "webrtc" }
 googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version.ref = "googleid" }
 play-services-auth = { module = "com.google.android.gms:play-services-auth", version.ref = "playServicesAuth" }
 play-services-blockstore = { module = "com.google.android.gms:play-services-auth-blockstore", version.ref = "playServicesBlockstore" }
+play-integrity = { module = "com.google.android.play:integrity", version.ref = "playIntegrity" }
 junit = { module = "junit:junit", version.ref = "junit" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 

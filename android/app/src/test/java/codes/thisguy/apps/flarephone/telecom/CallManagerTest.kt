@@ -1,9 +1,9 @@
 package codes.thisguy.apps.flarephone.telecom
 
 import codes.thisguy.apps.flarephone.backend.BackendException
+import codes.thisguy.apps.flarephone.backend.CallAlert
 import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.CallEndReason
-import codes.thisguy.apps.flarephone.backend.PushPayload
 import codes.thisguy.apps.flarephone.data.CallRecord
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,7 +31,7 @@ class CallManagerTest {
         backgroundScope, backend, { media }, log, notifications, host, { currentTime }, { "id${++ids}" },
     )
 
-    private fun push(callId: String = "c1", from: String = "+12025550101") = PushPayload.IncomingCall(callId, "line", from)
+    private fun push(callId: String = "c1", from: String = "+12025550101") = CallAlert(callId, "line", from, last = 0)
 
     private val CallManager.state get() = current.value!!.state.value
 
@@ -228,7 +228,7 @@ class CallManagerTest {
     }
 
     @Test
-    fun `a missed call that the change feed brought first is not announced again`() = runTest {
+    fun `a missed call that the queue brought first is not announced again`() = runTest {
         val manager = manager()
         manager.onIncomingCallPush(push(), "Ada")
         manager.attach()
@@ -243,7 +243,7 @@ class CallManagerTest {
     }
 
     @Test
-    fun `what the change feed says about a call stays when the ring limit ends it here`() = runTest {
+    fun `what the queue says about a call stays when the ring limit ends it here`() = runTest {
         backend.streamsBroken = true
         val manager = manager()
         manager.onIncomingCallPush(push(), "Ada")

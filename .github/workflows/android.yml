@@ -15,8 +15,8 @@ concurrency:
 
 jobs:
   # Pull requests check the debug build; main checks the build that is then published. The parts run
-  # side by side. Everything is checked on the mock flavor; prod differs from it by three small
-  # files and only has to compile, with any client id for the Google sign-in.
+  # side by side. Everything is checked on the mock flavor. What prod has instead, in
+  # src/prod, needs Google's services and is only compiled here, with any client id for the sign-in.
   app:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest

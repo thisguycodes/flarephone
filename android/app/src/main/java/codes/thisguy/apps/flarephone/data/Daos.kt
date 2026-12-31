@@ -14,6 +14,9 @@ interface CallDao {
     @Query("SELECT * FROM calls ORDER BY startedAt DESC")
     fun observeAll(): Flow<List<CallRecord>>
 
+    @Query("SELECT * FROM calls ORDER BY startedAt, callId")
+    suspend fun all(): List<CallRecord>
+
     @Query("SELECT * FROM calls WHERE telecomId = :telecomId LIMIT 1")
     suspend fun byTelecomId(telecomId: String): CallRecord?
 
@@ -24,7 +27,7 @@ interface CallDao {
     suspend fun upsert(call: CallRecord)
 
     /**
-     * Adds a call that ended on this phone. False if the change feed has already brought it: the
+     * Adds a call that ended on this phone. False if the queue has already brought it: the
      * backend's record stays, and only [CallRecord.telecomId] is added.
      */
     @Transaction
@@ -45,7 +48,7 @@ interface CallDao {
 interface MessageDao {
     /** Newest first. With MAX() SQLite takes the other columns from the newest message. */
     @Query(
-        "SELECT conversationId AS id, text, attachments, MAX(sentAt) AS updatedAt, SUM(unread) AS unreadCount " +
+        "SELECT conversationId AS id, text, attachments, MAX(sentAt) AS updatedAt, SUM(read = 'UNREAD') AS unreadCount " +
             "FROM messages GROUP BY conversationId ORDER BY updatedAt DESC",
     )
     fun observeConversations(): Flow<List<ConversationItem>>
@@ -53,31 +56,79 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY sentAt, id")
     fun observeConversation(conversationId: String): Flow<List<MessageRecord>>
 
+    @Query("SELECT * FROM messages ORDER BY sentAt, id")
+    suspend fun all(): List<MessageRecord>
+
     @Query("SELECT * FROM messages WHERE id IN (:ids)")
     suspend fun byIds(ids: List<String>): List<MessageRecord>
 
     @Query("SELECT * FROM messages WHERE status = 'QUEUED' ORDER BY sentAt")
     suspend fun queued(): List<MessageRecord>
 
+    /** With files in [place], an [Attachment.Place]. */
+    @Query("SELECT * FROM messages WHERE attachments LIKE '%\"' || :place || '\"%' ORDER BY sentAt")
+    suspend fun withFiles(place: String): List<MessageRecord>
+
     @Upsert
-    suspend fun upsert(messages: List<MessageRecord>)
+    suspend fun upsert(message: MessageRecord)
 
-    /** What became of a queued message, unless the change feed has already told. */
-    @Query("UPDATE messages SET status = :status WHERE id = :id AND status = 'QUEUED'")
-    suspend fun settle(id: String, status: MessageStatus)
+    /** Changes nothing if the file is not in [from] any more. */
+    @Transaction
+    suspend fun setPlace(id: String, position: Int, place: Attachment.Place, from: Attachment.Place) {
+        val message = byIds(listOf(id)).single()
+        if (message.attachments[position].place != from) return
+        val attachments = message.attachments.toMutableList()
+        attachments[position] = attachments[position].copy(place = place, entry = null)
+        upsert(message.copy(attachments = attachments))
+    }
 
-    @Query("UPDATE messages SET status = 'QUEUED', sentAt = :now WHERE id = :id AND status = 'FAILED'")
+    /** What became of a queued message, unless the queue has already told. */
+    @Query("UPDATE messages SET status = :status WHERE id = :id AND attempt = :attempt AND status = 'QUEUED'")
+    suspend fun settle(id: String, attempt: Int, status: MessageStatus)
+
+    @Query("UPDATE messages SET status = 'QUEUED', attempt = attempt + 1, sentAt = :now WHERE id = :id AND status = 'FAILED'")
     suspend fun queueAgain(id: String, now: Long)
 
-    @Query("UPDATE messages SET unread = 0 WHERE conversationId = :conversationId AND unread")
-    suspend fun markRead(conversationId: String)
+    /** Returns how many were unread. */
+    @Query("UPDATE messages SET read = 'READ_HERE' WHERE conversationId = :conversationId AND read = 'UNREAD'")
+    suspend fun markRead(conversationId: String): Int
+
+    @Query("SELECT id FROM messages WHERE read = 'READ_HERE' LIMIT :limit")
+    suspend fun readHere(limit: Int): List<String>
+
+    /** The backend knows it. */
+    @Query("UPDATE messages SET read = 'READ' WHERE id IN (:ids)")
+    suspend fun setRead(ids: List<String>)
+
+    @Query("SELECT EXISTS (SELECT * FROM messages WHERE conversationId = :conversationId AND read = 'UNREAD')")
+    suspend fun hasUnread(conversationId: String): Boolean
 }
 
 @Dao
-interface SyncStateDao {
-    @Query("SELECT * FROM sync_state")
-    suspend fun get(): SyncState?
+interface StateDao {
+    @Query("SELECT * FROM state")
+    fun observe(): Flow<AppState?>
+
+    @Query("SELECT * FROM state")
+    suspend fun get(): AppState?
 
     @Upsert
-    suspend fun save(state: SyncState)
+    suspend fun save(state: AppState)
+
+    @Query("UPDATE state SET selectedLineId = :lineId")
+    suspend fun selectLine(lineId: String)
+
+    /** The name and the address of the same user can change. */
+    @Query("UPDATE state SET email = :email, name = :name")
+    suspend fun rename(email: String, name: String)
+
+    /** The queue is read again from the start. */
+    @Query("UPDATE state SET restored = 1, last = 0")
+    suspend fun setRestored()
+
+    @Query("UPDATE state SET lastBackup = :time")
+    suspend fun setLastBackup(time: Long)
+
+    @Query("UPDATE state SET confirmed = :number")
+    suspend fun setConfirmed(number: Long)
 }

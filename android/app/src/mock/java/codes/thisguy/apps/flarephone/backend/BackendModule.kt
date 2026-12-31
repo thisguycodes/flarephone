@@ -2,7 +2,6 @@ package codes.thisguy.apps.flarephone.backend
 
 import android.content.Context
 import codes.thisguy.apps.flarephone.media.LoopbackRemotePeer
-import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -12,7 +11,5 @@ import okhttp3.OkHttpClient
 object BackendModule {
     @Suppress("UNUSED_PARAMETER")
     fun create(context: Context, client: OkHttpClient): BackendApi =
-        FakeBackendApi(
-            CoroutineScope(SupervisorJob() + Dispatchers.Default), { LoopbackRemotePeer(context) }, File(context.filesDir, "media"),
-        )
+        FakeBackendApi(CoroutineScope(SupervisorJob() + Dispatchers.Default), { LoopbackRemotePeer(context) }, context.filesDir)
 }

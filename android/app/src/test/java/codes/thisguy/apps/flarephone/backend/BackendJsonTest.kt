@@ -9,11 +9,9 @@ import org.junit.Test
 class BackendJsonTest {
 
     @Test
-    fun `defaults are encoded and nulls are omitted`() {
-        val media = BackendJson.encodeToJsonElement(MediaRef("media-1", "image/png")).jsonObject
-        assertEquals(setOf("id", "contentType"), media.keys)
-        val page = BackendJson.encodeToJsonElement(ChangesPage(cursor = "c", hasMore = false)).jsonObject
-        assertEquals(setOf("messages", "calls", "cursor", "hasMore"), page.keys)
+    fun `nulls are omitted`() {
+        val media = BackendJson.encodeToJsonElement(MediaRef("image/png")).jsonObject
+        assertEquals(setOf("contentType"), media.keys)
     }
 
     @Test
@@ -32,6 +30,20 @@ class BackendJsonTest {
     }
 
     @Test
+    fun `queue items are polymorphic on type`() {
+        val items = mapOf(
+            """{"type":"status","messageId":"m1","attempt":2,"status":"delivered"}""" to
+                QueueItem.NewStatus("m1", 2, MessageStatus.DELIVERED),
+            """{"type":"call","call":{"callId":"c1","direction":"inbound","lineId":"l1","from":"","to":"+1","startedAt":5}}""" to
+                QueueItem.EndedCall(CallInfo("c1", CallDirection.INBOUND, "l1", "", "+1", startedAt = 5)),
+            """{"type":"read","messageIds":["m1"],"future":1}""" to QueueItem.Read(listOf("m1")),
+            """{"type":"lines","lines":[{"id":"l1","number":"+1","countryIso":"US","label":"Work"}]}""" to
+                QueueItem.Lines(listOf(Line("l1", "+1", "US", "Work"))),
+        )
+        for ((json, item) in items) assertEquals(item, BackendJson.decodeFromString<QueueItem>(json))
+    }
+
+    @Test
     fun `unknown keys are ignored and unknown optional enum values fall back`() {
         val info = BackendJson.decodeFromString(
             CallInfo.serializer(),
@@ -41,10 +53,6 @@ class BackendJsonTest {
         assertEquals(CallDirection.OUTBOUND, info.direction)
         assertNull(info.endReason)
         assertNull(info.answeredAt)
-        assertEquals(
-            ChangesPage(cursor = "c", hasMore = false),
-            BackendJson.decodeFromString(ChangesPage.serializer(), """{"cursor":"c","hasMore":false}"""),
-        )
         assertEquals(ApiError("line_busy"), BackendJson.decodeFromString(ApiError.serializer(), """{"code":"line_busy"}"""))
     }
 }

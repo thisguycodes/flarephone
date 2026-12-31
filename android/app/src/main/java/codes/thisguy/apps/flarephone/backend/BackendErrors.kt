@@ -20,7 +20,7 @@ internal fun backendExceptionOf(httpStatus: Int, errorBody: String?, cause: Thro
         501 -> BackendException.NOT_SUPPORTED
         else -> "http_$httpStatus"
     }
-    return BackendException(httpStatus, code, error?.message?.takeIf { it.isNotEmpty() } ?: "HTTP $httpStatus", cause)
+    return BackendException(httpStatus, code, error?.message?.takeIf { it.isNotEmpty() } ?: "HTTP $httpStatus", cause, error?.challenge)
 }
 
 internal fun networkException(cause: Throwable): BackendException =
@@ -45,8 +45,9 @@ internal fun Throwable.toBackendException(): BackendException = when (this) {
 /**
  * A failure that says nothing definite about the request: transport trouble, a timeout, rate
  * limiting or a server error. The request may or may not have been applied, and repeating it
- * (under the same id) is the way to find out.
+ * (under the same id) is the way to find out. So is a 401: the token could not be renewed just now, or
+ * the user has to sign in again; either way the request comes later.
  */
 internal val BackendException.isTransient: Boolean
-    get() = code == BackendException.NETWORK || httpStatus == 408 || httpStatus == 429 ||
+    get() = code == BackendException.NETWORK || httpStatus == 401 || httpStatus == 408 || httpStatus == 429 ||
         (httpStatus >= 500 && httpStatus != 501)

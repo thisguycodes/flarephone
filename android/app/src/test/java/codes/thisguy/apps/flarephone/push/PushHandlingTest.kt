@@ -1,85 +1,140 @@
 package codes.thisguy.apps.flarephone.push
 
-import codes.thisguy.apps.flarephone.backend.BackendJson
+import codes.thisguy.apps.flarephone.backend.CallAlert
 import codes.thisguy.apps.flarephone.backend.CallDirection
-import codes.thisguy.apps.flarephone.backend.LoginResponse
-import codes.thisguy.apps.flarephone.backend.PushPayload
-import codes.thisguy.apps.flarephone.backend.TokenStore
+import codes.thisguy.apps.flarephone.backend.MediaRef
+import codes.thisguy.apps.flarephone.backend.QueueItem
+import codes.thisguy.apps.flarephone.backend.Sealing
+import codes.thisguy.apps.flarephone.backend.SealingKey
 import codes.thisguy.apps.flarephone.data.CallRecord
-import codes.thisguy.apps.flarephone.data.FakeContactNames
-import codes.thisguy.apps.flarephone.data.FakeSession
+import codes.thisguy.apps.flarephone.data.REMOTE
 import codes.thisguy.apps.flarephone.data.SessionState
-import codes.thisguy.apps.flarephone.telecom.FakeCallDao
-import java.util.Base64
-import javax.crypto.Cipher
-import javax.crypto.spec.SecretKeySpec
+import codes.thisguy.apps.flarephone.data.TestPhone
+import codes.thisguy.apps.flarephone.data.inbound
+import codes.thisguy.apps.flarephone.data.missedCall
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class PushHandlingTest {
-    private val key = ByteArray(32) { it.toByte() }
-    private val session = FakeSession()
-    private val tokens = object : TokenStore {
-        override var login: LoginResponse? = LoginResponse("token", Base64.getEncoder().encodeToString(key))
-    }
-    private val callLog = FakeCallDao()
-    private val rung = mutableListOf<Pair<PushPayload.IncomingCall, String?>>()
-    private var syncs = 0
-    private val handler = PushHandler(
-        session, tokens, callLog, FakeContactNames(mapOf("+12025550123" to "Ada")),
-        ring = { push, name -> rung += push to name }, requestSync = { syncs++ },
-    )
-    private val call = PushPayload.IncomingCall("c1", "line1", "+12025550123")
+    private val phone = TestPhone()
+    private val backend = phone.backend
+    private val call = CallAlert("c1", "line1", REMOTE, last = 0)
 
-    private fun encrypt(json: String, key: ByteArray): String {
-        val cipher = Cipher.getInstance(PushPayload.CIPHER)
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"))
-        return Base64.getEncoder().encodeToString(cipher.iv + cipher.doFinal(json.encodeToByteArray()))
-    }
+    @After
+    fun tearDown() = phone.db.close()
 
-    private fun handle(push: PushPayload, key: ByteArray = this.key) =
-        runBlocking { handler.handle(encrypt(BackendJson.encodeToString(push), key)) }
+    private fun message(id: String, vararg media: MediaRef) = backend.put(QueueItem.NewMessage(inbound(id, id, *media)))
 
     @Test
-    fun `nothing is handled while logged out`() {
-        session.state.value = SessionState.LoggedOut
-        handle(call)
-        handle(PushPayload.Changes)
-        assertTrue(rung.isEmpty())
-        assertEquals(0, syncs)
+    fun `an entry in order is stored and announced, restarts the hour and needs no sync`() = runBlocking {
+        phone.push(message("m1"))
+        phone.push(backend.put(QueueItem.EndedCall(missedCall("c1"))))
+        assertEquals(listOf("m1"), phone.notifications.shown.map { it.text })
+        assertEquals(listOf("c1" to "ThisGuy"), phone.notifications.missed)
+        assertEquals(2, phone.upToDates)
+        assertEquals(0, phone.syncRequests)
+        assertTrue(backend.reads.isEmpty())
     }
 
     @Test
-    fun `a call shows the contact name`() {
-        handle(call)
-        handle(call.copy(from = "+12025550142"))
-        assertEquals(listOf(call to "Ada", call.copy(from = "+12025550142") to null), rung)
+    fun `the same entry again changes nothing`() = runBlocking {
+        val entry = message("m1")
+        repeat(2) { phone.push(entry) }
+        assertEquals(1, phone.notifications.shown.size)
+        assertEquals(0, phone.syncRequests)
+        assertEquals(2, phone.upToDates)
     }
 
     @Test
-    fun `a push for the sign-in before this one, or that is not readable, is ignored`() = runBlocking {
-        handle(call, key = ByteArray(32))
-        handler.handle("not base64")
-        handler.handle(encrypt("""{"type":"voicemail"}""", key))
-        assertTrue(rung.isEmpty())
-        assertEquals(0, syncs)
+    fun `entries in the wrong order are all there after the sync`() = runBlocking {
+        val first = message("m1")
+        val second = message("m2")
+        phone.push(second)
+        assertEquals(1 to 0, phone.syncRequests to phone.upToDates)
+        phone.push(first)
+        phone.sync.run()
+        phone.push(second)
+        assertEquals(listOf("m1", "m2"), phone.notifications.shown.map { it.text })
+        assertTrue(phone.notifications.notices.isEmpty())
     }
 
     @Test
-    fun `a push that comes again after the call ended is dropped`() {
-        callLog.records += CallRecord("c1", "telecom-1", "line1", CallDirection.INBOUND, call.from, 1, 2, 3, null)
-        handle(call)
-        assertTrue(rung.isEmpty())
-        handle(call.copy(callId = "c2"))
-        assertEquals("c2", rung.single().first.callId)
+    fun `an entry without its content, for an unknown key, or with a picture needs a sync`() = runBlocking {
+        val large = message("m1")
+        phone.push(mapOf("deviceId" to phone.identity.deviceId, "number" to "${large.number}", "previous" to "0"))
+        assertEquals(1 to 0, phone.syncRequests to phone.upToDates)
+        phone.push(large)
+
+        phone.push(message("m2", MediaRef("image/png")))
+        assertEquals(2 to 2, phone.syncRequests to phone.upToDates)
+        assertEquals(2, phone.notifications.shown.size)
+        phone.sync.run()
+
+        phone.push(backend.put(QueueItem.NewMessage(inbound("m3")), SealingKey.generate().publicKey))
+        assertEquals(3, phone.syncRequests)
+        // The sync reports it, not the push.
+        assertTrue(phone.notifications.notices.isEmpty())
     }
 
     @Test
-    fun `a push about changes only requests a sync`() {
-        handle(PushPayload.Changes)
-        assertEquals(1, syncs)
-        assertTrue(rung.isEmpty())
+    fun `a call shows the contact name`() = runBlocking {
+        phone.pushCall(call)
+        phone.pushCall(call.copy(from = "+12025550142"))
+        assertEquals(listOf(call to "ThisGuy", call.copy(from = "+12025550142") to null), phone.rung)
+        assertEquals(0 to 0, phone.syncRequests to phone.upToDates)
+    }
+
+    @Test
+    fun `a call also shows that entries are missing`() = runBlocking {
+        val number = message("m1").number
+        phone.pushCall(call.copy(last = number))
+        assertEquals(1 to 1, phone.rung.size to phone.syncRequests)
+        phone.sync.run()
+        phone.pushCall(call.copy(callId = "c2", last = number))
+        assertEquals(2 to 1, phone.rung.size to phone.syncRequests)
+    }
+
+    @Test
+    fun `a push that comes again after the call ended is dropped`() = runBlocking {
+        phone.db.callDao().upsert(CallRecord("c1", "telecom-1", "line1", CallDirection.INBOUND, REMOTE, 1, 2, 3, null))
+        phone.pushCall(call)
+        assertTrue(phone.rung.isEmpty())
+        phone.pushCall(call.copy(callId = "c2"))
+        assertEquals("c2", phone.rung.single().first.callId)
+    }
+
+    @Test
+    fun `a call that cannot be read is reported`() = runBlocking {
+        phone.pushCall(call, SealingKey.generate().publicKey)
+        assertEquals(1, phone.unreadableCalls)
+        phone.push(
+            mapOf("deviceId" to phone.identity.deviceId, "keyId" to Sealing.keyId(phone.identity.publicKey), "call" to "not base64"),
+        )
+        assertEquals(2, phone.unreadableCalls)
+        assertTrue(phone.rung.isEmpty())
+    }
+
+    @Test
+    fun `nothing is handled while logged out, for another device, or if it is not ours`() = runBlocking {
+        phone.push(message("m1"), deviceId = "earlier")
+        phone.push(mapOf("deviceId" to phone.identity.deviceId, "type" to "voicemail"))
+        phone.session.state.value = SessionState.LoggedOut
+        phone.pushCall(call)
+        phone.push(message("m2"))
+        assertTrue(phone.rung.isEmpty() && phone.notifications.shown.isEmpty())
+        assertEquals(0 to 0, phone.syncRequests to phone.upToDates)
+    }
+
+    @Test
+    fun `entries are still stored when the user has to sign in again`() = runBlocking {
+        phone.session.state.value = phone.session.loggedIn.copy(signInAgain = true)
+        phone.push(message("m1"))
+        assertEquals(1, phone.notifications.shown.size)
     }
 }

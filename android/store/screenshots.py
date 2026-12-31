@@ -73,7 +73,7 @@ def prepare():
     for command in ("enter", "clock -e hhmm 0900", "battery -e level 100 -e plugged false",
                     "network -e wifi show -e level 4 -e fully true", "notifications -e visible false"):
         shell(f"am broadcast -a com.android.systemui.demo -e command {command}")
-    for permission in ("RECORD_AUDIO", "POST_NOTIFICATIONS", "READ_CONTACTS"):
+    for permission in ("RECORD_AUDIO", "POST_NOTIFICATIONS", "CALL_PHONE", "READ_CONTACTS"):
         shell(f"pm grant {PACKAGE} android.permission.{permission}")
     shell(f"appops set {PACKAGE} USE_FULL_SCREEN_INTENT allow")
     contacts = "content insert --uri content://com.android.contacts"

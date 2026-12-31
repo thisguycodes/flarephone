@@ -1,26 +1,25 @@
 package codes.thisguy.apps.flarephone.backend
 
 import okhttp3.RequestBody
+import okhttp3.ResponseBody
+import retrofit2.Call
+import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
-import retrofit2.http.Query
 
 /** Retrofit mapping of docs/backend-api.yaml. Paths are relative to the `/v1/` base URL. */
 internal interface BackendService {
     @POST("auth/google")
     suspend fun login(@Body request: LoginRequest): LoginResponse
 
+    @POST("auth/renew")
+    fun renewToken(@Body request: RenewRequest): Call<Unit>
+
     @POST("auth/logout")
     suspend fun logout()
-
-    @GET("account")
-    suspend fun getAccount(): Account
-
-    @PUT("devices/{installationId}")
-    suspend fun registerDevice(@Path("installationId") installationId: String)
 
     @PUT("calls/{callId}")
     suspend fun placeCall(@Path("callId") callId: String, @Body request: PlaceCallRequest): SdpAnswer
@@ -37,9 +36,21 @@ internal interface BackendService {
     @POST("calls/{callId}/dtmf")
     suspend fun sendDtmf(@Path("callId") callId: String, @Body request: DtmfRequest)
 
-    @GET("changes")
-    suspend fun getChanges(@Query("since") since: String?): ChangesPage
+    @POST("queue")
+    suspend fun readQueue(@Body request: QueueRequest): QueuePage
+
+    @POST("queue/confirm")
+    suspend fun confirmQueue(@Body request: ConfirmRequest): ConfirmReply
+
+    @POST("queue/adopt")
+    suspend fun adoptQueues(@Body request: AdoptRequest)
+
+    @GET("queue/{number}/files/{position}")
+    suspend fun downloadFile(@Path("number") number: Long, @Path("position") position: Int): Response<ResponseBody>
 
     @PUT("messages/{messageId}")
-    suspend fun sendMessage(@Path("messageId") messageId: String, @Body message: RequestBody)
+    suspend fun sendMessage(@Path("messageId") messageId: String, @Body message: RequestBody): Receipt
+
+    @POST("messages/read")
+    suspend fun markRead(@Body request: ReadRequest): Receipt
 }

@@ -1,7 +1,7 @@
 # Backend API guide
 
 Companion to [`backend-api.yaml`](backend-api.yaml), which is the whole contract: endpoints, ids,
-repeated requests, errors, event stream, change feed and pushes are defined there and not repeated
+repeated requests, errors, event stream, queue, sealing and pushes are defined there and not repeated
 here. This document has what the YAML cannot say: how a call runs across all parties, what the
 backend is expected to do at Cloudflare and at the phone provider, and which limits it must meet.
 The backend is not part of this repository.
@@ -65,7 +65,7 @@ The app holds at most one call at a time: a second inbound call is declined as `
   **[inferred]**
 - **Hold** is local to the phone and the backend is not told: the other party hears silence. SIP hold,
   re-INVITE and hold music are not documented by Cloudflare.
-- **`incoming_call` needs high priority.** Ringing needs a foreground service, and a high-priority FCM message
+- **A call push needs high priority.** Ringing needs a foreground service, and a high-priority FCM message
   is what lets a background app start one.
   <https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start>
 - **Several devices** on one account all ring. The first `answerCall` wins; the others get `409 call_gone` and
@@ -98,8 +98,8 @@ sequenceDiagram
     BE-->>CF: 204 (acknowledges only, does not answer)
     BE->>CF: GET /sip/calls/{cfCallId}
     CF-->>BE: sipFrom, sipTo, status
-    BE->>FCM: incoming_call (high priority, ttl 0)
-    FCM->>App: incoming_call {callId, lineId, from}, encrypted
+    BE->>FCM: call push (high priority, ttl 0)
+    FCM->>App: {callId, lineId, from, last}, sealed for this device
     Note over App: start call service, Telecom addCall (incoming), then ring
     App->>BE: GET /calls/{callId}/events (WebSocket)
     BE-->>App: state ringing (first frame: the current state)
@@ -211,20 +211,72 @@ The mapping is **[inferred]**; the reasons are **[CF-doc]**
   tones pass. Digits can only be injected by the provider on the PSTN leg; digits the remote party presses
   never reach the app. **[inferred]**
 
-### 3.4 Messages
+### 3.4 Messages and the queue
 
-Inbound: provider webhook, verify the signature, store the message and its media, push `changes`. Outbound:
-`PUT /messages/{messageId}`, provider API, then a `changes` push for each status callback. The app reads the
-result from `/changes` both times.
+Nothing the app stores is kept readable at the backend. Each change is sealed for every device of the user
+and waits in that device's queue until its backup holds it.
 
-- Taking the sequence number of the feed under a lock on the user's row makes the numbers visible in order.
-  One page is then `WHERE user_id = :user AND seq > :since ORDER BY seq LIMIT 201` over messages and calls.
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Prov as Provider
+    participant BE as Backend
+    participant FCM
+    participant App
+    participant Drive as Google Drive of the user
+
+    Prov->>BE: webhook: message received
+    Note over BE: verify, seal once per device, store sealed, number it
+    BE-->>Prov: 200
+    BE->>FCM: entry push with the same sealed entry
+    FCM->>App: {number, previous, entry}
+    alt previous is the last number the app has
+        Note over App: open, store, announce, no request
+    else something is missing
+        App->>BE: POST /queue {after}
+        BE-->>App: entries
+    end
+    Note over App: later, typically at night while charging
+    App->>Drive: encrypted backup
+    App->>BE: POST /queue/confirm {number}
+    Note over BE: delete the entries up to number
+```
+
+- **Inbound**: verify the signature of the webhook, seal, store, answer it, push. A message with files is
+  sealed at once. Its entry gets its number when all files are fetched and sealed, or after one hour without
+  the missing ones. Until then the backend keeps the address of each file only encrypted.
+- **Outbound**: `PUT /messages/{messageId}` seals the message for every device and hands it to the provider
+  within the request. The sending device gets its entry in the reply, the others by push. Each status report
+  of the provider becomes a `status` entry with its attempt.
+- **Calls** become an entry when they end, **read marks** when a device reports them, **lines** when they
+  change, a queue is new, or a device reads from 0.
+- **New phone**: it restores the backup, and with it the private keys, of the user's other devices, and calls
+  `adoptQueues` for those. So it also gets what has arrived since a lost phone was last seen, and the
+  messages that still wait for their files, once these are released. This is why
+  `logout` keeps the queue and the public key of the device.
+- Number and entry are written in one step for each device, so that entries appear in the order of their
+  numbers.
 - Telnyx posts JSON with `event_type` `message.received` and `payload.media[]` (`url`, `content_type`), and
   sends with `POST https://api.telnyx.com/v2/messages` (`from`, `to`, `text`, `media_urls`).
   <https://developers.telnyx.com/docs/messaging/messages/receive-message.md>,
   <https://developers.telnyx.com/docs/messaging/messages/send-message.md>
-- It takes media by URL, so the files of a message must be stored where the provider can fetch them.
+- It takes media by URL, so the files of an outgoing message must be readable for it for a short time.
   **[inferred]**
+
+### 3.5 What the backend keeps, and for how long
+
+| What | Readable for the backend | Until |
+|---|---|---|
+| Entry with its files | no; only its number, `keyId` and date | the device confirms it, 30 days after its arrival at most |
+| Id, attempt and status of a sent message | yes | 30 days |
+| File of an outgoing message, for the provider | yes | the provider has fetched it, 2 hours at most |
+| Live call with its numbers | yes | 1 hour after its end, for a late `callEvents` |
+| Device: id, hashes of its tokens, public key, push address, last number | yes | 30 days after its last contact |
+| User and lines | yes | the user is removed |
+
+- Backups of the database count as well: whatever can be restored has not been deleted.
+- The provider keeps its own records of messages and calls, which the sealing does not change.
+- The running code sees every message for a moment, and so could whoever can change that code.
 
 ## 4. What the backend does at Cloudflare and the provider
 
@@ -245,8 +297,9 @@ One-time setup, outside the app-facing API **[CF-doc]**:
 
 | App-facing operation | Backend action at Cloudflare / provider | Status |
 |---|---|---|
-| `login`, `logout`, `getAccount`, `registerDevice` | None. Google's public keys verify the ID token of `login`; the rest is the backend's own user, line and device store. | n/a |
-| FCM `incoming_call` | Triggered by webhook `sip.incoming_call`; `GET /sip/calls/{callId}` for `sipFrom` / `sipTo`; map `sipTo` or `destination` to a user and line. | **[CF-doc]** for the calls, **[inferred]** for the push |
+| `login`, `renewToken`, `logout` | None. Google's public keys verify the ID token of `login`, and Google Play decodes its integrity token; the rest is the backend's own user and device store. | n/a |
+| `readQueue`, `confirmQueue`, `adoptQueues`, `downloadFile`, `markRead` | None. The backend's own store of sealed entries. | n/a |
+| Call push | Triggered by webhook `sip.incoming_call`; `GET /sip/calls/{callId}` for `sipFrom` / `sipTo`; map `sipTo` or `destination` to a user and line. | **[CF-doc]** for the calls, **[inferred]** for the push |
 | `placeCall` and `answerCall`, first step | Create an SFU session and publish the app's offer as a local audio track; keep `sessionId` and `trackName`. The receive-a-call page says to publish the mic as a local track and save both; the exact request is in the general SFU API reference. | **[CF-doc]** |
 | `answerCall`, second step | `POST /sip/calls/{callId}/accept` with `{initialMixConfig:{inputs:[{sessionId, trackName}]}}`. A conflicting earlier decision returns `409`, which maps to `409 call_gone`. | **[CF-doc]** |
 | event `media_offer` | Once the call is CONNECTED (`sip.call_connected`, or polling), read `callsIngress {sessionId, trackName}` from `GET /sip/calls/{callId}`; `POST /sessions/new`; `POST /sessions/{subId}/tracks/new` with `{tracks:[{location:"remote", sessionId, trackName}]}`; forward the returned offer. | **[CF-doc]** |
@@ -254,9 +307,9 @@ One-time setup, outside the app-facing API **[CF-doc]**:
 | `hangupCall` | Pending: `POST /sip/calls/{callId}/reject` with `{statusCode, reason}`. Connected: `POST /sip/calls/{callId}/terminate` with `{reason}`. An outbound call that has not reached Cloudflare: cancel the provider leg. | **[CF-doc]** for reject and terminate, **[inferred]** for the status codes and the provider leg |
 | `sendDtmf` | Provider call-control API on the PSTN leg, or `501`. Nothing at Cloudflare. | **[inferred]** |
 | `placeCall`, second step | Provider originates the PSTN leg and bridges it to `sipUri;destination=<callId>`; then as inbound with immediate accept. | **[inferred]**; `destination` itself is **[CF-doc]** |
-| calls in `getChanges` | Backend's own call records, reconciled with `GET /sip/calls/{callId}` (`status`, `answeredAtMs`, `connectedAtMs`, `terminatedAtMs`, `terminatedReason`). | **[CF-doc]** for the fields |
+| `call` entries | Backend's own record of the live call, reconciled with `GET /sip/calls/{callId}` (`status`, `answeredAtMs`, `connectedAtMs`, `terminatedAtMs`, `terminatedReason`). | **[CF-doc]** for the fields |
 | event `state` | Webhooks `sip.call_connected` and `sip.call_ended` (optional `reason`), plus provider call-status callbacks for the PSTN leg of outbound calls. | **[CF-doc]** for webhooks, **[inferred]** for provider callbacks |
-| `sendMessage`, `downloadMedia`, messages in `getChanges` | Provider messaging HTTP API and webhooks only. Cloudflare is not involved. | provider docs, section 3.4 |
+| `sendMessage`, `message` and `status` entries | Provider messaging HTTP API and webhooks only. Cloudflare is not involved. | provider docs, section 3.4 |
 
 Cloudflare call status to `CallState` **[inferred]** (statuses are **[CF-doc]**):
 
@@ -321,11 +374,18 @@ Consequences for the contract:
   for the absence.
 - **Sign-in** is only with Google. The checks of the ID token are in the YAML; the client id in `aud` is
   public, so the list of allowed users is what keeps strangers out.
-- **App token**: one opaque token per device, revocable on its own; store only a hash of it.
-- **Push key**: the backend needs `pushKey` itself to encrypt, so it is stored like the other secrets, and
-  deleted with the token.
-- **Phone numbers** are in response bodies and in the `incoming_call` push, because the app must ring without a
-  round trip. The push is encrypted, so Google does not see them. They are never in a URL.
+- **App token**: one chain per device, replaced about daily while the phone is in use, valid for 30 days
+  otherwise. The app makes each next token itself, so a lost reply does no harm. Use of an old copy ends the
+  chain. Store only hashes; check and write a renewal in one step.
+- **Play Integrity** is asked for only at sign-in, where the user is present. At a renewal, an outage of
+  Google Play would sign phones out in their sleep.
+- **Sealing**: the backend holds only public keys, so its store cannot be read with what is in it. Every
+  device has its own key pair and makes a new one after 7 days, once the private half is in its backup. The
+  backend never needs a key of the backup and does not know it. A Worker can seal with npm `hpke` 1.1.10 and the
+  compatibility flag `webcrypto_modern_algorithms`; `sealing-vector.json` was made that way in the
+  local Workers runtime. Not tested in a deployed Worker.
+- **Phone numbers** are in request bodies, in sealed entries and in the sealed call push, because the app must
+  ring without a round trip. They are never in a URL or a log.
 - **Provider webhooks** (messaging, call status) need the provider's own signature check. The
   schemes were not verified for this project.
 
@@ -368,7 +428,7 @@ Parking the call at Telnyx moves ringing off Cloudflare, so the 30 s Cloudflare 
 2. The backend issues no command yet. "The caller hears ringback, and the call waits for a Call
    Control command from your back end."
    <https://developers.telnyx.com/docs/voice/webrtc/guides/server-call-control.md>
-3. The backend creates the call record and sends the `incoming_call` push with caller ID taken
+3. The backend creates the call record and sends the call push with caller ID taken
    from the Telnyx webhook, and ends the ringing itself after 30 s. **[inferred]**
 4. The app answers: `POST /calls/{callId}/answer` with its SDP offer.
 5. The backend publishes the microphone, then issues Telnyx `transfer` on the parked leg to the SFU `sipUri` with

@@ -1,54 +1,52 @@
 package codes.thisguy.apps.flarephone.push
 
-import android.util.Log
-import codes.thisguy.apps.flarephone.backend.PushPayload
-import codes.thisguy.apps.flarephone.backend.TokenStore
-import codes.thisguy.apps.flarephone.data.CallDao
+import codes.thisguy.apps.flarephone.backend.CallAlert
+import codes.thisguy.apps.flarephone.backend.Identity
+import codes.thisguy.apps.flarephone.backend.Push
+import codes.thisguy.apps.flarephone.backend.Sealing
+import codes.thisguy.apps.flarephone.backend.open
+import codes.thisguy.apps.flarephone.data.AppDatabase
+import codes.thisguy.apps.flarephone.data.Attachment.Place
 import codes.thisguy.apps.flarephone.data.ContactNames
+import codes.thisguy.apps.flarephone.data.QueueStore
 import codes.thisguy.apps.flarephone.data.SessionRepository
 import codes.thisguy.apps.flarephone.data.SessionState
-import java.security.GeneralSecurityException
 
-/** The one way a push enters the app, from FCM and from the mock backend. */
+/** The one way a push enters the app, from FCM and from the mock backend. It never uses the network. */
 class PushHandler(
     private val session: SessionRepository,
-    private val tokenStore: TokenStore,
-    private val calls: CallDao,
+    private val identity: Identity,
+    private val db: AppDatabase,
+    private val queue: QueueStore,
     private val contactNames: ContactNames,
     /** Gets the call and the contact name of the caller. */
-    private val ring: suspend (PushPayload.IncomingCall, String?) -> Unit,
+    private val ring: suspend (CallAlert, String?) -> Unit,
+    /** Everything at the backend is known here. */
+    private val upToDate: suspend () -> Unit,
     private val requestSync: () -> Unit,
+    private val reportUnreadableCall: () -> Unit,
 ) {
-    /** [payload] is still encrypted. */
-    suspend fun handle(payload: String) {
-        if (session.state.value !is SessionState.LoggedIn) return
-        when (val push = decrypt(payload)) {
-            is PushPayload.IncomingCall -> {
-                // FCM may deliver twice; ringing again would overwrite the record of the call.
-                if (calls.byIds(listOf(push.callId)).isNotEmpty()) return
-                // Before the call exists: its ringing notification is posted only once.
-                ring(push, contactNames.nameFor(push.from))
+    /** [data] as in [Push.parse]. */
+    suspend fun handle(data: Map<String, String>) {
+        val push = Push.parse(data) ?: return
+        // The registration of an earlier sign-in may still be alive.
+        if (push.deviceId != identity.deviceId || session.state.value !is SessionState.LoggedIn) return
+        when (push) {
+            is Push.Entry -> {
+                val inOrder = queue.accept(push.entry)
+                if (inOrder) upToDate()
+                if (!inOrder || db.messageDao().withFiles(Place.AT_SERVER.name).isNotEmpty()) requestSync()
             }
-            PushPayload.Changes -> requestSync()
-            null -> Unit
+            is Push.Call -> {
+                val call = identity.open<CallAlert>(push.keyId, push.call, Sealing.CALL) ?: return reportUnreadableCall()
+                // FCM may deliver twice; ringing again would overwrite the record of the call.
+                if (db.callDao().byIds(listOf(call.callId)).isEmpty()) {
+                    // Before the call exists: its ringing notification is posted only once.
+                    ring(call, contactNames.nameFor(call.from))
+                }
+                val last = db.stateDao().get()?.last ?: return
+                if (call.last > last) requestSync()
+            }
         }
-    }
-
-    /**
-     * Null for a push this sign-in cannot use: of a type this version does not know, or encrypted for
-     * somebody who signed out here while offline, whose registration may still be alive.
-     */
-    private fun decrypt(payload: String): PushPayload? = try {
-        tokenStore.login?.let { PushPayload.decrypt(payload, it.pushKey) }
-    } catch (e: GeneralSecurityException) {
-        ignored(e)
-    } catch (e: IllegalArgumentException) { // Not base64, or not the expected JSON.
-        ignored(e)
-    }
-
-    private fun ignored(e: Exception): PushPayload? {
-        // The message of the exception can quote the payload.
-        Log.w("PushHandler", "Push ignored: ${e.javaClass.simpleName}")
-        return null
     }
 }

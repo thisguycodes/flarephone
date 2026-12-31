@@ -13,17 +13,19 @@ import kotlinx.serialization.Serializable
 // ---- Auth / account -------------------------------------------------------------------------
 
 @Serializable
-data class LoginRequest(val idToken: String)
-
-@Serializable
-data class LoginResponse(
-    val token: String,
-    /** 256 random bits, base64: the key of every push to this sign-in. */
-    val pushKey: String,
+data class LoginRequest(
+    val idToken: String,
+    val deviceId: String,
+    val publicKey: String,
+    /** The answer to [ApiError.challenge]. */
+    val integrityToken: String? = null,
 )
 
 @Serializable
-data class Account(val displayName: String, val email: String, val lines: List<Line>)
+data class LoginResponse(val token: String)
+
+@Serializable
+data class RenewRequest(val nextToken: String)
 
 @Serializable
 data class Line(
@@ -125,7 +127,74 @@ sealed interface CallEvent {
     data class MediaOffer(val sdpOffer: String) : CallEvent
 }
 
-// ---- Change feed and messaging ----------------------------------------------------------------
+// ---- Queue ------------------------------------------------------------------------------------
+
+/** Asks for the entries after number [after]; 0 starts from the beginning. */
+@Serializable
+data class QueueRequest(val after: Long, val publicKey: String, val installationId: String? = null)
+
+/** [more] entries are waiting; it is time to [renew] the token. */
+@Serializable
+data class QueuePage(val entries: List<QueueEntry>, val more: Boolean, val renew: Boolean)
+
+/**
+ * One change, sealed for this device ([SealingKey]). [previous] is the number of the entry before
+ * it, 0 for the first. [payload] is a [QueueItem], sealed and base64.
+ */
+@Serializable
+data class QueueEntry(
+    val number: Long,
+    val previous: Long,
+    // Both empty only in a push that has no room for them.
+    val keyId: String = "",
+    val payload: String = "",
+)
+
+@Serializable
+sealed interface QueueItem {
+    @Serializable
+    @SerialName("message")
+    data class NewMessage(val message: Message) : QueueItem
+
+    @Serializable
+    @SerialName("status")
+    data class NewStatus(val messageId: String, val attempt: Int, val status: MessageStatus) : QueueItem
+
+    @Serializable
+    @SerialName("call")
+    data class EndedCall(val call: CallInfo) : QueueItem
+
+    @Serializable
+    @SerialName("read")
+    data class Read(val messageIds: List<String>) : QueueItem
+
+    @Serializable
+    @SerialName("lines")
+    data class Lines(val lines: List<Line>) : QueueItem
+}
+
+/** Everything up to [number] is in the backup and may be deleted. */
+@Serializable
+data class ConfirmRequest(val number: Long, val publicKey: String)
+
+/** It is time for a new key pair: [rotate]. */
+@Serializable
+data class ConfirmReply(val rotate: Boolean)
+
+@Serializable
+data class AdoptRequest(val deviceIds: List<String>)
+
+/** [bytes] are sealed for the key [keyId]. */
+class SealedFile(val keyId: String, val bytes: ByteArray)
+
+@Serializable
+data class ReadRequest(val messageIds: List<String>)
+
+/** The entry that the app's own request has put into its queue. */
+@Serializable
+data class Receipt(val entry: QueueEntry? = null)
+
+// ---- Messaging ---------------------------------------------------------------------------------
 
 @Serializable
 enum class MessageDirection {
@@ -143,15 +212,6 @@ enum class MessageStatus {
     @SerialName("received") RECEIVED,
 }
 
-/** One page of `GET /changes`: the current state of everything that changed after a cursor. */
-@Serializable
-data class ChangesPage(
-    val messages: List<Message> = emptyList(),
-    val calls: List<CallInfo> = emptyList(),
-    val cursor: String,
-    val hasMore: Boolean,
-)
-
 @Serializable
 data class Message(
     val id: String,
@@ -164,13 +224,21 @@ data class Message(
     val media: List<MediaRef> = emptyList(),
     val status: MessageStatus,
     val sentAt: Long,
+    /** Counts how often the user had it sent, from 1. */
+    val attempt: Int,
 )
 
+/** A file of a message is addressed by its position in [Message.media]. */
 @Serializable
-data class MediaRef(val id: String, val contentType: String, val fileName: String? = null)
+data class MediaRef(val contentType: String, val fileName: String? = null)
 
 @Serializable
-data class SendMessageRequest(val lineId: String, val to: List<String>, val text: String? = null)
+data class SendMessageRequest(
+    val lineId: String,
+    val to: List<String>,
+    val text: String? = null,
+    val attempt: Int,
+)
 
 /** A file sent along with a [SendMessageRequest]. */
 class MessageFile(val file: File, val contentType: String, val fileName: String?)
@@ -178,7 +246,12 @@ class MessageFile(val file: File, val contentType: String, val fileName: String?
 // ---- Errors -----------------------------------------------------------------------------------
 
 @Serializable
-data class ApiError(val code: String, val message: String = "")
+data class ApiError(
+    val code: String,
+    val message: String = "",
+    /** With [BackendException.INTEGRITY_REQUIRED]: the request hash for Play Integrity. */
+    val challenge: String? = null,
+)
 
 /** Thrown by every [BackendApi] call on a non-2xx response or transport failure. */
 class BackendException(
@@ -186,9 +259,12 @@ class BackendException(
     val code: String,
     override val message: String,
     cause: Throwable? = null,
+    val challenge: String? = null,
 ) : Exception(message, cause) {
     companion object {
         const val CALL_GONE = "call_gone"
+        const val INTEGRITY_FAILED = "integrity_failed"
+        const val INTEGRITY_REQUIRED = "integrity_required"
         const val LINE_BUSY = "line_busy"
         const val NOT_ALLOWED = "not_allowed"
         const val NOT_SUPPORTED = "not_supported"

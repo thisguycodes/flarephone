@@ -3,21 +3,29 @@ package codes.thisguy.apps.flarephone.telecom
 import android.telecom.DisconnectCause
 import codes.thisguy.apps.flarephone.AppNotifications
 import codes.thisguy.apps.flarephone.MessageNotice
-import codes.thisguy.apps.flarephone.backend.Account
+import codes.thisguy.apps.flarephone.Notice
+import codes.thisguy.apps.flarephone.backend.AdoptRequest
 import codes.thisguy.apps.flarephone.backend.BackendApi
 import codes.thisguy.apps.flarephone.backend.BackendException
 import codes.thisguy.apps.flarephone.backend.CallEndReason
 import codes.thisguy.apps.flarephone.backend.CallEvent
 import codes.thisguy.apps.flarephone.backend.CallState
-import codes.thisguy.apps.flarephone.backend.ChangesPage
+import codes.thisguy.apps.flarephone.backend.ConfirmReply
+import codes.thisguy.apps.flarephone.backend.ConfirmRequest
 import codes.thisguy.apps.flarephone.backend.DtmfRequest
 import codes.thisguy.apps.flarephone.backend.HangupRequest
 import codes.thisguy.apps.flarephone.backend.LoginRequest
 import codes.thisguy.apps.flarephone.backend.LoginResponse
 import codes.thisguy.apps.flarephone.backend.MessageFile
 import codes.thisguy.apps.flarephone.backend.PlaceCallRequest
+import codes.thisguy.apps.flarephone.backend.QueuePage
+import codes.thisguy.apps.flarephone.backend.QueueRequest
+import codes.thisguy.apps.flarephone.backend.ReadRequest
+import codes.thisguy.apps.flarephone.backend.Receipt
+import codes.thisguy.apps.flarephone.backend.RenewRequest
 import codes.thisguy.apps.flarephone.backend.SdpAnswer
 import codes.thisguy.apps.flarephone.backend.SdpOffer
+import codes.thisguy.apps.flarephone.backend.SealedFile
 import codes.thisguy.apps.flarephone.backend.SendMessageRequest
 import codes.thisguy.apps.flarephone.data.CallDao
 import codes.thisguy.apps.flarephone.data.CallRecord
@@ -94,11 +102,13 @@ class FakeBackend : BackendApi {
 
     override suspend fun login(request: LoginRequest): LoginResponse = error("unused")
     override suspend fun logout() = error("unused")
-    override suspend fun getAccount(): Account = error("unused")
-    override suspend fun registerDevice(installationId: String) = error("unused")
-    override suspend fun getChanges(since: String?): ChangesPage = error("unused")
     override suspend fun sendMessage(messageId: String, request: SendMessageRequest, files: List<MessageFile>) = error("unused")
-    override fun mediaUrl(mediaId: String) = error("unused")
+    override suspend fun renewToken(request: RenewRequest) = error("unused")
+    override suspend fun readQueue(request: QueueRequest): QueuePage = error("unused")
+    override suspend fun confirmQueue(request: ConfirmRequest): ConfirmReply = error("unused")
+    override suspend fun adoptQueues(request: AdoptRequest) = error("unused")
+    override suspend fun downloadFile(number: Long, position: Int): SealedFile = error("unused")
+    override suspend fun markRead(request: ReadRequest): Receipt = error("unused")
 }
 
 class FakeMedia : MediaEngine {
@@ -197,6 +207,7 @@ class FakeCallDao : CallDao {
     val records = mutableListOf<CallRecord>()
     override fun observeAll(): Flow<List<CallRecord>> = error("unused")
     override suspend fun byTelecomId(telecomId: String): CallRecord? = error("unused")
+    override suspend fun all(): List<CallRecord> = records
     override suspend fun byIds(ids: List<String>) = records.filter { it.callId in ids }
     override suspend fun upsert(call: CallRecord) = error("unused")
     override suspend fun insertIfNew(call: CallRecord): Long {
@@ -218,6 +229,8 @@ class FakeNotifications : AppNotifications {
     }
     override fun showMessages(conversationId: String, messages: List<MessageNotice>, group: Boolean) = Unit
     override fun cancelMessage(conversationId: String) = Unit
+    override fun showNotice(notice: Notice, time: Long) = Unit
+    override fun cancelNotice(notice: Notice) = Unit
 }
 
 fun ended(reason: CallEndReason) = CallEvent.State(CallState.ENDED, reason)

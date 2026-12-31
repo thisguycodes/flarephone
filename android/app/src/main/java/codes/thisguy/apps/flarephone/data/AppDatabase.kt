@@ -6,25 +6,18 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 
-@Database(
-    entities = [CallRecord::class, MessageRecord::class, SyncState::class],
-    version = 2,
-    exportSchema = false,
-)
-@TypeConverters(AttachmentsConverter::class)
+@Database(entities = [CallRecord::class, MessageRecord::class, AppState::class], version = 3)
+@TypeConverters(JsonConverters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun callDao(): CallDao
     abstract fun messageDao(): MessageDao
-    abstract fun syncStateDao(): SyncStateDao
+    abstract fun stateDao(): StateDao
 
     companion object {
-        /**
-         * A new version starts empty: the server gives back everything but texts that were not sent
-         * yet, what has been read, and "call back" from the system call log for earlier calls.
-         */
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "flarephone.db")
-                .fallbackToDestructiveMigration(dropAllTables = true)
+                // They only ever held the data of the mock backend.
+                .fallbackToDestructiveMigrationFrom(dropAllTables = true, 1, 2)
                 .build()
     }
 }

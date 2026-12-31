@@ -2,13 +2,11 @@ package codes.thisguy.apps.flarephone.telecom
 
 import android.Manifest
 import android.app.Application
-import android.content.Intent
 import android.telecom.TelecomManager
 import codes.thisguy.apps.flarephone.data.FakeSession
 import codes.thisguy.apps.flarephone.data.SessionState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -47,20 +45,24 @@ class CallingSetupTest {
     }
 
     @Test
-    fun `not ready while signed out`() {
+    fun `not ready while signed out or without a token`() {
+        session.state.value = session.loggedIn.copy(signInAgain = true)
+        assertFalse(CallingSetup(app, session).isReady())
         session.state.value = SessionState.LoggedOut
         assertFalse(CallingSetup(app, session).isReady())
     }
 
     @Test
-    fun `an emergency number goes to the dialer of the phone, if there is one`() {
+    fun `an emergency number is handed to Telecom, if the user allows that`() {
         val setup = CallingSetup(app, session)
-        assertNull(setup.emergencyDialer("112"))
+        val telecom = shadowOf(app.getSystemService(TelecomManager::class.java))
+        assertFalse(setup.openEmergencyDialer("112"))
+        assertTrue(telecom.allOutgoingCalls.isEmpty())
+        // Calls of this app do not need it.
+        assertTrue(setup.isReady())
 
-        shadowOf(app.getSystemService(TelecomManager::class.java)).setSystemDialerPackage("com.example.dialer")
-        val intent = setup.emergencyDialer("112")!!
-        assertEquals(Intent.ACTION_DIAL, intent.action)
-        assertEquals("tel:112", intent.dataString)
-        assertEquals("com.example.dialer", intent.`package`)
+        shadowOf(app).grantPermissions(Manifest.permission.CALL_PHONE)
+        assertTrue(setup.openEmergencyDialer("112"))
+        assertEquals("tel:112", telecom.allOutgoingCalls.single().address.toString())
     }
 }

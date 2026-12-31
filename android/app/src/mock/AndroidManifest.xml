@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
-        <activity
-            android:name=".ui.ProfileChecks"
-            android:exported="false" />
         <!-- DUMP is held by adb shell and the system, not by other apps. -->
         <receiver
             android:name=".backend.IncomingCallReceiver"

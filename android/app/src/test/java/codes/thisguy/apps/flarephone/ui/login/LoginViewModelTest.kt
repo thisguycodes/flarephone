@@ -1,9 +1,15 @@
 package codes.thisguy.apps.flarephone.ui.login
 
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import codes.thisguy.apps.flarephone.R
 import codes.thisguy.apps.flarephone.backend.BackendException
+import codes.thisguy.apps.flarephone.backend.DriveNotAllowedException
+import codes.thisguy.apps.flarephone.backend.IntegrityUnavailableException
 import codes.thisguy.apps.flarephone.data.FakeSession
+import codes.thisguy.apps.flarephone.data.OtherAccountException
+import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,7 +23,7 @@ class LoginViewModelTest {
     private var logins = 0
 
     private fun signIn(idToken: suspend (Context) -> String?): LoginUiState {
-        val viewModel = LoginViewModel(session, idToken)
+        val viewModel = LoginViewModel(session, idToken) {}
         viewModel.signIn(context)
         return viewModel.state.value
     }
@@ -39,5 +45,31 @@ class LoginViewModelTest {
         assertEquals(LoginUiState(error = R.string.login_error_network), refused(BackendException.NETWORK))
         assertEquals(LoginUiState(error = R.string.error_generic), refused("http_500"))
         assertEquals(LoginUiState(error = R.string.error_generic), signIn { error("no Google here") })
+        assertEquals(LoginUiState(error = R.string.login_error_integrity_failed), refused(BackendException.INTEGRITY_FAILED))
+        session.onLogin = { throw BackendException(503, "unavailable", "") }
+        assertEquals(LoginUiState(error = R.string.login_error_integrity_unavailable), signIn { "id-token" })
+        session.onLogin = { throw IntegrityUnavailableException(IOException()) }
+        assertEquals(LoginUiState(error = R.string.login_error_integrity_unavailable), signIn { "id-token" })
+        session.onLogin = { throw DriveNotAllowedException() }
+        assertEquals(LoginUiState(error = R.string.login_error_drive), signIn { "id-token" })
+
+        session.onLogin = { throw OtherAccountException("thisguy@example.com") }
+        assertEquals(LoginUiState(error = R.string.login_error_other_account, owner = "thisguy@example.com"), signIn { "id-token" })
+    }
+
+    @Test
+    fun `the sign-in waits for the answer about Drive, which is asked for once`() {
+        val question = PendingIntent.getActivity(context, 0, Intent(), PendingIntent.FLAG_IMMUTABLE)
+        session.onLogin = { ask ->
+            ask(question)
+            logins++
+        }
+        val viewModel = LoginViewModel(session, { "id-token" }) {}
+        viewModel.signIn(context)
+        assertEquals(LoginUiState(loading = true, driveQuestion = question), viewModel.state.value)
+        viewModel.onDriveAsked()
+        assertEquals(LoginUiState(loading = true) to 0, viewModel.state.value to logins)
+        viewModel.onDriveAnswered()
+        assertEquals(LoginUiState() to 1, viewModel.state.value to logins)
     }
 }

@@ -1,5 +1,6 @@
 package codes.thisguy.apps.flarephone.data
 
+import android.content.Context
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
@@ -7,8 +8,10 @@ import androidx.room.PrimaryKey
 import androidx.room.TypeConverter
 import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.CallEndReason
+import codes.thisguy.apps.flarephone.backend.Line
 import codes.thisguy.apps.flarephone.backend.MessageDirection
 import codes.thisguy.apps.flarephone.backend.MessageStatus
+import java.io.File
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -70,39 +73,82 @@ data class MessageRecord(
     /** See [Conversation.id]. */
     val conversationId: String,
     val direction: MessageDirection,
-    /** Null for a message written here that the change feed has not returned yet. */
+    /** Null for a message written here until the backend has returned it. */
     @ColumnInfo(name = "sender") val from: String?,
     val text: String?,
     val attachments: List<Attachment>,
     val status: MessageStatus,
     val sentAt: Long,
-    /** Known to this device only. */
-    val unread: Boolean = false,
-)
+    /** Counts how often the user had it sent, from 1. */
+    val attempt: Int,
+    val read: ReadState = ReadState.READ,
+) {
+    /** News about a sending that is older than what is known changes nothing. */
+    fun advancedTo(attempt: Int, status: MessageStatus, sentAt: Long = this.sentAt): MessageRecord {
+        val older = attempt < this.attempt || attempt == this.attempt && status.rank < this.status.rank
+        return if (older) this else copy(attempt = attempt, status = status, sentAt = sentAt)
+    }
+}
 
-/** At the backend ([mediaId]) or, until the change feed has returned the message, a file here ([localPath]). */
+private val MessageStatus.rank: Int
+    get() = when (this) {
+        MessageStatus.QUEUED -> 0
+        MessageStatus.SENT, MessageStatus.RECEIVED -> 1
+        MessageStatus.DELIVERED, MessageStatus.FAILED -> 2
+    }
+
+enum class ReadState {
+    UNREAD,
+    /** The backend does not know yet. */
+    READ_HERE,
+    READ,
+}
+
+/** The file itself is [messageFile], once it is [Place.HERE]. */
 @Serializable
 data class Attachment(
     val contentType: String,
     val fileName: String?,
-    val mediaId: String? = null,
-    val localPath: String? = null,
-)
-
-class AttachmentsConverter {
-    @TypeConverter
-    fun toJson(attachments: List<Attachment>): String = Json.encodeToString(attachments)
-
-    @TypeConverter
-    fun fromJson(json: String): List<Attachment> = Json.decodeFromString(json)
+    val place: Place,
+    /** With [Place.AT_SERVER]: the number of its queue entry. */
+    val entry: Long? = null,
+) {
+    enum class Place { HERE, AT_SERVER, IN_BACKUP, GONE }
 }
 
-/** How far the change feed has been read. One row; written in the transaction that applies a page. */
-@Entity(tableName = "sync_state")
-data class SyncState(
-    val cursor: String,
-    /** The end of the feed has been reached once: what comes from now on is news. */
-    val caughtUp: Boolean,
+fun Context.messageFile(messageId: String, position: Int): File =
+    File(File(filesDir, "messages").apply { mkdirs() }, "$messageId.$position")
+
+class JsonConverters {
+    @TypeConverter
+    fun attachmentsToJson(attachments: List<Attachment>): String = Json.encodeToString(attachments)
+
+    @TypeConverter
+    fun attachmentsFromJson(json: String): List<Attachment> = Json.decodeFromString(json)
+
+    @TypeConverter
+    fun linesToJson(lines: List<Line>): String = Json.encodeToString(lines)
+
+    @TypeConverter
+    fun linesFromJson(json: String): List<Line> = Json.decodeFromString(json)
+}
+
+/** Whose data this is and how far it goes. One row; none while nobody is signed in. */
+@Entity(tableName = "state")
+data class AppState(
+    /** The user's id at Google. */
+    val ownerId: String,
+    val email: String,
+    val name: String,
+    val lines: List<Line> = emptyList(),
+    val selectedLineId: String? = null,
+    /** The number of the newest queue entry stored here. */
+    val last: Long = 0,
+    /** Up to here the backend knows that everything is in the backup. */
+    val confirmed: Long = 0,
+    val restored: Boolean,
+    /** When the last backup was complete; at first the sign-in. */
+    val lastBackup: Long,
     @PrimaryKey val id: Int = 0,
 )
 

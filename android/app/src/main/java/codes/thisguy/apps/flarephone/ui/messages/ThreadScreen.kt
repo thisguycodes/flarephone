@@ -72,6 +72,7 @@ import codes.thisguy.apps.flarephone.data.Attachment
 import codes.thisguy.apps.flarephone.data.MessageRecord
 import codes.thisguy.apps.flarephone.data.OutgoingAttachment
 import codes.thisguy.apps.flarephone.data.PhoneNumbers
+import codes.thisguy.apps.flarephone.data.messageFile
 import codes.thisguy.apps.flarephone.ui.common.Formatters
 import coil3.compose.AsyncImage
 import java.io.File
@@ -109,7 +110,7 @@ fun ThreadScreen(
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val names by viewModel.names.collectAsStateWithLifecycle()
     val composer by viewModel.composer.collectAsStateWithLifecycle()
-    val hasLine by viewModel.hasLine.collectAsStateWithLifecycle()
+    val obstacle by viewModel.obstacle.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
 
     LifecycleResumeEffect(conversationId) {
@@ -148,7 +149,7 @@ fun ThreadScreen(
         bottomBar = {
             Composer(
                 state = composer,
-                hasLine = hasLine,
+                obstacle = obstacle,
                 onTextChange = viewModel::onTextChange,
                 onAttach = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                 onRemoveAttachment = viewModel::removeAttachment,
@@ -230,7 +231,9 @@ private fun MessageBubble(
                 if (sender != null && !outbound) {
                     Text(sender, style = MaterialTheme.typography.labelMedium)
                 }
-                message.attachments.forEach { AttachmentView(it) }
+                message.attachments.forEachIndexed { position, attachment ->
+                    AttachmentView(attachment, context.messageFile(message.id, position))
+                }
                 message.text?.takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
             }
         }
@@ -263,11 +266,11 @@ private fun MessageBubble(
 }
 
 @Composable
-private fun AttachmentView(attachment: Attachment) {
-    if (attachment.contentType.startsWith("image/", ignoreCase = true)) {
-        val backend = LocalContext.current.appContainer.backend
+private fun AttachmentView(attachment: Attachment, file: File) {
+    val image = attachment.contentType.startsWith("image/", ignoreCase = true)
+    if (image && attachment.place == Attachment.Place.HERE) {
         AsyncImage(
-            model = attachment.mediaId?.let(backend::mediaUrl) ?: attachment.localPath?.let(::File),
+            model = file,
             contentDescription = attachment.fileName ?: stringResource(R.string.thread_image),
             placeholder = painterResource(R.drawable.ic_insert_drive_file),
             error = painterResource(R.drawable.ic_error_outline),
@@ -278,7 +281,12 @@ private fun AttachmentView(attachment: Attachment) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(painterResource(R.drawable.ic_insert_drive_file), contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text(attachment.fileName ?: attachment.contentType, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val label = when {
+                image && attachment.place == Attachment.Place.GONE -> stringResource(R.string.thread_image_gone)
+                image -> attachment.fileName ?: stringResource(R.string.thread_image)
+                else -> attachment.fileName ?: attachment.contentType
+            }
+            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -286,15 +294,15 @@ private fun AttachmentView(attachment: Attachment) {
 @Composable
 private fun Composer(
     state: ComposerState,
-    hasLine: Boolean,
+    obstacle: Int?,
     onTextChange: (String) -> Unit,
     onAttach: () -> Unit,
     onRemoveAttachment: (OutgoingAttachment) -> Unit,
     onSend: () -> Unit,
 ) {
     Surface(tonalElevation = 2.dp) {
-        if (!hasLine) {
-            Text(stringResource(R.string.thread_no_line), Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp))
+        if (obstacle != null) {
+            Text(stringResource(obstacle), Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp))
             return@Surface
         }
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {

@@ -39,7 +39,7 @@ class AndroidCallHost(private val context: Context, private val callingSetup: Ca
 
     override fun isReady(): Boolean {
         val ready = callingSetup.isReady()
-        if (!ready) Log.w(CALL_TAG, "signed out, or a permission is missing")
+        if (!ready) Log.w(CALL_TAG, "not signed in, or a permission is missing")
         return ready
     }
 

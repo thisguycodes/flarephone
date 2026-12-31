@@ -1,7 +1,13 @@
 package codes.thisguy.apps.flarephone.ui
 
-import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
+import android.text.format.DateUtils
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -33,11 +39,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
@@ -53,6 +61,7 @@ import androidx.navigation.navArgument
 import codes.thisguy.apps.flarephone.AppIntents
 import codes.thisguy.apps.flarephone.R
 import codes.thisguy.apps.flarephone.appContainer
+import codes.thisguy.apps.flarephone.data.BackupProblem
 import codes.thisguy.apps.flarephone.data.SessionState
 import codes.thisguy.apps.flarephone.telecom.CallPhase
 import codes.thisguy.apps.flarephone.telecom.CallUiState
@@ -70,6 +79,7 @@ import codes.thisguy.apps.flarephone.ui.messages.NewMessageDialog
 import codes.thisguy.apps.flarephone.ui.messages.ThreadScreen
 import codes.thisguy.apps.flarephone.ui.recents.RecentsScreen
 import codes.thisguy.apps.flarephone.ui.settings.SettingsScreen
+import java.io.IOException
 import kotlinx.coroutines.launch
 
 private object Routes {
@@ -99,18 +109,24 @@ fun PhoneApp(destination: IntentDestination?, onDestinationHandled: () -> Unit) 
     val mainViewModel = appViewModel { MainViewModel(it.session, it.callManager, it.callingSetup, it.contactNames) }
     val session by mainViewModel.session.collectAsStateWithLifecycle()
 
-    if (session is SessionState.LoggedIn) {
+    val signInAgain = (session as? SessionState.LoggedIn)?.signInAgain == true
+    var signingInAgain by rememberSaveable(signInAgain) { mutableStateOf(false) }
+
+    if (session is SessionState.LoggedIn && !signingInAgain) {
         RequestPermissions()
-        MainScaffold(mainViewModel, destination, onDestinationHandled)
+        MainScaffold(mainViewModel, signInAgain, onSignIn = { signingInAgain = true }, destination, onDestinationHandled)
     } else {
         // A pending destination survives the login screen and is routed once signed in.
         LoginScreen()
+        BackHandler(enabled = signingInAgain) { signingInAgain = false }
     }
 }
 
 @Composable
 private fun MainScaffold(
     mainViewModel: MainViewModel,
+    signInAgain: Boolean,
+    onSignIn: () -> Unit,
     destination: IntentDestination?,
     onDestinationHandled: () -> Unit,
 ) {
@@ -121,6 +137,7 @@ private fun MainScaffold(
     var dialled by rememberSaveable { mutableStateOf("") }
     val conversationsViewModel = appViewModel { ConversationsViewModel(it.messages, it.contactNames) }
     val snackbar = remember { SnackbarHostState() }
+    val backupProblem by context.appContainer.backup.problem.collectAsStateWithLifecycle()
     val latestCall by mainViewModel.call.collectAsStateWithLifecycle(null)
     val conversations by conversationsViewModel.conversations.collectAsStateWithLifecycle()
     val unread = conversations.orEmpty().sumOf { it.item.unreadCount }
@@ -137,11 +154,6 @@ private fun MainScaffold(
                 // Shown in its own coroutine: showSnackbar suspends until dismissal and must not delay later events.
                 is MainEvent.Notice -> launch { snackbar.showSnackbar(resources.getString(event.message)) }
                 MainEvent.ShowCall -> context.startActivity(AppIntents.callScreen(context))
-                is MainEvent.OpenDialer -> try {
-                    context.startActivity(event.intent)
-                } catch (e: ActivityNotFoundException) {
-                    mainViewModel.notify(R.string.error_emergency_number)
-                }
                 MainEvent.PermissionMissing -> launch {
                     val result = snackbar.showSnackbar(
                         resources.getString(R.string.error_permissions),
@@ -211,13 +223,17 @@ private fun MainScaffold(
             val call = latestCall?.takeIf { it.phase != CallPhase.ENDED }
             if (call != null) {
                 ReturnToCallBar(call, onClick = { context.startActivity(AppIntents.callScreen(context)) })
+            } else if (signInAgain) {
+                ProblemBar(stringResource(R.string.sign_in_again), stringResource(R.string.login_google), onSignIn)
+            } else {
+                backupProblem?.let { BackupBar(it, onError = { mainViewModel.notify(R.string.error_generic) }) }
             }
             AppNavHost(
                 navController = navController,
                 startDestination = Routes.KEYPAD,
                 modifier = Modifier.weight(1f).then(
                     // The banner already sits under the status bar; screens below must not pad for it again.
-                    if (call != null) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier,
+                    if (call != null || signInAgain || backupProblem != null) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier,
                 ),
             ) {
                 screen(Routes.KEYPAD) {
@@ -289,16 +305,55 @@ internal fun NavHostController.navigateToTab(route: String) {
 
 @Composable
 private fun ReturnToCallBar(call: CallUiState, onClick: () -> Unit) {
-    val name = callerName(call.displayName, call.remoteNumber)
-    Surface(
-        color = MaterialTheme.colorScheme.primary,
-        contentColor = MaterialTheme.colorScheme.onPrimary,
-        modifier = Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.call_return), onClick = onClick),
-    ) {
+    val text = stringResource(R.string.call_return_banner, callerName(call.displayName, call.remoteNumber))
+    Bar(text, R.drawable.ic_call, MaterialTheme.colorScheme.primary, stringResource(R.string.call_return), onClick)
+}
+
+@Composable
+private fun BackupBar(problem: BackupProblem, onError: () -> Unit) {
+    val context = LocalContext.current
+    val container = context.appContainer
+    val scope = rememberCoroutineScope()
+    val askForDrive = rememberLauncherForActivityResult(StartIntentSenderForResult()) { container.checkBackup() }
+
+    fun allowDrive() {
+        val account = (container.session.state.value as? SessionState.LoggedIn)?.account ?: return
+        scope.launch {
+            try {
+                val question = container.drive.permission(account.email)
+                if (question == null) container.checkBackup() else askForDrive.launch(IntentSenderRequest.Builder(question.intentSender).build())
+            } catch (e: IOException) {
+                onError()
+            }
+        }
+    }
+
+    val text = when (problem) {
+        BackupProblem.NoScreenLock -> stringResource(R.string.backup_no_screen_lock)
+        BackupProblem.DriveNotAllowed -> stringResource(R.string.backup_drive_not_allowed)
+        is BackupProblem.Overdue -> stringResource(R.string.backup_overdue, DateUtils.formatDateTime(context, problem.since, DateUtils.FORMAT_SHOW_DATE))
+    }
+    ProblemBar(text, stringResource(R.string.backup_fix)) {
+        when (problem) {
+            BackupProblem.NoScreenLock -> context.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+            BackupProblem.DriveNotAllowed -> allowDrive()
+            is BackupProblem.Overdue -> container.backUpNow()
+        }
+    }
+}
+
+@Composable
+private fun ProblemBar(text: String, action: String, onClick: () -> Unit) =
+    Bar(text, R.drawable.ic_error_outline, MaterialTheme.colorScheme.errorContainer, action, onClick)
+
+/** Across the top of the app; it does [action] when tapped. */
+@Composable
+private fun Bar(text: String, @DrawableRes icon: Int, color: Color, action: String, onClick: () -> Unit) {
+    Surface(color = color, modifier = Modifier.fillMaxWidth().clickable(onClickLabel = action, onClick = onClick)) {
         Row(Modifier.statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(painterResource(R.drawable.ic_call), contentDescription = null)
+            Icon(painterResource(icon), contentDescription = null)
             Spacer(Modifier.width(12.dp))
-            Text(stringResource(R.string.call_return_banner, name), style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            Text(text, style = MaterialTheme.typography.labelLarge)
         }
     }
 }

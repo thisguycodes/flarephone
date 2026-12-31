@@ -16,7 +16,8 @@ import android.telecom.PhoneAccount
 import android.telecom.TelecomManager
 import codes.thisguy.apps.flarephone.AppIntents
 import codes.thisguy.apps.flarephone.PhoneApplication
-import codes.thisguy.apps.flarephone.backend.PushPayload
+import codes.thisguy.apps.flarephone.backend.CallAlert
+import codes.thisguy.apps.flarephone.backend.GoogleAccount
 import codes.thisguy.apps.flarephone.push.installInertWorkManager
 import codes.thisguy.apps.flarephone.telecom.CallNotifications
 import codes.thisguy.apps.flarephone.telecom.CallPhase
@@ -87,9 +88,9 @@ class CallActivityTest {
     fun ring() {
         shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
         installInertWorkManager(app) // signing in requests a sync
-        runBlocking { app.container.session.login("id-token") }
+        runBlocking { app.container.session.login(GoogleAccount.idToken(app)!!) {} }
         SilentTelecomShadow.requests.clear()
-        calls.onIncomingCallPush(PushPayload.IncomingCall("c1", "line-1", "+12025550101"), null)
+        calls.onIncomingCallPush(CallAlert("c1", "line-1", "+12025550101", last = 0), null)
         service = Robolectric.buildService(CallService::class.java).create().startCommand(0, 1).get()
     }
 

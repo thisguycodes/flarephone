@@ -1,6 +1,9 @@
 package codes.thisguy.apps.flarephone.ui.login
 
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +19,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,13 +39,25 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import codes.thisguy.apps.flarephone.R
 import codes.thisguy.apps.flarephone.backend.GoogleAccount
+import codes.thisguy.apps.flarephone.backend.PlayIntegrity
+import codes.thisguy.apps.flarephone.ui.common.SignOutDialog
 import codes.thisguy.apps.flarephone.ui.common.appViewModel
+import codes.thisguy.apps.flarephone.ui.common.signOutViewModel
 
 @Composable
 fun LoginScreen() {
-    val viewModel = appViewModel { LoginViewModel(it.session, GoogleAccount::idToken) }
+    val viewModel = appViewModel { LoginViewModel(it.session, GoogleAccount::idToken, PlayIntegrity::prepare) }
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val signOut = signOutViewModel()
     val activity = checkNotNull(LocalActivity.current)
+    val askForDrive = rememberLauncherForActivityResult(StartIntentSenderForResult()) { viewModel.onDriveAnswered() }
+    LaunchedEffect(Unit) { viewModel.onOpen(activity) }
+    LaunchedEffect(state.driveQuestion) {
+        val question = state.driveQuestion ?: return@LaunchedEffect
+        viewModel.onDriveAsked()
+        askForDrive.launch(IntentSenderRequest.Builder(question.intentSender).build())
+    }
+    SignOutDialog(signOut, enabled = true)
 
     Surface(Modifier.fillMaxSize()) {
         Column(
@@ -67,11 +84,14 @@ fun LoginScreen() {
             }
             state.error?.let {
                 Text(
-                    stringResource(it),
+                    stringResource(it, state.owner),
                     color = MaterialTheme.colorScheme.error,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
+            }
+            if (state.error == R.string.login_error_other_account) {
+                TextButton(signOut::ask) { Text(stringResource(R.string.login_erase)) }
             }
         }
     }

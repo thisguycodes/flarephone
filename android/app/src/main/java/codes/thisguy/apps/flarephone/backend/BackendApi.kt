@@ -11,12 +11,16 @@ import kotlinx.coroutines.flow.Flow
  */
 interface BackendApi {
     // Auth / account
-    /** [BackendException.NOT_ALLOWED] if this Google account may not use the service. */
+    /**
+     * [BackendException.NOT_ALLOWED] if this Google account may not use the service. After
+     * [BackendException.INTEGRITY_REQUIRED] the same request is repeated with the answer to
+     * [BackendException.challenge].
+     */
     suspend fun login(request: LoginRequest): LoginResponse
-    /** Revokes the token and the push registration of this device. */
+    /** Replaces the token by one the app has made. Repeating it is safe. */
+    suspend fun renewToken(request: RenewRequest)
+    /** Ends the token and the pushes to this device. Its queue stays. */
     suspend fun logout()
-    suspend fun getAccount(): Account
-    suspend fun registerDevice(installationId: String)
 
     // Calls
     /** Creates the call under [callId], a new UUID. Repeating it returns the same answer. */
@@ -38,17 +42,19 @@ interface BackendApi {
      */
     fun callEvents(callId: String): Flow<CallEvent>
 
-    // Change feed and messaging
-    /** What changed after the cursor [since]; null starts from the beginning. */
-    suspend fun getChanges(since: String?): ChangesPage
-    /** Sends under [messageId], a new UUID. Repeating it only sends again if the message has failed. */
-    suspend fun sendMessage(messageId: String, request: SendMessageRequest, files: List<MessageFile>)
-    /** Where Coil loads an attachment from. */
-    fun mediaUrl(mediaId: String): String
-}
+    // Queue
+    /** Every change of what the app stores, oldest first, until [confirmQueue]. */
+    suspend fun readQueue(request: QueueRequest): QueuePage
+    /** Deletes this device's entries up to a number, with their files. */
+    suspend fun confirmQueue(request: ConfirmRequest): ConfirmReply
+    /** Copies what other devices of this person have not confirmed to the end of this one's queue. */
+    suspend fun adoptQueues(request: AdoptRequest)
+    /** File [position] of the message in entry [number]. A 404 means that it will never come. */
+    suspend fun downloadFile(number: Long, position: Int): SealedFile
 
-/** Keeps what the sign-in returned: the device token and the key of the pushes. Never log either. */
-interface TokenStore {
-    /** Null when signed out. */
-    var login: LoginResponse?
+    // Messaging
+    /** Sends under [messageId], a new UUID. Only a higher [SendMessageRequest.attempt] sends it again. */
+    suspend fun sendMessage(messageId: String, request: SendMessageRequest, files: List<MessageFile>): Receipt
+    /** Tells the other devices what has been read here. */
+    suspend fun markRead(request: ReadRequest): Receipt
 }

@@ -6,11 +6,13 @@ import android.app.Notification
 import android.app.NotificationManager
 import androidx.core.app.NotificationCompat.MessagingStyle
 import codes.thisguy.apps.flarephone.MessageNotice
+import codes.thisguy.apps.flarephone.Notice
 import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.CallEndReason
 import codes.thisguy.apps.flarephone.data.CallRecord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -67,6 +69,22 @@ class DefaultAppNotificationsTest {
         assertEquals("+1 202-555-0123", posted.extras.getString(Notification.EXTRA_TEXT))
         assertEquals(5, posted.`when`)
         assertEquals(Notification.FLAG_ONLY_ALERT_ONCE, posted.flags and Notification.FLAG_ONLY_ALERT_ONCE)
+    }
+
+    @Test
+    fun `each kind of notice is there once`() {
+        notifications.showNotice(Notice.GAP)
+        notifications.showNotice(Notice.GAP)
+        // 2001-09-09, 01:46:40 UTC.
+        notifications.showNotice(Notice.UNREADABLE_ENTRY, time = 1_000_000_000_000)
+        val titles = system.activeNotifications.map { it.notification.extras.getString(Notification.EXTRA_TITLE)!! }
+        assertEquals(2, titles.size)
+        assertEquals("Some calls and texts may be missing.", titles.single { "Some calls" in it })
+        val unreadable = titles.single { "Something from" in it }
+        assertTrue(unreadable, Regex("Something from Sep [89], 2001.*:46.* could not be read\\.").matches(unreadable))
+
+        notifications.cancelNotice(Notice.GAP)
+        assertEquals(Notice.UNREADABLE_ENTRY.name, system.activeNotifications.single().tag)
     }
 
     @Test

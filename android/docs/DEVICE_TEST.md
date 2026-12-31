@@ -50,7 +50,7 @@ Result legend: P pass, F fail (link an issue), N/A.
 
 | # | Steps | Expected |
 |---|---|---|
-| 1.1 | Fresh install, sign in | One system prompt after the other: microphone, notifications. No contacts, SMS or phone permission |
+| 1.1 | Fresh install, sign in | One system prompt after the other: microphone, notifications, phone. No contacts or SMS permission |
 | 1.2 | Refuse the microphone or notifications, then place a call from the dial pad, recents and a conversation | No call; a message with a button that opens the app's page in the system settings. Allowed there, the call works |
 | 1.3 | As 1.2, then send the adb call of section 2 | No ringing. The call is declined; one missed-call notification (none is visible while notifications are off) and a missed entry in recents |
 | 1.4 | Open the app again after refusing once, then after refusing twice | Asked again; then not any more |
@@ -63,6 +63,8 @@ Result legend: P pass, F fail (link an issue), N/A.
 | 1.11 | prod: sign out, open the app, sign in | The picker offers every account again |
 | 1.12 | prod: sign in on a phone without a Google account | Record what Google offers |
 | 1.13 | The sign-in screen in light and dark mode | The button matches the mode and is readable |
+| 1.14 | **prod: sign in for the first time** | After the account Google asks once for the access to the app's own data in Drive. Refused: no sign-in, and a message that says why. Allowed: signed in, and never asked again, also not by the backup of the next days |
+| 1.15 | prod, backend asks for Play Integrity: sign in (a) with an install from Google Play, (b) with a build installed by cable, (c) after the login screen was open for a day | (a) and (c) Signed in. (b) "Install Flarephone from Google Play" |
 
 ## 2. Mock flavor walkthrough
 
@@ -125,7 +127,7 @@ If the service is still refused, record it and check those rows with prod and a 
 | 2.32 | Press a volume key while it rings, with the app in the background, on the call screen and on the lock screen; then the power key | The volume key silences the ring; the call can still be answered. Known limit: the power key does not silence it |
 | 2.33 | **Mute for a minute, unmute; hold for a minute, resume** | Loopback audio returns each time. The mock cannot show whether silence is sent meanwhile; that is row 6.7 |
 | 2.35 | Send two messages in one conversation, the first with airplane mode on, then off | They arrive in order. A message that fails does not hold up the next one |
-| 2.36 | During a call, send the adb call | Nothing rings; one missed-call notification, learned from the change feed |
+| 2.36 | During a call, send the adb call | Nothing rings; one missed-call notification, which comes as a queue entry |
 
 The mock sends no call push while a call is up; that case is row 4.10.
 
@@ -142,8 +144,10 @@ The mock sends no call push while a call is up; that case is row 4.10.
 | 3.8 | 10-minute call with the screen off | Continuous audio both ways |
 | 3.9 | Press Home during ringback | Ringback continues; after the answer the callee hears you |
 
-Do not dial emergency numbers, also not to check what the app does with them. It opens the phone's own
-dialer with the number filled in; a unit test covers that.
+Do not press call for an emergency number, also not to check what the app does with it. The app hands the number to
+Android, which is to open the phone's own dialer with the number filled in and to place no call. Try that on an
+**emulator** first, then once on a phone without pressing call there, with and without a work profile. Without the
+phone permission the app only shows a message.
 
 ## 4. Incoming calls (prod)
 
@@ -225,9 +229,11 @@ communication device.
 | 8.5 | Tap a missed-call notification | Opens recents; calling back from there works |
 | 8.6 | Wi-Fi to mobile data during a call | Audio continues after at most a short gap, with no new request to the backend. If the call ends after about 20 s, the SFU did not accept the new address |
 | 8.7 | Airplane mode for 15 s during a call | As 8.6 |
-| 8.8 | **Sign out, then call the number** | The app closes. This device does not ring; no notification of the app is left. Opened again, the app shows the login, and asks for its permissions after it. Also sign out in airplane mode |
+| 8.8 | **Sign out, then call the number** | The app closes and is gone from the recent apps. This device does not ring; no notification of the app is left. Opened again, the app shows the login. Its permissions are still given |
+| 8.12 | Sign out in airplane mode | "Not everything is backed up", with the choice to try again or to sign out anyway (the mock needs no network and signs out) |
+| 8.13 | After 8.8: `adb shell run-as codes.thisguy.apps.flarephone.mock find . -type f` | No database, preferences or messages |
 | 8.9 | Open Settings during a call, and while a call rings; also with the sign-out question already open when the call comes in | Sign out is disabled until the call is over, in both places |
-| 8.11 | prod: revoke the token at the backend, (a) with the app open, (b) in the background, (c) during a call | (a) The app closes. (b) Nothing is shown; the next start shows the login. (c) The call ends here at once, and for the other party within about 90 s |
+| 8.11 | prod: revoke the token at the backend, (a) with the app open, (b) in the background, (c) during a call | (a) and (b) A notification and a bar in the app ask for a new sign-in; the messages stay, and nothing can be called or sent. (c) The call ends here after about 15 s, and for the other party within about 90 s. After signing in again, texts that were waiting are sent |
 | 8.10 | Force-stop the app during a call; repeat with the network off for good | The backend ends the call after about 90 s; the line can place calls again |
 
 ## 9. System call log
@@ -256,10 +262,28 @@ No SMS permission is requested and the system SMS app is not involved in any of 
 | 10.10 | both | Group message to two numbers | One conversation with both participants |
 | 10.11 | all | Open an `sms:` link in a browser (`ACTION_VIEW`); then an app that uses `ACTION_SENDTO` | The first can offer the app next to the system SMS app; the second goes to the default SMS app. In this app the composer opens with the recipient (and body) filled; nothing is sent automatically. Record chooser behaviour per OEM |
 | 10.12 | prod | Receive a text during an active call | Notification arrives; call audio is unaffected |
-| 10.13 | prod | Two devices on one account: read a thread on one | Known limit: the other keeps its unread count and notification |
+| 10.13 | prod | Two devices on one account: read a thread on one | The unread count and the notification go on the other one, too |
 | 10.15 | prod | Receive three texts in one conversation without opening it | One notification that lists all three |
-| 10.17 | both | Send a text, then `adb shell dumpsys jobscheduler codes.thisguy.apps.flarephone.mock` (or the prod id) | The job of `hourly-sync` is due an hour after the last sync; opening the app moves it |
+| 10.17 | both | Send a text, then `adb shell dumpsys jobscheduler codes.thisguy.apps.flarephone.mock` (or the prod id) | The job of `hourly-sync` is due an hour after the last sync or push; opening the app and receiving a text move it |
 | 10.18 | prod | Block FCM (its hosts), receive a text and miss a call, then wait an hour, or open the app | Each is announced once, as if it had been pushed |
+
+### Backup (prod)
+
+Look at the files with `adb logcat -s Backup Restore` and at the requests the backend gets. To run the nightly job
+at once: `adb shell cmd jobscheduler run -f <application id> <job id>`; the ids are in
+`adb shell dumpsys jobscheduler <application id>`.
+
+| # | Steps | Expected |
+|---|---|---|
+| 10.20 | **Sign in, receive texts and a picture, leave the phone on the charger overnight** | The backend gets `POST /queue/confirm` once, and its queue for this device is empty |
+| 10.21 | **Sign out, sign in again on the same phone** | All texts, pictures and calls come back, nothing is announced; texts that arrived in between come, too, and are announced once |
+| 10.22 | **Set up a second phone from the first one, sign in**; the same from Google's backup after the first phone was reset | As 10.21 |
+| 10.23 | As 10.22, but set the second phone up as new | No history; one notification that an earlier backup could not be opened. The first phone goes on with its own backup |
+| 10.24 | **10.21 and 10.22 in a work profile** | Record whether Block Store brings the key along: Google does not document it |
+| 10.25 | Remove the screen lock, open the app; set one again | A bar asks for a screen lock and opens the settings; it goes when there is one again, and the backup goes on with the same files |
+| 10.26 | Take the access to Drive away in the Google account, open the app | A bar asks for it, one tap opens Google's question. Texts arrive meanwhile |
+| 10.27 | The day after the sign-in, with the app closed: does the backup job get an access token without a question? | Yes |
+| 10.28 | Pause the work profile for a weekend | Missed calls and texts appear by themselves after it; no new sign-in |
 
 ## 11. Build variants
 
@@ -267,7 +291,7 @@ No SMS permission is requested and the system SMS app is not involved in any of 
 |---|---|---|
 | 11.1 | Build `mockDebug` without `app/google-services.json` | Builds with a warning and runs; no Firebase crash at start; push registration skipped |
 | 11.2 | Build `prodDebug` without `google-services.json` | Builds and runs; outgoing calls work; the phone does not ring, and messages come in when the app is opened |
-| 11.3 | **Build `prodDebug` with `google-services.json`** | After login the backend receives `PUT /devices/{installationId}`, and a push sent to that id (`fid`) arrives. After a sign-out and a new login the id is another one |
+| 11.3 | **Build `prodDebug` with `google-services.json`** | After login the backend receives the `installationId` with `POST /queue`, and a push sent to that id (`fid`) arrives. After a sign-out and a new login the id is another one |
 | 11.4 | As 11.3, but sign in while Google Play services cannot reach FCM (for example with its hosts blocked), then unblock | The registration is repeated and reaches the backend without another sign-in |
 
 ## 12. Open questions

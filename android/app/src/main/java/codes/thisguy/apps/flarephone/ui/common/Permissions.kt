@@ -29,7 +29,8 @@ fun RequestPermissions() {
             arrayOf(
                 Manifest.permission.RECORD_AUDIO,
                 Manifest.permission.POST_NOTIFICATIONS,
-                // Only to show names instead of numbers.
+                // Only to hand emergency numbers over to the phone's own dialer.
+                Manifest.permission.CALL_PHONE,
             ),
         )
     }

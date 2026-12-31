@@ -1,6 +1,5 @@
 package codes.thisguy.apps.flarephone.ui
 
-import android.content.Intent
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -21,8 +20,6 @@ import kotlinx.coroutines.launch
 
 sealed interface MainEvent {
     data class OpenThread(val conversationId: String, val draft: String?) : MainEvent
-    /** An emergency number: the phone's own dialer takes over. */
-    data class OpenDialer(val intent: Intent) : MainEvent
     data class Notice(@StringRes val message: Int) : MainEvent
     /** A call exists (just placed, or already ongoing): bring up the call screen. */
     data object ShowCall : MainEvent
@@ -49,8 +46,7 @@ class MainViewModel(
 
     fun placeCall(number: String) {
         if (callingSetup.isEmergencyNumber(number)) {
-            val dialer = callingSetup.emergencyDialer(number) ?: return notify(R.string.error_emergency_number)
-            _events.trySend(MainEvent.OpenDialer(dialer))
+            if (!callingSetup.openEmergencyDialer(number)) notify(R.string.error_emergency_number)
             return
         }
         if (callManager.active != null) {
@@ -58,6 +54,7 @@ class MainViewModel(
             _events.trySend(MainEvent.ShowCall)
             return
         }
+        if ((session.value as? SessionState.LoggedIn)?.signInAgain == true) return notify(R.string.sign_in_again)
         if (!callingSetup.isReady()) {
             _events.trySend(MainEvent.PermissionMissing)
             return

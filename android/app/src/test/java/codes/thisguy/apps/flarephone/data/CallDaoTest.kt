@@ -45,11 +45,11 @@ class CallDaoTest {
     }
 
     @Test
-    fun `a call that ended here adds only its telecom id to what the feed has brought`() = runBlocking {
-        val fromFeed = record.copy(telecomId = null, answeredAt = 150, endReason = CallEndReason.REMOTE_HANGUP)
-        calls.upsert(fromFeed)
+    fun `a call that ended here adds only its telecom id to what the queue has brought`() = runBlocking {
+        val fromQueue = record.copy(telecomId = null, answeredAt = 150, endReason = CallEndReason.REMOTE_HANGUP)
+        calls.upsert(fromQueue)
         assertFalse(calls.addEnded(record.copy(endReason = CallEndReason.TIMEOUT)))
-        assertEquals(fromFeed.copy(telecomId = "telecom-1"), calls.byIds(listOf("c1")).single())
+        assertEquals(fromQueue.copy(telecomId = "telecom-1"), calls.byIds(listOf("c1")).single())
 
         assertTrue(calls.addEnded(record.copy(callId = "c2")))
     }

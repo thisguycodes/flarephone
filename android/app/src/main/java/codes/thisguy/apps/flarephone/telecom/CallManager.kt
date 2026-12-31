@@ -3,11 +3,11 @@ package codes.thisguy.apps.flarephone.telecom
 import codes.thisguy.apps.flarephone.AppNotifications
 import codes.thisguy.apps.flarephone.backend.BackendApi
 import codes.thisguy.apps.flarephone.backend.BackendException
+import codes.thisguy.apps.flarephone.backend.CallAlert
 import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.CallEndReason
 import codes.thisguy.apps.flarephone.backend.HangupReason
 import codes.thisguy.apps.flarephone.backend.HangupRequest
-import codes.thisguy.apps.flarephone.backend.PushPayload
 import codes.thisguy.apps.flarephone.data.CallDao
 import codes.thisguy.apps.flarephone.data.CallRecord
 import codes.thisguy.apps.flarephone.media.MediaEngine
@@ -61,7 +61,7 @@ class CallManager(
         start(CallUiState(newId(), CallDirection.OUTBOUND, lineId, number, displayName, CallPhase.DIALING))
     }
 
-    fun onIncomingCallPush(push: PushPayload.IncomingCall, displayName: String?) {
+    fun onIncomingCallPush(push: CallAlert, displayName: String?) {
         // FCM may redeliver; a push for the current (even just-ended) call is not a new call.
         if (current.value?.state?.value?.callId == push.callId) return
         when {
@@ -97,14 +97,14 @@ class CallManager(
             endedAt = session.endedAt,
             endReason = state.endReason,
         )
-        // One that the change feed has already brought was announced from there.
+        // One that the queue has already brought was announced from there.
         val news = store(record)
         // A call the user answered here and that then failed was seen, not missed.
         if (news && record.missed && !session.answered) notifications.showMissedCall(record, state.displayName)
     }
 
     /** An incoming call that does not even get to ring: rejected and announced as missed. */
-    private fun refuse(push: PushPayload.IncomingCall, displayName: String?, reason: HangupReason, endReason: CallEndReason) {
+    private fun refuse(push: CallAlert, displayName: String?, reason: HangupReason, endReason: CallEndReason) {
         val now = clock()
         val record = CallRecord(
             callId = push.callId,
@@ -135,7 +135,7 @@ class CallManager(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // A failed local write must not take the call flow down; the change feed repairs it.
+            // A failed local write must not take the call flow down; the queue repairs it.
             true
         }
 }

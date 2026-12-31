@@ -1,8 +1,10 @@
 package codes.thisguy.apps.flarephone.ui.messages
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import codes.thisguy.apps.flarephone.R
 import codes.thisguy.apps.flarephone.backend.MessageDirection
 import codes.thisguy.apps.flarephone.data.ContactNames
 import codes.thisguy.apps.flarephone.data.Conversation
@@ -59,10 +61,19 @@ class ThreadViewModel(
         .map { contactNames.labels(conversation.participants) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
-    /** False once the account has lost the line of this conversation. */
-    val hasLine: StateFlow<Boolean> = session.state
-        .map { state -> (state as? SessionState.LoggedIn)?.account?.lines.orEmpty().any { it.id == conversation.lineId } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+    /** Why nothing can be sent here, or null if it can. */
+    @get:StringRes
+    val obstacle: StateFlow<Int?> = session.state
+        .map { state ->
+            val account = state as? SessionState.LoggedIn
+            when {
+                account?.signInAgain == true -> R.string.sign_in_again
+                // The account has lost the line of this conversation.
+                account?.lines.orEmpty().none { it.id == conversation.lineId } -> R.string.thread_no_line
+                else -> null
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _composer =
         MutableStateFlow(ComposerState(text = savedState.get<String>(KEY_TEXT) ?: initialDraft.orEmpty()))
