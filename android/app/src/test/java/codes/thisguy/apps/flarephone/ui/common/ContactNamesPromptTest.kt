@@ -12,8 +12,6 @@ import androidx.compose.ui.test.performClick
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -53,15 +51,34 @@ class ContactNamesPromptTest {
     }
 
     @Test
-    fun `stays after each refusal, then leads to the settings`() {
+    fun `stays after a refusal`() {
         rule.setContent { ContactNamesPrompt() }
-
         tapAndRefuse(rationaleAfter = true)
-        tapAndRefuse(rationaleAfter = false)
-        assertFalse(settingsOpened())
+        rule.onNodeWithText("Open settings").assertDoesNotExist()
+        rule.onNodeWithText("Show contact names").assertExists()
+    }
 
-        tapAndRefuse(rationaleAfter = false) // Android answers this one by itself, without asking
-        assertTrue(settingsOpened())
+    @Test
+    fun `offers the settings once Android no longer asks`() {
+        rule.setContent { ContactNamesPrompt() }
+        tapAndRefuse(rationaleAfter = false)
+        generateSequence { shadowOf(rule.activity).nextStartedActivity }.count() // Android's own prompt
+        rule.onNodeWithText("Open settings").performClick()
+        assertEquals(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            shadowOf(rule.activity).nextStartedActivity.action,
+        )
+        rule.onNodeWithText("Show contact names").assertExists()
+    }
+
+    @Test
+    fun `the settings offer goes away when the screen is left`() {
+        rule.setContent { ContactNamesPrompt() }
+        tapAndRefuse(rationaleAfter = false)
+        rule.onNodeWithText("Open settings").assertExists()
+        rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        rule.onNodeWithText("Open settings").assertDoesNotExist()
         rule.onNodeWithText("Show contact names").assertExists()
     }
 
@@ -74,10 +91,6 @@ class ContactNamesPromptTest {
         rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         rule.onNodeWithText("Show contact names").assertDoesNotExist()
     }
-
-    /** Among everything started since the last call: Android's own permission prompt is an activity, too. */
-    private fun settingsOpened() = generateSequence { shadowOf(rule.activity).nextStartedActivity }
-        .toList().any { it.action == Settings.ACTION_APPLICATION_DETAILS_SETTINGS }
 
     private fun tapAndRefuse(rationaleAfter: Boolean) {
         rule.onNodeWithText("Show contact names").performClick()
