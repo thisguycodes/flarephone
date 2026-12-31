@@ -55,6 +55,10 @@ import codes.thisguy.apps.flarephone.ui.theme.FlarephoneTheme
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.auth.blockstore.Blockstore
+import com.google.android.gms.auth.blockstore.BlockstoreClient
+import com.google.android.gms.auth.blockstore.RetrieveBytesRequest
+import com.google.android.gms.auth.blockstore.StoreBytesData
 import com.google.android.gms.common.api.Scope
 import com.google.android.gms.tasks.Tasks
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -82,8 +86,8 @@ import org.json.JSONObject
 
 /**
  * Tries, on a real phone and in a work profile, what the planned backup depends on: Google sign-in, the
- * app's hidden Drive folder (also from the background) and a passkey that yields a key. To be removed
- * once that is known. The log holds no account names, tokens or keys.
+ * app's hidden Drive folder (also from the background), and a passkey or Block Store as the home of its key.
+ * To be removed once that is known. The log holds no account names, tokens or keys.
  */
 class ProfileChecks : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -147,6 +151,8 @@ private fun Checks(activity: Activity) {
             }) { Text("4 Plan background checks") }
             Button(onClick = { check("Passkey create") { createPasskey(activity) } }) { Text("5 Create passkey") }
             Button(onClick = { check("Passkey key") { passkeyKey(activity) } }) { Text("6 Use passkey") }
+            Button(onClick = { check("Block Store save") { saveToBlockStore(activity) } }) { Text("7 Save to Block Store") }
+            Button(onClick = { check("Block Store read") { readBlockStore(activity) } }) { Text("8 Read Block Store") }
             Button(onClick = {
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain")
                     .putExtra(Intent.EXTRA_TEXT, installation(activity) + "\n\n" + log)
@@ -278,8 +284,26 @@ private fun describePrf(responseJson: String): String {
     val prf = JSONObject(responseJson).optJSONObject("clientExtensionResults")?.optJSONObject("prf")
     val key = prf?.optJSONObject("results")?.optString("first").orEmpty()
     if (key.isEmpty()) return "passkey works, but gave no key (prf: ${prf != null}, enabled: ${prf?.opt("enabled")})"
-    val fingerprint = MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).take(4).joinToString("") { "%02x".format(it) }
-    return "OK, fingerprint of the key $fingerprint"
+    return "OK, fingerprint of the key ${key.toByteArray().fingerprint()}"
+}
+
+/** Tells two keys apart without showing them. */
+private fun ByteArray.fingerprint() =
+    MessageDigest.getInstance("SHA-256").digest(this).take(4).joinToString("") { "%02x".format(it) }
+
+private suspend fun saveToBlockStore(context: Context): String = withContext(Dispatchers.IO) {
+    val client = Blockstore.getClient(context)
+    val key = ByteArray(32).also(SecureRandom()::nextBytes)
+    val endToEnd = Tasks.await(client.isEndToEndEncryptionAvailable)
+    Tasks.await(client.storeBytes(StoreBytesData.Builder().setBytes(key).setShouldBackupToCloud(true).build()))
+    "OK, fingerprint of the key ${key.fingerprint()}, end-to-end encryption available: $endToEnd"
+}
+
+private suspend fun readBlockStore(context: Context): String = withContext(Dispatchers.IO) {
+    val key = BlockstoreClient.DEFAULT_BYTES_DATA_KEY
+    val request = RetrieveBytesRequest.Builder().setKeys(listOf(key)).build()
+    val data = Tasks.await(Blockstore.getClient(context).retrieveBytes(request)).blockstoreDataMap[key]
+    if (data == null) "nothing there" else "OK, fingerprint of the key ${data.bytes.fingerprint()}"
 }
 
 @SuppressLint("CredentialManagerMisuse")

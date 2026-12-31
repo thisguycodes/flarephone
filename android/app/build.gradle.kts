@@ -140,6 +140,7 @@ dependencies {
     // The checks in ProfileChecks.kt.
     "mockImplementation"(libs.googleid)
     "mockImplementation"(libs.play.services.auth)
+    "mockImplementation"(libs.play.services.blockstore)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
