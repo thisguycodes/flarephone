@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The logo: a handset whose sound is a flame. Also the themed icon, which only uses its shape. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="540"
+    android:viewportHeight="540">
+    <group android:translateX="-10" android:translateY="38">
+        <path android:pathData="M171,158 C177,154 184,155 188,161 L216,203 C221,211 220,219 214,226 L202,240 C195,248 194,257 199,266 C211,288 229,307 251,320 C260,325 269,323 275,316 L284,306 C290,299 298,298 306,303 L357,334 C365,339 367,347 362,355 C347,380 318,392 287,391 C205,388 132,305 130,215 C129,190 147,170 171,158 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="150" android:startY="170" android:endX="330" android:endY="390"
+                    android:startColor="#FFA63A" android:endColor="#F4512F" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M351,90 C376,115 384,150 371,181 C366,195 358,207 349,219 C366,218 378,210 383,196 C386,218 384,236 377,252 C387,275 382,300 367,322 L302,286 C301,262 318,242 326,216 C331,200 332,189 330,178 C296,186 262,186 232,220 L209,171 C223,146 249,133 276,138 C287,140 294,143 301,147 C331,138 349,120 351,90 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="345" android:startY="100" android:endX="330" android:endY="320"
+                    android:startColor="#FFC93F" android:endColor="#F4512F" />
+            </aapt:attr>
+        </path>
+    </group>
+</vector>
