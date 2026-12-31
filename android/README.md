@@ -141,9 +141,10 @@ clients are registered in one Google Cloud project (Google Auth Platform > Clien
   `aud` that the backend checks (`backend/wrangler.jsonc`).
 - One of type **Android** for each build that signs in, with its application id and the SHA-1 of its
   signing key. Installs from Google Play: `codes.thisguy.apps.flarephone.internal` and the _app signing_ key
-  shown in the Play Console, not the upload key. Debug builds: `codes.thisguy.apps.flarephone` and the key
-  that `./gradlew :app:signingReport` shows. Google reports a missing one as if the user had cancelled;
-  `adb logcat -s GoogleAccount` shows the message.
+  shown in the Play Console, not the upload key. Play has three of them, and each needs its own client. On
+  Android 17, too, the sign-in failed until the original one was registered. Debug builds: `codes.thisguy.apps.flarephone` and the key
+  that `./gradlew :app:signingReport` shows. With one missing, the
+  sign-in screen says "[16] Account reauth failed".
 
 **Backup.** Enable the Google Drive API in the same project, and add the scope `drive.appdata` to its consent
 screen (Google Auth Platform > Data Access). The app asks for the permission during the sign-in, and does not sign in
