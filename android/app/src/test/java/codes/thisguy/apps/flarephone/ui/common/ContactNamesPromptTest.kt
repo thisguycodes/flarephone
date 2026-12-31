@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Application
 import android.content.ComponentName
 import androidx.activity.ComponentActivity
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -34,8 +33,7 @@ class ContactNamesPromptTest {
     @Test
     fun `offers names and asks for the contacts only when told to`() {
         rule.setContent { ContactNamesPrompt() }
-        rule.onNodeWithText("Show names from your contacts instead of numbers").assertIsDisplayed()
-        rule.onNodeWithText("Allow").performClick()
+        rule.onNodeWithText("Show contact names").performClick()
         assertEquals(
             listOf(Manifest.permission.READ_CONTACTS),
             shadowOf(rule.activity).lastRequestedPermission.requestedPermissions.toList(),
@@ -46,13 +44,13 @@ class ContactNamesPromptTest {
     fun `gone once allowed`() {
         shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS)
         rule.setContent { ContactNamesPrompt() }
-        rule.onNodeWithText("Allow").assertDoesNotExist()
+        rule.onNodeWithText("Show contact names").assertDoesNotExist()
     }
 
     @Test
     fun `gone once refused`() {
         shadowOf(app.packageManager).setShouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS, true)
         rule.setContent { ContactNamesPrompt() }
-        rule.onNodeWithText("Allow").assertDoesNotExist()
+        rule.onNodeWithText("Show contact names").assertDoesNotExist()
     }
 }

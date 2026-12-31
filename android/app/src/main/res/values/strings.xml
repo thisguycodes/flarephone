@@ -9,8 +9,7 @@
     <string name="action_continue">Continue</string>
     <string name="action_message_to">Message %1$s</string>
     <string name="action_pick_contact">Choose from contacts</string>
-    <string name="contacts_prompt">Show names from your contacts instead of numbers</string>
-    <string name="contacts_prompt_allow">Allow</string>
+    <string name="contacts_prompt">Show contact names</string>
     <string name="unknown_caller">Unknown caller</string>
     <string name="error_emergency_number">This app can\'t make emergency calls. Use the phone\'s own Phone app.</string>
     <string name="error_generic">Something went wrong. Try again.</string>
