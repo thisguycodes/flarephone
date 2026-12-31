@@ -13,8 +13,11 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -103,6 +106,22 @@ class MessageRepositoryTest {
         assertTrue(repository.sendQueued())
         assertEquals(thread().map { it.id }, backend.sendCalls.map { it.first })
         assertEquals(listOf("one", "two"), backend.sendCalls.map { it.second.text })
+    }
+
+    @Test
+    fun `a job that replaces the running one does not start its upload again`() = runBlocking {
+        val upload = CompletableDeferred<Unit>()
+        backend.onSend = { upload.await() }
+        repository.send(THREAD, "photo", listOf(picked("a.jpg", "A")))
+        val replaced = launch(start = CoroutineStart.UNDISPATCHED) { repository.sendQueued() }
+        withTimeout(5_000) { while (backend.sendCalls.isEmpty()) delay(5) }
+        replaced.cancel()
+
+        val next = async(start = CoroutineStart.UNDISPATCHED) { repository.sendQueued() }
+        upload.complete(Unit)
+        assertTrue(next.await())
+        assertEquals(1, backend.sendCalls.size)
+        assertEquals(listOf(MessageStatus.SENT), statuses())
     }
 
     @Test

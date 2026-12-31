@@ -97,12 +97,10 @@ class CallManager(
             endedAt = session.endedAt,
             endReason = state.endReason,
         )
-        // A call the user answered here and that then failed was seen, not missed.
         // One that the change feed has already brought was announced from there.
-        if (record.missed && !session.answered && calls.byIds(listOf(state.callId)).isEmpty()) {
-            notifications.showMissedCall(record, state.displayName)
-        }
-        store(record)
+        val news = store(record)
+        // A call the user answered here and that then failed was seen, not missed.
+        if (news && record.missed && !session.answered) notifications.showMissedCall(record, state.displayName)
     }
 
     /** An incoming call that does not even get to ring: rejected and announced as missed. */
@@ -130,13 +128,14 @@ class CallManager(
         }
     }
 
-    private suspend fun store(record: CallRecord) {
+    /** See [CallDao.addEnded]. */
+    private suspend fun store(record: CallRecord): Boolean =
         try {
-            calls.upsert(record)
+            calls.addEnded(record)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             // A failed local write must not take the call flow down; the change feed repairs it.
+            true
         }
-    }
 }

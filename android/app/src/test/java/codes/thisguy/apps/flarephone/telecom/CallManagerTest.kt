@@ -243,6 +243,22 @@ class CallManagerTest {
     }
 
     @Test
+    fun `what the change feed says about a call stays when the ring limit ends it here`() = runTest {
+        backend.streamsBroken = true
+        val manager = manager()
+        manager.onIncomingCallPush(push(), "Ada")
+        manager.attach()
+        runCurrent()
+        // Answered on another phone, and over.
+        val final = CallRecord("c1", null, "line", CallDirection.INBOUND, "+12025550101", 1, 3, 13, CallEndReason.REMOTE_HANGUP)
+        log.records += final
+        advanceTimeBy(CallSession.RING_LIMIT_MS + 1)
+        assertEquals(CallEndReason.TIMEOUT, manager.state.endReason)
+        assertEquals(listOf(final.copy(telecomId = "telecom-uuid")), log.records)
+        assertTrue(notifications.missed.isEmpty())
+    }
+
+    @Test
     fun `answered elsewhere and declined calls raise no missed notification`() = runTest {
         val manager = manager()
         manager.onIncomingCallPush(push("c1"), "Ada")

@@ -49,6 +49,7 @@ fun SettingsScreen() {
     val scope = rememberCoroutineScope()
     val session by container.session.state.collectAsStateWithLifecycle()
     val call by container.callManager.call.collectAsStateWithLifecycle(null)
+    val canSignOut = call == null || call?.phase == CallPhase.ENDED
     var confirmLogout by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.tab_settings)) }) }) { padding ->
@@ -97,7 +98,7 @@ fun SettingsScreen() {
             HorizontalDivider(Modifier.padding(top = 16.dp))
             TextButton(
                 onClick = { confirmLogout = true },
-                enabled = call == null || call?.phase == CallPhase.ENDED,
+                enabled = canSignOut,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
             ) {
                 Text(stringResource(R.string.settings_logout), color = MaterialTheme.colorScheme.error)
@@ -117,10 +118,14 @@ fun SettingsScreen() {
             title = { Text(stringResource(R.string.settings_logout)) },
             text = { Text(stringResource(R.string.settings_logout_confirm)) },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmLogout = false
-                    scope.launch { container.session.logout() }
-                }) { Text(stringResource(R.string.settings_logout)) }
+                TextButton(
+                    onClick = {
+                        confirmLogout = false
+                        scope.launch { container.session.logout() }
+                    },
+                    // A call can come in while the dialog is open.
+                    enabled = canSignOut,
+                ) { Text(stringResource(R.string.settings_logout)) }
             },
             dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text(stringResource(R.string.action_cancel)) } },
         )

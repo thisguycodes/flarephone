@@ -1,6 +1,7 @@
 package codes.thisguy.apps.flarephone.backend
 
 import codes.thisguy.apps.flarephone.media.LoopbackRemotePeer
+import java.io.File
 import java.util.Base64
 import java.util.UUID
 import javax.crypto.Cipher
@@ -31,6 +32,8 @@ class FakeBackendApi(
     private val scope: CoroutineScope,
     /** The far side of a call's media: stands in for the SFU. */
     private val remotePeerFactory: () -> LoopbackRemotePeer,
+    /** Holds each picture under its media id, also for later processes: the app keeps only the id. */
+    private val media: File,
 ) : BackendApi, PushSource {
 
     /** What a new event stream starts with: the current state, and the offer nobody has answered yet. */
@@ -69,9 +72,6 @@ class FakeBackendApi(
     /** Hung up before they were placed. */
     private val hungUpIds = HashSet<String>()
     private val messages = LinkedHashMap<String, FakeMessage>()
-
-    /** Addresses by media id. */
-    private val media = HashMap<String, String>()
 
     private val _pushes = MutableSharedFlow<String>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
@@ -340,7 +340,7 @@ class FakeBackendApi(
                 from = lineOrThrow(request.lineId).number,
                 participants = request.to,
                 text = request.text,
-                media = files.map { storeMediaLocked(it.file.readBytes(), it.contentType, it.fileName) },
+                media = files.map { storeMedia(newId(), it.file.readBytes(), it.contentType, it.fileName) },
                 status = MessageStatus.SENT,
                 sentAt = System.currentTimeMillis(),
             )
@@ -349,7 +349,7 @@ class FakeBackendApi(
         }
     }
 
-    override fun mediaUrl(mediaId: String): String = synchronized(lock) { media[mediaId].orEmpty() }
+    override fun mediaUrl(mediaId: String): String = "file://${File(media, mediaId).path}"
 
     /** An inbound message arrives and is announced with [PushPayload.Changes]. */
     private fun simulateIncomingMessage(lineId: String, participants: List<String>, text: String) = synchronized(lock) {
@@ -384,11 +384,10 @@ class FakeBackendApi(
         push(PushPayload.Changes)
     }
 
-    /** The picture is its own address, so that Coil can show it without a server. */
-    private fun storeMediaLocked(bytes: ByteArray, contentType: String, fileName: String?): MediaRef {
-        val ref = MediaRef(newId(), contentType, fileName)
-        media[ref.id] = "data:$contentType;base64,${Base64.getEncoder().encodeToString(bytes)}"
-        return ref
+    private fun storeMedia(id: String, bytes: ByteArray, contentType: String, fileName: String?): MediaRef {
+        media.mkdirs()
+        File(media, id).writeBytes(bytes)
+        return MediaRef(id, contentType, fileName)
     }
 
     // ---- Shared helpers -----------------------------------------------------------------------
@@ -463,7 +462,7 @@ class FakeBackendApi(
             }
         }
 
-        val photo = storeMediaLocked(Base64.getDecoder().decode(SEED_PNG_BASE64), "image/png", "sunset.png")
+        val photo = storeMedia("seed-photo", Base64.getDecoder().decode(SEED_PNG_BASE64), "image/png", "sunset.png")
         conversation(
             personal, "+12025550123",
             Seed(true, 3 * HOUR, "Are we still on for lunch tomorrow?"),

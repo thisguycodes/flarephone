@@ -198,8 +198,14 @@ class FakeCallDao : CallDao {
     override fun observeAll(): Flow<List<CallRecord>> = error("unused")
     override suspend fun byTelecomId(telecomId: String): CallRecord? = error("unused")
     override suspend fun byIds(ids: List<String>) = records.filter { it.callId in ids }
-    override suspend fun upsert(call: CallRecord) {
+    override suspend fun upsert(call: CallRecord) = error("unused")
+    override suspend fun insertIfNew(call: CallRecord): Long {
+        if (records.any { it.callId == call.callId }) return -1
         records += call
+        return records.size.toLong()
+    }
+    override suspend fun setTelecomId(callId: String, telecomId: String?) {
+        records.replaceAll { if (it.callId == callId) it.copy(telecomId = telecomId) else it }
     }
 }
 

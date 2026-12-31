@@ -96,7 +96,7 @@ Clients). None of the ids is a secret.
 **Push.** Incoming calls and messages are announced by FCM. Create a Firebase project with an Android app for
 each application id, put `google-services.json` at `app/` (it is git-ignored), and give the backend the FCM
 server credentials. Without the file everything builds and runs, but the phone does not ring, and new
-messages only come in when the app is opened, after a message is sent, or one hour after the last sync.
+messages only come in when the app is opened, when a message is sent, or one hour after the last sync.
 
 ### Checks
 

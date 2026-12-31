@@ -18,7 +18,7 @@ interface CallHost {
 
     /**
      * Opens the call screen for an answer from another Telecom surface. Android only allows this
-     * from the background while Telecom's onAnswer runs, so it is called right there.
+     * from the background while Telecom has [CallScreenPermit] bound, so it is called in onAnswer.
      */
     fun showCallScreen()
 

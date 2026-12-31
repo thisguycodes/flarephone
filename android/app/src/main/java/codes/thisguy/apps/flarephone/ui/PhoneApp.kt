@@ -221,7 +221,11 @@ private fun MainScaffold(
                 ),
             ) {
                 screen(Routes.KEYPAD) {
-                    KeypadScreen(dialled, onChange = { dialled = it }, onCall = mainViewModel::placeCall)
+                    KeypadScreen(
+                        dialled,
+                        onChange = { change -> dialled = change(dialled) },
+                        onCall = { mainViewModel.placeCall(dialled) },
+                    )
                 }
                 screen(Routes.RECENTS) {
                     RecentsScreen(

@@ -46,13 +46,17 @@ import codes.thisguy.apps.flarephone.data.PhoneNumbers
 import codes.thisguy.apps.flarephone.data.SessionState
 import codes.thisguy.apps.flarephone.ui.common.rememberPhonePicker
 
+/**
+ * [onChange] gets the change to make, not the new number: two quick presses can come before the
+ * screen is drawn again, and [number] is then out of date. For the same reason [onCall] passes none.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun KeypadScreen(number: String, onChange: (String) -> Unit, onCall: (String) -> Unit) {
+fun KeypadScreen(number: String, onChange: ((String) -> String) -> Unit, onCall: () -> Unit) {
     val sessionRepository = LocalContext.current.appContainer.session
     val session by sessionRepository.state.collectAsStateWithLifecycle()
     val clipboard = LocalClipboardManager.current
-    val pickNumber = rememberPhonePicker { onChange(dialled(it)) }
+    val pickNumber = rememberPhonePicker { picked -> onChange { dialled(picked) } }
 
     Column(
         modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 24.dp, vertical = 16.dp),
@@ -76,7 +80,7 @@ fun KeypadScreen(number: String, onChange: (String) -> Unit, onCall: (String) ->
                         onClickLabel = null,
                         onLongClickLabel = pasteLabel,
                         onLongClick = {
-                            clipboard.getText()?.text?.let { onChange(dialled(it)) }
+                            clipboard.getText()?.text?.let { pasted -> onChange { dialled(pasted) } }
                         },
                         onClick = {},
                     )
@@ -84,8 +88,8 @@ fun KeypadScreen(number: String, onChange: (String) -> Unit, onCall: (String) ->
             )
         }
         DialPad(
-            onKey = { onChange(number.dial(it)) },
-            onLongPressZero = { onChange(number.dial(if (number.isEmpty()) '+' else '0')) },
+            onKey = { key -> onChange { it.dial(key) } },
+            onLongPressZero = { onChange { it.dial(if (it.isEmpty()) '+' else '0') } },
         )
         Spacer(Modifier.height(16.dp))
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -93,7 +97,7 @@ fun KeypadScreen(number: String, onChange: (String) -> Unit, onCall: (String) ->
                 Icon(painterResource(R.drawable.ic_contacts), contentDescription = stringResource(R.string.action_pick_contact))
             }
             FilledIconButton(
-                onClick = { onCall(number) },
+                onClick = onCall,
                 enabled = number.any(Char::isDigit),
                 modifier = Modifier.size(72.dp),
             ) {
@@ -112,8 +116,8 @@ fun KeypadScreen(number: String, onChange: (String) -> Unit, onCall: (String) ->
                         .combinedClickable(
                             role = Role.Button,
                             onLongClickLabel = clearAll,
-                            onLongClick = { onChange("") },
-                            onClick = { onChange(number.dropLast(1)) },
+                            onLongClick = { onChange { "" } },
+                            onClick = { onChange { it.dropLast(1) } },
                         )
                         .semantics { contentDescription = backspace },
                 ) {

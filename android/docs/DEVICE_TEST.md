@@ -111,7 +111,7 @@ If the service is still refused, record it and check those rows with prod and a 
 | 2.17 | Tap the call button in a conversation and an entry in recents | A call to that number on the selected line |
 | 2.18 | Force-stop the app during a call | The notification goes; reopening shows no stuck call; the next call works |
 | 2.19 | Send a text | A clock, one tick (the backend has it), two ticks (delivered); about 3 s later an auto-reply |
-| 2.20 | Send a picture | It is delivered and still shown; an auto-reply arrives |
+| 2.20 | Send a picture; then force-stop the app and open it again | It is delivered and still shown, also after the restart; an auto-reply arrives |
 | 2.21 | Text `+12025550104` | Marked failed; retrying sends the same message again, which fails again; there is only one bubble |
 | 2.22 | **During 2.10, after the answer: press Home, wait a minute, then turn the screen off for a minute** | Loopback audio continues both ways |
 | 2.23 | **App in the background, phone unlocked, Bluetooth headset connected. Send the adb call, answer with the headset button** | The call screen opens by itself; log: `answered from telecom`, `call screen resumed`, `microphone foreground ok`; audio as in 2.10. Repeat with a watch or car if available |
@@ -226,7 +226,7 @@ communication device.
 | 8.6 | Wi-Fi to mobile data during a call | Audio continues after at most a short gap, with no new request to the backend. If the call ends after about 20 s, the SFU did not accept the new address |
 | 8.7 | Airplane mode for 15 s during a call | As 8.6 |
 | 8.8 | **Sign out, then call the number** | The app closes. This device does not ring; no notification of the app is left. Opened again, the app shows the login, and asks for its permissions after it. Also sign out in airplane mode |
-| 8.9 | Open Settings during a call, and while a call rings | Sign out is disabled until the call is over |
+| 8.9 | Open Settings during a call, and while a call rings; also with the sign-out question already open when the call comes in | Sign out is disabled until the call is over, in both places |
 | 8.11 | prod: revoke the token at the backend, (a) with the app open, (b) in the background, (c) during a call | (a) The app closes. (b) Nothing is shown; the next start shows the login. (c) The call ends here at once, and for the other party within about 90 s |
 | 8.10 | Force-stop the app during a call; repeat with the network off for good | The backend ends the call after about 90 s; the line can place calls again |
 

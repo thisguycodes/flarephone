@@ -13,6 +13,7 @@ import android.telecom.CallControlCallback
 import android.telecom.CallEndpoint
 import android.telecom.CallEventCallback
 import android.telecom.CallException
+import android.telecom.ConnectionService
 import android.telecom.DisconnectCause
 import android.telecom.PhoneAccount
 import android.telecom.PhoneAccountHandle
@@ -26,7 +27,16 @@ import java.util.concurrent.Executor
 import java.util.function.Consumer
 import kotlinx.coroutines.suspendCancellableCoroutine
 
-/** Telecom wants a component as the name of the account; it does not start or bind it. */
+/**
+ * Has no connections. Telecom binds it for a few seconds before [CallEventCallback.onAnswer], and the
+ * binding allows the app to open its call screen from the background.
+ */
+class CallScreenPermit : ConnectionService()
+
+/**
+ * Telecom wants a component as the name of the account; it does not start or bind it. It must not be
+ * [CallScreenPermit]: Telecom refuses a [ConnectionService] for calls made with addCall.
+ */
 private fun phoneAccount(context: Context) =
     PhoneAccountHandle(ComponentName(context, CallService::class.java), "calls", Process.myUserHandle())
 

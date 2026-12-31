@@ -1,7 +1,10 @@
 package codes.thisguy.apps.flarephone.data
 
 import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import codes.thisguy.apps.flarephone.backend.MessageStatus
 import kotlinx.coroutines.flow.Flow
@@ -19,6 +22,23 @@ interface CallDao {
 
     @Upsert
     suspend fun upsert(call: CallRecord)
+
+    /**
+     * Adds a call that ended on this phone. False if the change feed has already brought it: the
+     * backend's record stays, and only [CallRecord.telecomId] is added.
+     */
+    @Transaction
+    suspend fun addEnded(call: CallRecord): Boolean {
+        val added = insertIfNew(call) != -1L
+        if (!added) setTelecomId(call.callId, call.telecomId)
+        return added
+    }
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfNew(call: CallRecord): Long
+
+    @Query("UPDATE calls SET telecomId = :telecomId WHERE callId = :callId")
+    suspend fun setTelecomId(callId: String, telecomId: String?)
 }
 
 @Dao

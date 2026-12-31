@@ -13,21 +13,22 @@ import codes.thisguy.apps.flarephone.appContainer
 import codes.thisguy.apps.flarephone.backend.BackendException
 import codes.thisguy.apps.flarephone.backend.isTransient
 import codes.thisguy.apps.flarephone.data.ChangeSync
+import codes.thisguy.apps.flarephone.data.MessageRepository
 import codes.thisguy.apps.flarephone.data.SessionState
 import java.util.concurrent.TimeUnit
 
 /**
- * Sends the queued messages, then reads the change feed. Whatever wants either enqueues this one job.
+ * Reads the change feed, then sends the queued messages. Whatever wants either enqueues this one job.
+ * The feed comes first, so that news does not wait for an upload.
  *
- * The hourly run may overlap with a requested one. That is safe: [ChangeSync.sync] runs one at a time,
- * and sending a message twice under its id sends it once.
+ * The hourly run may overlap with a requested one. That is safe: [ChangeSync.sync] and
+ * [MessageRepository.sendQueued] each run one at a time.
  */
 class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
         val container = applicationContext.appContainer
         if (container.session.state.value !is SessionState.LoggedIn) return Result.success()
-        val sent = container.messages.sendQueued()
         val read = try {
             container.changeSync.sync()
             true
@@ -35,6 +36,7 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
             Log.w("SyncWorker", "Sync failed", e)
             !e.isTransient
         }
+        val sent = container.messages.sendQueued()
         return if (sent && read) Result.success() else Result.retry()
     }
 
@@ -58,7 +60,8 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
 
         /**
          * REPLACE: with KEEP a push that arrives while the job has already read the last page
-         * would be lost. Starting again is harmless: the cursor is stored, and the ids of messages are fixed.
+         * would be lost. Starting again is harmless: the cursor is stored, and a message that is being
+         * sent is not interrupted.
          */
         fun enqueue(context: Context) {
             val request = networkWork<SyncWorker>()

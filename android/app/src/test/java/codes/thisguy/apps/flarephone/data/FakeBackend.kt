@@ -42,6 +42,7 @@ class FakeBackend : BackendApi {
 
     /** Errors thrown by the next sendMessage calls, one per call. */
     val sendErrors = ArrayDeque<BackendException>()
+    var onSend: suspend () -> Unit = {}
     val sendCalls = mutableListOf<Pair<String, SendMessageRequest>>()
 
     /** Name and content of the files of each sendMessage call. */
@@ -80,6 +81,7 @@ class FakeBackend : BackendApi {
     override suspend fun sendMessage(messageId: String, request: SendMessageRequest, files: List<MessageFile>) {
         sendCalls += messageId to request
         sentFiles += files.map { it.fileName to it.file.readText() }
+        onSend()
         sendErrors.removeFirstOrNull()?.let { throw it }
     }
 

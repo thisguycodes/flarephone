@@ -468,7 +468,7 @@ paths:
 
         Pushes are only a hint to read the feed now; they can be late, repeated or lost. So every ended
         call and every new message or change of `status` must be in the feed, whether it was pushed or
-        not. The app also reads it on its own: at sign-in, when it is opened, after `sendMessage`, when
+        not. The app also reads it on its own: at sign-in, when it is opened, when it sends a message, when
         FCM reports deleted messages, and one hour after the last complete read. What it learns this way
         it announces like something pushed: new inbound messages, and inbound calls that were missed
         and did not ring on this phone.

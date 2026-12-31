@@ -15,8 +15,12 @@ import java.io.FileNotFoundException
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** A picked file; readable only while the app runs. */
 data class OutgoingAttachment(val uri: Uri, val contentType: String, val fileName: String?)
@@ -31,11 +35,12 @@ class MessageRepository(
     private val backend: BackendApi,
     private val notifications: AppNotifications,
     private val appScope: CoroutineScope,
-    /** Runs [sendQueued] and then the change feed. */
+    /** Reads the change feed and runs [sendQueued]. */
     private val requestSync: () -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val dao = db.messageDao()
+    private val sending = Mutex()
 
     val conversations: Flow<List<ConversationItem>> = dao.observeConversations()
 
@@ -76,8 +81,13 @@ class MessageRepository(
     /**
      * Sends what is queued, oldest first. A temporary failure holds back the rest of that
      * conversation, so that its messages stay in order. False if something is left.
+     *
+     * Concurrent calls run one after the other. A caller that is cancelled does not stop the sending:
+     * every push restarts the job, and an upload that had to start again each time might never finish.
      */
-    suspend fun sendQueued(): Boolean {
+    suspend fun sendQueued(): Boolean = sending.withLock { withContext(NonCancellable) { sendAll() } }
+
+    private suspend fun sendAll(): Boolean {
         val heldBack = mutableSetOf<String>()
         for (message in dao.queued()) {
             if (message.conversationId in heldBack) continue
