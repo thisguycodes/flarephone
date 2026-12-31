@@ -65,7 +65,7 @@ class FakeBackendApi(
         Line("line-1", "+12025550100", "US", "Personal"),
         Line("line-2", "+12025550199", "US", "Work"),
     )
-    private val account = Account("Sam Mock", "sam@example.com", lines)
+    private val account = Account("ThisGuy", "thisguy@example.com", lines)
 
     private val calls = LinkedHashMap<String, FakeCall>()
 

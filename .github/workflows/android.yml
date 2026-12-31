@@ -69,10 +69,60 @@ jobs:
       - uses: actions/checkout@v7
       - run: npx --yes @redocly/cli@2.98.0 lint docs/backend-api.yaml
 
+  # Installs the bundle that is then published on an Android 17 emulator and photographs it for the
+  # store listing. Also the only run of the shrunk build, with a call from ringing to hanging up.
+  screenshots:
+    name: Screenshots
+    needs: app
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      IMAGE: system-images;android-37.2;default;x86_64
+      BUNDLETOOL: 1.18.3
+      ANDROID_AVD_HOME: ${{ github.workspace }}/avd
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned
+      - name: Start the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          mkdir "$ANDROID_AVD_HOME"
+          tools=$ANDROID_HOME/cmdline-tools/latest/bin
+          yes | $tools/sdkmanager --install emulator platform-tools "$IMAGE" > /dev/null
+          echo no | $tools/avdmanager create avd --name phone --package "$IMAGE" --device pixel_6
+          nohup $ANDROID_HOME/emulator/emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          for i in $(seq 120); do
+            [ "$($ANDROID_HOME/platform-tools/adb shell getprop sys.boot_completed 2> /dev/null)" = 1 ] && exit 0
+            kill -0 $! || break
+            sleep 2
+          done
+          cat emulator.log
+          exit 1
+      - name: Install the bundle, signed with a key made up here
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$BUNDLETOOL" -R google/bundletool -p "bundletool-all-$BUNDLETOOL.jar" -O bundletool.jar
+          keytool -genkeypair -keystore test.jks -storepass android -alias test -dname CN=test -keyalg RSA
+          java -jar bundletool.jar build-apks --bundle app-mock-release.aab --output app.apks --connected-device \
+            --ks test.jks --ks-pass pass:android --ks-key-alias test
+          java -jar bundletool.jar install-apks --apks app.apks
+      - run: python3 android/store/screenshots.py codes.thisguy.apps.flarephone.internal screenshots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots
+          path: screenshots
+
   # Secrets and variables: android/README.md, "Publishing"
   publish:
     name: Publish to the Workspace
-    needs: [app, contract]
+    needs: [screenshots, contract]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04 # comes with fastlane, unlike ubuntu-latest
     timeout-minutes: 30
@@ -86,6 +136,10 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: unsigned
+      - uses: actions/download-artifact@v8
+        with:
+          name: screenshots
+          path: android/store/en-US/images/phoneScreenshots
       - name: Sign with the upload key
         env:
           UPLOAD_KEYSTORE: ${{ secrets.UPLOAD_KEYSTORE }}

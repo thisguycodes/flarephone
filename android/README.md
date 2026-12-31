@@ -139,9 +139,10 @@ Every push to `main` that passes the checks is published as a private Google Pla
 Workspace, `codes.thisguy.apps.flarephone.internal`; phones update from Google Play. The version is the number
 of the workflow run. Private apps can never become public, which is why it has an id of its own.
 
-The store listing is in [`store/`](store), one folder per language: name, descriptions, icon, banner and
-screenshots. It is published together with the app, and overwrites changes made in the Play Console. Category,
-tags and contact details can only be set there.
+The store listing is in [`store/`](store), one folder per language: name, descriptions, icon and banner. The
+screenshots are taken in each run, on an emulator, of the very bundle that is published;
+[`store/screenshots.py`](store/screenshots.py) names the screens. The listing is published together with the app,
+and overwrites changes made in the Play Console. Category, tags and contact details can only be set there.
 
 The workflow signs the bundle with the upload key in the secrets `UPLOAD_KEYSTORE` and
 `UPLOAD_KEYSTORE_PASSWORD`; if it is lost, Google can reset it. It signs in to Google Play without a stored
