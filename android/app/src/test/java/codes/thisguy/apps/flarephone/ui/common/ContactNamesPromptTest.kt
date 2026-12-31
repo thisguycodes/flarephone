@@ -3,12 +3,17 @@ package codes.thisguy.apps.flarephone.ui.common
 import android.Manifest
 import android.app.Application
 import android.content.ComponentName
+import android.content.pm.PackageManager
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -48,9 +53,44 @@ class ContactNamesPromptTest {
     }
 
     @Test
-    fun `gone once refused`() {
-        shadowOf(app.packageManager).setShouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS, true)
+    fun `stays after each refusal, then leads to the settings`() {
         rule.setContent { ContactNamesPrompt() }
+
+        tapAndRefuse(rationaleAfter = true)
+        tapAndRefuse(rationaleAfter = false)
+        assertFalse(settingsOpened())
+
+        tapAndRefuse(rationaleAfter = false) // Android answers this one by itself, without asking
+        assertTrue(settingsOpened())
+        rule.onNodeWithText("Show contact names").assertExists()
+    }
+
+    @Test
+    fun `gone when allowed in the settings`() {
+        rule.setContent { ContactNamesPrompt() }
+        rule.onNodeWithText("Show contact names").assertExists()
+        rule.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS)
+        rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         rule.onNodeWithText("Show contact names").assertDoesNotExist()
+    }
+
+    /** Among everything started since the last call: Android's own permission prompt is an activity, too. */
+    private fun settingsOpened() = generateSequence { shadowOf(rule.activity).nextStartedActivity }
+        .toList().any { it.action == Settings.ACTION_APPLICATION_DETAILS_SETTINGS }
+
+    private fun tapAndRefuse(rationaleAfter: Boolean) {
+        rule.onNodeWithText("Show contact names").performClick()
+        val asked = shadowOf(rule.activity).lastRequestedPermission
+        shadowOf(app.packageManager)
+            .setShouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS, rationaleAfter)
+        rule.runOnUiThread {
+            rule.activity.onRequestPermissionsResult(
+                asked.requestCode,
+                asked.requestedPermissions,
+                intArrayOf(PackageManager.PERMISSION_DENIED),
+            )
+        }
+        rule.waitForIdle()
     }
 }
