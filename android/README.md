@@ -161,7 +161,7 @@ adb shell cmd deviceidle tempwhitelist -d 10000 codes.thisguy.apps.flarephone.mo
 
 Another backend: `-PbackendBaseUrl=https://<host>/v1/`, the API root **including** `/v1/`.
 
-**Sign in with Google.** Only invited Google accounts can sign in ([how to add one](../backend/README.md)). These OAuth
+**Sign in with Google.** Only accounts of certain Google Workspace domains can sign in ([which ones](../backend/README.md#who-may-sign-in)). These OAuth
 clients are registered in one Google Cloud project (Google Auth Platform > Clients). None of the ids is a secret.
 
 - One of type **Web application**, without any address. Its id is `GOOGLE_CLIENT_ID` in `app/build.gradle.kts` and the

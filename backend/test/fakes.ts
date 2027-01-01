@@ -6,15 +6,13 @@ import { mediaServer, SFU } from './sfu'
 
 export const CERTIFICATES = 'https://www.googleapis.com/oauth2/v3/certs'
 
-/** Who may sign in. Tests change it. */
-export const people = new Set(['thisguy', 'somebody'])
-
 let made: ReturnType<typeof generateKeyPair> | undefined
 const keys = () => made ??= generateKeyPair('RS256')
 
+/** Everybody is at example.com, but a stranger has a private account. */
 export async function idToken(sub: string, claims: JWTPayload = {}, key?: CryptoKey): Promise<string> {
   const now = Math.floor(Date.now() / 1000)
-  return new SignJWT({ iss: 'https://accounts.google.com', aud: env.GOOGLE_CLIENT_ID, email: `${sub}@example.com`, iat: now, exp: now + 3600, ...claims, sub })
+  return new SignJWT({ iss: 'https://accounts.google.com', aud: env.GOOGLE_CLIENT_ID, email: `${sub}@example.com`, hd: sub === 'stranger' ? undefined : 'example.com', iat: now, exp: now + 3600, ...claims, sub })
     .setProtectedHeader({ alg: 'RS256', kid: 'test' })
     .sign(key ?? (await keys()).privateKey)
 }

@@ -385,7 +385,7 @@ Consequences for the contract:
   is only as trustworthy as the provider's headers and the backend's own lookup. **[CF-doc]**
   for the absence.
 - **Sign-in** is only with Google. The checks of the ID token are in the YAML; the client id in `aud` is
-  public, so the list of allowed users is what keeps strangers out.
+  public, so the list of allowed domains is what keeps strangers out.
 - **App token**: one chain per device, replaced about daily while the phone is in use, valid for 30 days
   otherwise. The app makes each next token itself, so a lost reply does no harm. Use of an old copy ends the
   chain. Store only hashes; check and write a renewal in one step.

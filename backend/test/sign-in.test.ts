@@ -3,7 +3,7 @@ import { env } from 'cloudflare:workers'
 import { generateKeyPair } from 'jose'
 import { expect, it, vi } from 'vitest'
 import { call, Device, ok, personOf, refused } from './device'
-import { idToken, outside, people } from './fakes'
+import { idToken, outside } from './fakes'
 
 const phone = new Device()
 await phone.newKey()
@@ -34,9 +34,15 @@ it('refuses an ID token that is not from Google, not for us or over', async () =
   for (const token of Object.values(tokens)) await refused(await login(token), 401, 'unauthorized')
 })
 
-it('does not let in who is not on the list, and makes no object for them', async () => {
-  await refused(await login(await idToken('stranger')), 403, 'not_allowed')
+it('does not let in anybody else, whatever their address says, and makes no object for them', async () => {
+  for (const hd of [undefined, '', 'example.net', 'sub.example.com', 'example.com example.org']) {
+    await refused(await login(await idToken('stranger', { hd, email: 'stranger@example.com' })), 403, 'not_allowed')
+  }
   expect(await listDurableObjectIds(env.PEOPLE)).toEqual([])
+})
+
+it('lets in every domain on the list', async () => {
+  for (const hd of ['example.com', 'example.org']) await ok(await login(await idToken(`at-${hd}`, { hd })))
 })
 
 it('refuses what the contract does not allow', async () => {
@@ -76,15 +82,6 @@ it('knows nobody without a token', async () => {
     await refused(await call('POST', '/queue', { after: 0, publicKey: device.publicKey }, token), 401, 'unauthorized')
   }
   await refused(await device.request('GET', '/nothing'), 404, 'not_found')
-})
-
-it('shuts out somebody taken off the list with the next request', async () => {
-  const device = await Device.signIn('somebody')
-  people.delete('somebody')
-  await refused(await device.request('POST', '/queue', { after: 0, publicKey: device.publicKey }), 401, 'unauthorized')
-  await refused(await device.request('POST', '/auth/renew', { nextToken: device.token }), 401, 'unauthorized')
-  people.add('somebody')
-  await device.read()
 })
 
 it('keeps people apart', async () => {

@@ -57,7 +57,7 @@ Google login of the Worker (`federated_credentials`) works only when deployed.
 3. **Worker secrets**, here in this directory. A deployment keeps them, and fails if one is missing:
 
        npx wrangler secret put SFU_SECRET
-       npx wrangler secret put ALLOWED_GOOGLE_IDS
+       npx wrangler secret put ALLOWED_DOMAINS
 
 The address api.flarephone.app is attached to the Worker by hand and never by a deployment.
 
@@ -73,17 +73,13 @@ Secrets and variables > Actions: an account token for *Specified Workers* > `fla
 A deployment cuts the event streams of calls. The app opens them again, and calls go on; an invented party that has not answered
 yet is lost.
 
-## Adding and removing a person
+## Who may sign in
 
-`ALLOWED_GOOGLE_IDS` has the Google ids (`sub`) of those who may sign in, separated by spaces.
-
-1. The person opens [Cloud Shell](https://shell.cloud.google.com) with the Google account that is to be added, and runs
-
-       curl -fsS -H "Authorization: Bearer $(gcloud auth print-access-token)" https://openidconnect.googleapis.com/v1/userinfo | jq -r .sub
-
-2. `npx wrangler secret put ALLOWED_GOOGLE_IDS`, with the **whole** new list. The old one cannot be read back, so keep it
-   somewhere, but not in this repository.
+Everybody with an account of the Google Workspace domains in `ALLOWED_DOMAINS`, separated by spaces. To change it, run
+`npx wrangler secret put ALLOWED_DOMAINS` with the **whole** new list. The ID token names the domain (`hd`) only for accounts that
+the organization manages, so a private Google account with such an address stays out.
 
 If the OAuth consent screen of the Google project is *Internal*, only accounts of its organization can sign in at all.
 
-Somebody taken off the list is out with the next request. What waits for their devices is deleted 30 days after the last contact.
+The domain counts when somebody signs in. A phone that is signed in stays so, also after the domain is taken off the list or
+the Google account is closed: its token renews itself. What waits for a device is deleted 30 days after its last contact.

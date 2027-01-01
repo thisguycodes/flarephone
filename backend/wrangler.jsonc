@@ -26,8 +26,8 @@
       "scopes": ["https://www.googleapis.com/auth/firebase.messaging"]
     }
   ],
-  // The Google ids (`sub`) of those who may sign in, separated by spaces, and the App Secret of the media server.
-  "secrets": { "required": ["ALLOWED_GOOGLE_IDS", "SFU_SECRET"] },
+  // The Google Workspace domains whose accounts may sign in, separated by spaces, and the App Secret of the media server.
+  "secrets": { "required": ["ALLOWED_DOMAINS", "SFU_SECRET"] },
   // Invocation logs would hold addresses.
   "observability": { "enabled": true, "logs": { "invocation_logs": false } }
 }

@@ -1,5 +1,5 @@
 import worker, { Person as RealPerson } from '../src/index'
-import { fcm, idToken, outside, people } from './fakes'
+import { fcm, idToken, outside } from './fakes'
 import { SECRET } from './sfu'
 
 // The whole backend with an invented Google and media server: for the tests, and with `npm run dev` for an app on this computer.
@@ -9,7 +9,7 @@ import { SECRET } from './sfu'
 globalThis.fetch = outside
 
 const withFakes = (env: Env): Env =>
-  ({ ...env, ALLOWED_GOOGLE_IDS: [...people].join(' '), SFU_SECRET: SECRET, GOOGLE: fcm as unknown as Env['GOOGLE'] })
+  ({ ...env, ALLOWED_DOMAINS: 'example.com example.org', SFU_SECRET: SECRET, GOOGLE: fcm as unknown as Env['GOOGLE'] })
 
 export class Person extends RealPerson {
   constructor(ctx: DurableObjectState, env: Env) {

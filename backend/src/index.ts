@@ -8,22 +8,28 @@ export default {
     const path = new URL(request.url).pathname
     if (request.method === 'POST' && path === '/v1/auth/google') return login(request, env)
     const personKey = request.headers.get('Authorization')?.match(/^Bearer ([0-9a-f]{64})\./)?.[1]
-    // Nobody else gets as far as an object, and somebody taken off the list is out with the next request.
-    const person = allowed(env).map(sub => env.PEOPLE.idFromName(sub)).find(id => id.toString() === personKey)
-    if (!person) throw unauthorized()
-    return env.PEOPLE.get(person).fetch(request)
+    if (!personKey) throw unauthorized()
+    return env.PEOPLE.get(personOf(personKey, env)).fetch(request)
   }),
 } satisfies ExportedHandler<Env>
 
-const allowed = (env: Env) => env.ALLOWED_GOOGLE_IDS.split(/\s+/).filter(Boolean)
+/** An invented key gets no object: Cloudflare knows the ids it has made. */
+function personOf(key: string, env: Env): DurableObjectId {
+  try {
+    return env.PEOPLE.idFromString(key)
+  } catch {
+    throw unauthorized()
+  }
+}
 
 async function login(request: Request, env: Env): Promise<Response> {
   const body = await readJson(request)
   const idToken = text(body, 'idToken')
   const deviceId = text(body, 'deviceId', UUID)
   const publicKey = text(body, 'publicKey')
-  const sub = await userOf(idToken, env.GOOGLE_CLIENT_ID)
-  if (!allowed(env).includes(sub)) throw new Failure(403, 'not_allowed', 'This Google account may not use the service.')
+  const { sub, hd } = await userOf(idToken, env.GOOGLE_CLIENT_ID)
+  // `hd` is there only if the organization that owns the domain manages the account. An address proves nothing.
+  if (!hd || !env.ALLOWED_DOMAINS.split(/\s+/).includes(hd)) throw new Failure(403, 'not_allowed', 'This Google account may not use the service.')
   return env.PEOPLE.getByName(sub).signIn(deviceId, publicKey)
 }
 
@@ -38,15 +44,15 @@ const googleKey: JWTVerifyGetKey = async (header, token) => {
   }
 }
 
-async function userOf(idToken: string, audience: string): Promise<string> {
+async function userOf(idToken: string, audience: string): Promise<{ sub: string; hd?: string }> {
   try {
-    const { payload } = await jwtVerify<{ sub: string }>(idToken, googleKey, {
+    const { payload } = await jwtVerify<{ sub: string; hd?: string }>(idToken, googleKey, {
       algorithms: ['RS256'],
       issuer: ['https://accounts.google.com', 'accounts.google.com'],
       audience,
       requiredClaims: ['sub', 'exp'],
     })
-    return payload.sub
+    return payload
   } catch (e) {
     if (e instanceof errors.JOSEError) throw new Failure(401, 'unauthorized', 'The ID token is not valid.')
     throw e
