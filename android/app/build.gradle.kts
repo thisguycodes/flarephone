@@ -139,11 +139,10 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.webrtc)
 
-    // Sign-in with Google, the permission for Drive, the key of the backup, the code scanner, Play Integrity.
+    // Sign-in with Google, the permission for Drive, passkeys, the code scanner, Play Integrity.
     // The mock flavor has local stand-ins.
     "prodImplementation"(libs.googleid)
     "prodImplementation"(libs.play.services.auth)
-    "prodImplementation"(libs.play.services.blockstore)
     "prodImplementation"(libs.play.services.code.scanner)
     "prodImplementation"(libs.play.integrity)
 

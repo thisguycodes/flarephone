@@ -23,6 +23,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -86,7 +87,7 @@ class ReceiveKeyViewModel(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReceiveKeyScreen(onBack: () -> Unit) {
+fun ReceiveKeyScreen(onBack: () -> Unit, onPasskey: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val viewModel = appViewModel {
         ReceiveKeyViewModel(it.keyTransfer::receive, { code -> codePicture(context, PairingCode.ADDRESS, code.digits) }, it::checkBackup)
@@ -112,12 +113,14 @@ fun ReceiveKeyScreen(onBack: () -> Unit) {
             )
         },
     ) { padding ->
-        ReceiveKeyContent(state, viewModel::showNewCode, onBack, Modifier.padding(padding))
+        ReceiveKeyContent(state, viewModel::showNewCode, onBack, onPasskey, Modifier.padding(padding))
     }
 }
 
 @Composable
-internal fun ReceiveKeyContent(state: ReceiveKeyState, onNewCode: () -> Unit, onDone: () -> Unit, modifier: Modifier = Modifier) {
+internal fun ReceiveKeyContent(
+    state: ReceiveKeyState, onNewCode: () -> Unit, onDone: () -> Unit, onPasskey: () -> Unit, modifier: Modifier = Modifier,
+) {
     BoxWithConstraints(modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         // However the phone is held, the whole code fits on the screen.
         val space = minOf(constraints.maxWidth, constraints.maxHeight)
@@ -133,6 +136,7 @@ internal fun ReceiveKeyContent(state: ReceiveKeyState, onNewCode: () -> Unit, on
                 Text(stringResource(R.string.receive_key_how), Modifier.fillMaxWidth())
                 if (state.code == null) CircularProgressIndicator() else Code(state.code, space)
             }
+            if (state.result != Received.DONE) TextButton(onPasskey) { Text(stringResource(R.string.receive_key_passkey)) }
         }
     }
 }

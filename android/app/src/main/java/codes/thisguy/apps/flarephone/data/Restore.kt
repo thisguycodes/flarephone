@@ -9,7 +9,6 @@ import codes.thisguy.apps.flarephone.backend.AdoptRequest
 import codes.thisguy.apps.flarephone.backend.BackendApi
 import codes.thisguy.apps.flarephone.backend.BackendException
 import codes.thisguy.apps.flarephone.backend.BackendJson
-import codes.thisguy.apps.flarephone.backend.BackupKeys
 import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.CallEndReason
 import codes.thisguy.apps.flarephone.backend.DriveFile
@@ -28,14 +27,13 @@ import kotlinx.coroutines.withContext
 /**
  * Fills a new database from the backups of all the user's devices, once, and makes this device's own
  * first backup. Meanwhile texts arrive and calls ring, but nothing is confirmed to the backend. Every
- * step can be repeated. A key from another phone starts it once more.
+ * step can be repeated. It waits until this phone has a key; each new one starts it once more.
  */
 class Restore(
     private val context: Context,
     private val db: AppDatabase,
     private val identity: Identity,
     private val backend: BackendApi,
-    private val keys: BackupKeys,
     private val drive: DriveFiles,
     private val backup: Backup,
     private val notifications: AppNotifications,
@@ -46,12 +44,16 @@ class Restore(
 
     /** False if a later run may do more. */
     suspend fun run(): Boolean = withContext(Dispatchers.IO) {
-        val owner = db.stateDao().get()?.ownerId
-        if (owner == null || identity.token.value == null) return@withContext true
+        if (db.stateDao().get() == null || identity.token.value == null) return@withContext true
         try {
-            lock.withLock { if (db.stateDao().get()?.restored == false) restore(owner) }
+            if (identity.backupKey == null) {
+                // Getting one starts this again.
+                backup.check()
+                return@withContext true
+            }
+            lock.withLock { if (db.stateDao().get()?.restored == false) restore() }
             val backedUp = backup.run() != Backup.Result.FAILED
-            fetchPictures(owner)
+            fetchPictures()
             backedUp
         } catch (e: DriveNotAllowedException) {
             // Allowing it starts this again.
@@ -67,30 +69,30 @@ class Restore(
     }
 
     /**
-     * From now on [key], which comes from another phone, is the key of this one. The key until now goes into
-     * Drive, sealed with it, so that every phone with [key] can read both sets. Then [run] has to follow, also
-     * after an [IOException].
+     * From now on [key] is the key of this phone. The key until now goes into Drive, sealed with it, so that
+     * every phone with [key] can read both sets. Then [run] has to follow, also after an [IOException].
      */
     suspend fun useKey(key: ByteArray) = lock.withLock {
         backup.pausedFor {
-            val owner = checkNotNull(db.stateDao().get()).ownerId
-            val old = keys.read(owner)
+            val old = identity.backupKey
             if (key.contentEquals(old)) return@pausedFor
             if (old != null) {
+                // This phone reads all of it already. Going back would make each key the older one of the other.
+                if (ciphers(drive.list()).any { it.id == BackupCipher(key).id }) return@pausedFor
                 val cipher = BackupCipher(key)
                 val name = cipher.olderKeyName(BackupCipher(old))
                 drive.write(null, name, cipher.mac(name, old), cipher.seal(name, old))
             }
             // Before the new key is saved: stopped in between, the restore would never come.
             db.stateDao().setNotRestored()
-            keys.save(owner, key, cloud = keys.endToEnd())
+            identity.backupKey = key
             notifications.cancelNotice(Notice.OTHER_BACKUP)
         }
     }
 
-    private suspend fun restore(owner: String) {
+    private suspend fun restore() {
         // The keys first: a sync may read what is adopted at any time.
-        val others = list(owner)
+        val others = list()
             .mapNotNull { (file, cipher) -> cipher?.deviceOfKeys(file.name)?.takeIf { addKeys(cipher, file) } }
             .distinct() - identity.deviceId
         if (others.isNotEmpty()) backend.adoptQueues(AdoptRequest(others))
@@ -98,7 +100,7 @@ class Restore(
         // Listed again: another phone backs up before it confirms, so what is not adopted is in here.
         var unreadable = false
         val months = mutableListOf<BackedUpMonth>()
-        for ((file, cipher) in list(owner)) {
+        for ((file, cipher) in list()) {
             if (cipher == null) {
                 unreadable = true
             } else if (cipher.deviceOfKeys(file.name) != null) {
@@ -123,19 +125,24 @@ class Restore(
     }
 
     /** The files of all backups, each with the cipher it belongs to, or null if its key is not known here. */
-    private suspend fun list(owner: String): List<Pair<DriveFile, BackupCipher?>> {
-        // Before the list: when [useKey] replaces the key, the old one is in the folder already.
-        val ciphers = listOfNotNull(keys.read(owner)?.let(::BackupCipher)).toMutableList()
-        val files = drive.list().filterNot { PairingCode.isFile(it.name) }
+    private suspend fun list(): List<Pair<DriveFile, BackupCipher?>> {
+        val files = drive.list().filterNot { PairingCode.isFile(it.name) || PasskeyFile.isFile(it.name) }
+        val ciphers = ciphers(files)
+        return files.map { file -> file to ciphers.find { it.owns(file.name) } }
+    }
+
+    /** Of the key of this phone and of all older ones that it leads to. */
+    private suspend fun ciphers(files: List<DriveFile>): List<BackupCipher> {
+        val ciphers = listOfNotNull(identity.backupKey?.let(::BackupCipher)).toMutableList()
         var next = 0
         while (next < ciphers.size) {
             val cipher = ciphers[next++]
-            for (file in files.filter { cipher.isOlderKey(it.name) }) {
+            for (file in files.filter { cipher.idOfOlderKey(it.name) != null }) {
                 val older = BackupCipher(read(cipher, file) ?: continue)
                 if (ciphers.none { it.id == older.id }) ciphers += older
             }
         }
-        return files.map { file -> file to ciphers.find { it.owns(file.name) } }
+        return ciphers
     }
 
     private suspend fun addKeys(cipher: BackupCipher, file: DriveFile): Boolean {
@@ -179,9 +186,9 @@ class Restore(
         db.messageDao().upsert(merged)
     }
 
-    private suspend fun fetchPictures(owner: String) {
+    private suspend fun fetchPictures() {
         val messages = db.messageDao().withFiles(Place.IN_BACKUP.name).ifEmpty { return }
-        val files = list(owner).associateBy { (file) -> file.name }
+        val files = list().associateBy { (file) -> file.name }
         val ciphers = files.values.mapNotNull { (_, cipher) -> cipher }.distinct()
         for (message in messages) {
             message.attachments.forEachIndexed { position, attachment ->

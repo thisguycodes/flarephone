@@ -74,6 +74,8 @@ class LoginViewModelTest {
         viewModel.onDriveAsked()
         assertEquals(LoginUiState(loading = true) to 0, viewModel.state.value to logins)
         viewModel.onDriveAnswered()
-        assertEquals(LoginUiState() to 1, viewModel.state.value to logins)
+        assertEquals(LoginUiState(signedIn = true) to 1, viewModel.state.value to logins)
+        viewModel.onPasskeyAsked()
+        assertEquals(LoginUiState(), viewModel.state.value)
     }
 }

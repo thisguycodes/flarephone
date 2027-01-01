@@ -45,8 +45,10 @@ import codes.thisguy.apps.flarephone.ui.common.appViewModel
 import codes.thisguy.apps.flarephone.ui.common.signOutViewModel
 
 @Composable
-fun LoginScreen() {
-    val viewModel = appViewModel { LoginViewModel(it.session, GoogleAccount::idToken, PlayIntegrity::prepare) }
+fun loginViewModel() = appViewModel { LoginViewModel(it.session, GoogleAccount::idToken, PlayIntegrity::prepare) }
+
+@Composable
+fun LoginScreen(viewModel: LoginViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val signOut = signOutViewModel()
     val activity = checkNotNull(LocalActivity.current)

@@ -40,15 +40,16 @@ private val FIVE_MINUTES = TimeUnit.MINUTES.toMillis(5)
 @RunWith(RobolectricTestRunner::class)
 class KeyTransferTest {
     private val drive = FakeDrive()
+    private val passkeys = FakePasskeyProvider()
     private val phones = mutableListOf<TestPhone>()
     private val sender = phone("sender")
 
     @After
     fun tearDown() = phones.forEach { it.db.close() }
 
-    /** Of the same user, by default without the key of the others. */
-    private fun phone(name: String, keys: FakeKeys = FakeKeys(), restored: Boolean = false) =
-        TestPhone(name = name, restored = restored, drive = drive, keys = keys).also { phones += it }
+    /** Of the same user, by default with a key of its own. */
+    private fun phone(name: String, key: ByteArray? = newKey(), restored: Boolean = false) =
+        TestPhone(name = name, restored = restored, drive = drive, passkeys = passkeys, key = key).also { phones += it }
 
     private suspend fun TestPhone.receive(id: String, vararg media: MediaRef) =
         backend.put(QueueItem.NewMessage(inbound(id, id, *media, sentAt = DECEMBER))).also { assertTrue(queue.accept(it)) }
@@ -108,12 +109,11 @@ class KeyTransferTest {
     fun `the receiver gets the history, what waits, and keeps its own`() = runBlocking {
         fillSender()
         val receiver = receiver()
-        val own = receiver.keys.key!!
+        val own = receiver.key!!
         val before = drive.stored.toMap()
 
         assertEquals(Received.DONE, receiver.show { assertEquals(Sent.DONE, sender.keyTransfer.send(it.scanned())) })
-        assertArrayEquals(sender.keys.key, receiver.keys.key)
-        assertTrue(receiver.keys.inCloud)
+        assertArrayEquals(sender.key, receiver.key)
         assertEquals(1, receiver.restoreRequests)
         assertTrue(receiver.notifications.notices.isEmpty() && pairFiles().isEmpty())
         assertFalse(receiver.state().restored)
@@ -126,11 +126,14 @@ class KeyTransferTest {
         assertTrue(receiver.notifications.notices.isEmpty())
 
         // Nothing is lost in Drive, and the receiver goes on under the new key.
-        before.forEach { (id, file) -> assertTrue(drive.stored[id] === file) }
-        assertTrue(BackupCipher(sender.keys.key!!).keysName(receiver.identity.deviceId) in drive.names)
+        val (kept, gone) = before.entries.partition { (id, file) -> drive.stored[id] === file }
+        assertTrue(kept.isNotEmpty())
+        // It would lead to the old key only.
+        assertTrue(PasskeyFile.isFor(gone.single().value.file.name, BackupCipher(own).id))
+        assertTrue(BackupCipher(sender.key!!).keysName(receiver.identity.deviceId) in drive.names)
         assertEquals(Result.COMPLETE, receiver.backup.run())
         assertEquals(receiver.last(), receiver.backend.confirmed.last().number)
-        assertNotEquals(own.toHexString(), receiver.keys.key!!.toHexString())
+        assertNotEquals(own.toHexString(), receiver.key!!.toHexString())
     }
 
     @Test
@@ -139,7 +142,7 @@ class KeyTransferTest {
         val receiver = receiver()
         receiver.show { sender.keyTransfer.send(it.scanned()) }
         // The receiver has not made a backup under the new key: its picture is only under the old one.
-        val third = phone("third", sender.keys)
+        val third = phone("third", sender.key)
         third.settle()
         assertEquals(listOf("a1", "b1"), third.ids())
         assertEquals("picture b", third.context.messageFile("b1", 0).readText())
@@ -159,7 +162,7 @@ class KeyTransferTest {
         assertEquals(Result.COMPLETE, newest.backup.run())
         assertEquals(Received.DONE, sender.show { assertEquals(Sent.DONE, newest.keyTransfer.send(it.scanned())) })
 
-        val last = phone("last", newest.keys)
+        val last = phone("last", newest.key)
         last.settle()
         assertEquals(listOf("a1", "b1", "c1"), last.ids())
         assertTrue(last.notifications.notices.isEmpty())
@@ -168,22 +171,40 @@ class KeyTransferTest {
     @Test
     fun `a receiver without a key just gets this one`() = runBlocking {
         fillSender()
-        val receiver = phone("receiver", FakeKeys().apply { locked = false })
-        receiver.settle()
-        assertNull(receiver.keys.key)
+        val receiver = phone("receiver", key = null)
+        assertTrue(receiver.restore.run())
+        assertNull(receiver.key)
+        assertEquals(BackupProblem.NoPasskey(locked = true), receiver.backup.problem.value)
         assertEquals(Received.DONE, receiver.show { sender.keyTransfer.send(it.scanned()) })
-        assertArrayEquals(sender.keys.key, receiver.keys.key)
-        // Without a screen lock it stays on the phone.
-        assertFalse(receiver.keys.inCloud)
+        assertArrayEquals(sender.key, receiver.key)
         assertTrue(drive.names.none { it.endsWith(".older") })
+        // Before the restore, which can take long.
+        assertNull(receiver.backup.problem.value)
         receiver.settle()
         assertEquals(listOf("a1"), receiver.ids())
+    }
+
+    /** Each of the two keys would be the older one of the other, and their phones would delete each other's passkeys. */
+    @Test
+    fun `a key that was replaced does not come back`() = runBlocking {
+        fillSender()
+        val receiver = receiver()
+        val old = receiver.key!!
+        receiver.show { sender.keyTransfer.send(it.scanned()) }
+        receiver.settle()
+        val stays = phone("stays", old)
+        stays.settle()
+        val before = drive.names.toSet()
+        receiver.show { assertEquals(Sent.DONE, stays.keyTransfer.send(it.scanned())) }
+        assertArrayEquals(sender.key, receiver.key)
+        assertTrue(receiver.state().restored)
+        assertEquals(before, drive.names.toSet())
     }
 
     @Test
     fun `the same key changes nothing`() = runBlocking {
         fillSender()
-        val receiver = phone("receiver", FakeKeys(sender.keys.key))
+        val receiver = phone("receiver", sender.key)
         receiver.settle()
         drive.written.clear()
         assertEquals(Received.DONE, receiver.show { sender.keyTransfer.send(it.scanned()) })
@@ -203,12 +224,11 @@ class KeyTransferTest {
             drive.stored.clear()
             drive.stored.putAll(before)
             val receiver = receiver("receiver$failing")
-            val own = receiver.keys.key!!
+            val own = receiver.key!!
             var access = 0
             val step: suspend (String) -> Unit = { if (++access == failing) throw IOException("stopped") }
             var sending = false
             drive.onAccess = { if (!sending) step(it) }
-            receiver.keys.onAccess = step
             outcomes += receiver.show {
                 sending = true
                 assertEquals(Sent.DONE, sender.keyTransfer.send(it.scanned()))
@@ -216,10 +236,9 @@ class KeyTransferTest {
             }
             val through = access < failing
             drive.onAccess = {}
-            receiver.keys.onAccess = {}
 
-            val key = receiver.keys.key!!
-            assertTrue("step $failing", key.contentEquals(own) || key.contentEquals(sender.keys.key))
+            val key = receiver.key!!
+            assertTrue("step $failing", key.contentEquals(own) || key.contentEquals(sender.key))
             receiver.settle()
             assertTrue("step $failing", "b1" in receiver.ids())
 
@@ -235,24 +254,11 @@ class KeyTransferTest {
             listOf(
                 Received.NO_CONNECTION, Received.NO_CONNECTION, // the list, the public key
                 Received.DONE, // looks again for the answer
-                Received.NOT_SAVED, Received.NOT_SAVED, Received.NOT_SAVED, // the old key read, into Drive, the new one saved
-                Received.DONE, Received.DONE, // deleting the file; nothing
+                Received.NOT_SAVED, Received.NOT_SAVED, // the older keys there, the old key into Drive
+                Received.DONE, Received.DONE, Received.DONE, // the bar, deleting the file; nothing
             ),
             outcomes,
         )
-    }
-
-    @Test
-    fun `a key that cannot be saved leaves a restore that has to run`() = runBlocking {
-        fillSender()
-        val receiver = receiver()
-        val own = receiver.keys.key
-        receiver.keys.onAccess = { if (it == "save") throw IOException("no Block Store") }
-        assertEquals(Received.NOT_SAVED, receiver.show { sender.keyTransfer.send(it.scanned()) })
-        assertArrayEquals(own, receiver.keys.key)
-        assertFalse(receiver.state().restored)
-        assertEquals(1, receiver.restoreRequests)
-        assertTrue(Restore.isDue(receiver.db))
     }
 
     @Test
@@ -262,7 +268,7 @@ class KeyTransferTest {
             val receiver = receiver("receiver $restoring")
             receiver.receive("b2")
             if (restoring) receiver.db.stateDao().setNotRestored()
-            val key = sender.keys.key!!
+            val key = sender.key!!
             val started = CompletableDeferred<Unit>()
             val goOn = CompletableDeferred<Unit>()
             drive.onAccess = {
@@ -280,7 +286,7 @@ class KeyTransferTest {
                 change.await()
             }
             drive.onAccess = {}
-            assertArrayEquals(key, receiver.keys.key)
+            assertArrayEquals(key, receiver.key)
             receiver.settle()
             assertEquals(listOf("a1", "a2", "b1", "b2"), receiver.ids())
         }
@@ -314,7 +320,7 @@ class KeyTransferTest {
         // All but the last moment of the five minutes passes at once.
         var looks = 0
         val clock = { if (looks++ == 0) 0 else FIVE_MINUTES - 50 }
-        val transfer = KeyTransfer(receiver.db, receiver.identity, receiver.keys, drive, receiver.restore, requestRestore = {}, clock)
+        val transfer = KeyTransfer(receiver.identity, drive, receiver.backup, receiver.restore, requestRestore = {}, clock)
         assertEquals(Received.EXPIRED, withTimeout(10_000) { transfer.receive(MutableStateFlow(false)) {} })
         assertTrue(pairFiles().isEmpty())
     }
@@ -330,14 +336,14 @@ class KeyTransferTest {
 
     @Test
     fun `leaving the screen makes the code useless`() = runBlocking {
-        val receiver = phone("receiver")
+        val receiver = phone("receiver", key = null)
         val shown = CompletableDeferred<PairingCode>()
         val job = async(Dispatchers.IO) { receiver.keyTransfer.receive(flowOf(true), shown::complete) }
         shown.await()
         assertEquals(1, pairFiles().size)
         job.cancelAndJoin()
         assertTrue(pairFiles().isEmpty())
-        assertNull(receiver.keys.key)
+        assertNull(receiver.key)
     }
 
     @Test
@@ -354,7 +360,7 @@ class KeyTransferTest {
             }
         }
         assertEquals(Received.DONE, receiver.keyTransfer.receive(flowOf(true)) { code = it })
-        assertArrayEquals(sender.keys.key, receiver.keys.key)
+        assertArrayEquals(sender.key, receiver.key)
     }
 
     @Test
@@ -365,7 +371,7 @@ class KeyTransferTest {
             assertEquals(Sent.DONE, sender.keyTransfer.send(it.scanned()))
             assertEquals(Sent.NOT_VALID, sender.keyTransfer.send(it.scanned()))
         }
-        assertArrayEquals(sender.keys.key, receiver.keys.key)
+        assertArrayEquals(sender.key, receiver.key)
     }
 
     @Test
@@ -415,7 +421,7 @@ class KeyTransferTest {
 
     @Test
     fun `an answer without the secret, of another length or damaged is refused`() = runBlocking {
-        val receiver = phone("receiver", FakeKeys(ByteArray(32) { 1 }), restored = true)
+        val receiver = phone("receiver", ByteArray(32) { 1 }, restored = true)
         val publicKey = { code: PairingCode ->
             Base64.getEncoder().encodeToString(drive.stored.values.single { it.file.name == code.fileName }.content)
         }
@@ -432,8 +438,8 @@ class KeyTransferTest {
                 drive.write(id, code.fileName, "", answer(code))
             }
             assertEquals(Received.WRONG_REPLY, outcome)
-            assertArrayEquals(ByteArray(32) { 1 }, receiver.keys.key)
-            assertTrue(receiver.state().restored && drive.stored.isEmpty())
+            assertArrayEquals(ByteArray(32) { 1 }, receiver.key)
+            assertTrue(receiver.state().restored && drive.backups.isEmpty())
             assertEquals(0, receiver.restoreRequests)
         }
     }
@@ -442,9 +448,8 @@ class KeyTransferTest {
     fun `the sender says what is missing`() = runBlocking {
         val code = PairingCode(ByteArray(1))
         drive.onAccess = { error("Drive was used") }
-        assertEquals(Sent.NO_KEY, sender.keyTransfer.send(code.scanned()))
+        assertEquals(Sent.NO_KEY, phone("without", key = null).keyTransfer.send(code.scanned()))
         drive.onAccess = {}
-        sender.keys.key = ByteArray(32)
         assertEquals(Sent.NOT_IN_BACKUP, sender.keyTransfer.send(code.scanned()))
         fillSender()
         // Also what a code of another account looks like.
@@ -459,13 +464,13 @@ class KeyTransferTest {
     @Test
     fun `two accounts do not meet`() = runBlocking {
         fillSender()
-        val stranger = TestPhone(name = "stranger", restored = false).also { phones += it }
+        val stranger = TestPhone(name = "stranger", restored = false, key = null).also { phones += it }
         val outcome = stranger.show {
             assertEquals(Sent.NOT_VALID, sender.keyTransfer.send(it.scanned()))
             stranger.uptime += FIVE_MINUTES
         }
         assertEquals(Received.EXPIRED, outcome)
-        assertNull(stranger.keys.key)
+        assertNull(stranger.key)
     }
 
     @Test

@@ -4,6 +4,7 @@ import codes.thisguy.apps.flarephone.data.BackedUpMessage
 import codes.thisguy.apps.flarephone.data.BackedUpMonth
 import codes.thisguy.apps.flarephone.data.BackupCipher
 import codes.thisguy.apps.flarephone.data.CallInfo
+import codes.thisguy.apps.flarephone.data.PasskeyFile
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
@@ -19,10 +20,11 @@ object SeedBackup {
 
     private class Text(val inbound: Boolean, val agoMs: Long, val text: String, val photo: Boolean = false)
 
-    suspend fun write(drive: DriveFiles, keys: BackupKeys) {
+    suspend fun write(drive: DriveFiles) {
         val key = ByteArray(BackupCipher.KEY_BYTES).also(SecureRandom()::nextBytes)
-        keys.save(GoogleAccount.ID, key, cloud = true)
         val cipher = BackupCipher(key)
+        val passkeyFile = PasskeyFile.name(cipher.id, passkeyId = "seed")
+        drive.write(null, passkeyFile, mac = "", BackupCipher(FakePasskeys.SECRET).seal(passkeyFile, key))
         val device = UUID.randomUUID().toString()
         suspend fun put(name: String, content: ByteArray) = drive.write(null, name, cipher.mac(name, content), cipher.seal(name, content))
 

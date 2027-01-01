@@ -8,6 +8,9 @@ object AppIntents {
     const val MAIN_ACTIVITY = "codes.thisguy.apps.flarephone.ui.MainActivity"
     const val CALL_ACTIVITY = "codes.thisguy.apps.flarephone.ui.call.CallActivity"
 
+    /** Another name of [MAIN_ACTIVITY], which only the system can start. */
+    const val PEOPLE_INTERACTION = "codes.thisguy.apps.flarephone.ui.PeopleInteraction"
+
     const val ACTION_OPEN_CONVERSATION = "codes.thisguy.apps.flarephone.action.OPEN_CONVERSATION"
     const val ACTION_OPEN_RECENTS = "codes.thisguy.apps.flarephone.action.OPEN_RECENTS"
     const val ACTION_GET_KEY = "codes.thisguy.apps.flarephone.action.GET_KEY"

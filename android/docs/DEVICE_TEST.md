@@ -5,20 +5,20 @@ routing, Bluetooth, FCM wake-up and lock-screen behaviour can only be checked on
 
 ### First run of the published app
 
-With the app from Google Play and an invited Google account, on a phone with a screen lock. It talks to the backend, in
+With the app from Google Play and an invited Google account, on a phone with a screen lock, which passkeys need. It talks to the backend, in
 which a demo plays the other party.
 
 | | Steps | Expected |
 |---|---|---|
 | 1 | Update from version 0.1.27 or earlier and open the app; no need to sign out before | The sign-in screen. Nothing of the invented calls and texts is left. If "Write to Drive" was used in one of the versions 0.1.20 to 0.1.23: first delete its files (Google Drive on the web > Settings > Manage apps > Flarephone > Delete hidden app data), or a notification reports a backup that cannot be opened |
 | 2 | Sign in with Google | Google's account picker. An account that is not invited: a message that says so, or Google itself refuses it |
-| 3 | Allow Google Drive | Asked once. Then microphone, notifications, phone; Settings shows two lines, "Personal" and "Work" |
+| 3 | Allow Google Drive | Asked once. Then a passkey (rows 10.22 to 10.25), then microphone, notifications, phone; Settings shows two lines, "Personal" and "Work" |
 | 4 | Call any number, **phone at the ear**, not on the loudspeaker | Answered after 3 s; you hear your own voice, a little late. A key on the keypad: "Keypad tones don't work in this call" |
 | 5 | Text any number | Delivered after 2 s, an answer after 5 s |
 | 6 | Text `call me`, **lock the phone** | It rings over the lock screen about 12 s later; answer without unlocking; you hear yourself |
 | 7 | 6 again, with the app swiped away from the recent apps | The same |
 | 8 | Send a picture | "Not sent", with the hint that pictures can't be sent yet |
-| 9 | Second phone, same account: sign in; Settings > Get messages from another phone, scan the code with the first one | The calls and texts of the first phone appear (rows 10.29 to 10.31) |
+| 9 | Second phone, same account: sign in; Settings > Get messages from another phone, scan the code with the first one, or use the passkey instead | The calls and texts of the first phone appear (rows 10.29 to 10.31) |
 | 10 | 6 again with both phones | Both ring; answered on one, the other stops |
 
 If the sign-in does nothing: `adb logcat -s GoogleAccount Login` has the reason. If the phone does not ring:
@@ -251,6 +251,7 @@ communication device.
 | 8.6 | Wi-Fi to mobile data during a call | Audio continues after at most a short gap, with no new request to the backend. If the call ends after about 20 s, the SFU did not accept the new address |
 | 8.7 | Airplane mode for 15 s during a call | As 8.6 |
 | 8.8 | **Sign out, then call the number** | The app closes and is gone from the recent apps. This device does not ring; no notification of the app is left. Opened again, the app shows the login. Its permissions are still given |
+| 8.14 | prod: **sign out; close Android's passkey screen. Try again and use the passkey** | First a warning that the passkey did not open the backup, and nothing is deleted. Then it signs out. The same warning after deleting the passkey in the password manager (use an account without messages that matter) |
 | 8.12 | Sign out in airplane mode | "Not everything is backed up", with the choice to try again or to sign out anyway (the mock needs no network and signs out) |
 | 8.13 | After 8.8: `adb shell run-as codes.thisguy.apps.flarephone.mock find . -type f` | No database, preferences or messages |
 | 8.9 | Open Settings during a call, and while a call rings; also with the sign-out question already open when the call comes in | Sign out is disabled until the call is over, in both places |
@@ -264,6 +265,24 @@ communication device.
 | 9.1 | Make and receive calls, open the stock Phone app's history | Record whether the app's calls are listed; the Phone app decides whether it shows them. The app's own recents are complete either way |
 | 9.2 | If listed: tap the entry to call back | The app's dial pad opens with that number; nothing is dialled automatically |
 | 9.3 | If listed: a missed call | Appears as missed |
+
+### Contact card
+
+Android 17 QPR2 or later, and a contacts app that supports the People Directory; record which one, and its version. If nothing
+shows up, leave the phone on the charger overnight. `adb logcat -s PeopleDirectory` has whether Android accepted the refresh.
+
+| # | Steps | Expected |
+|---|---|---|
+| 9.4 | **Sign in, open a contact with a phone number** | The card offers "Voice call" and "Message" with Flarephone, also if Flarephone may not read the contacts. Record how long it takes |
+| 9.5 | Tap both | The call is placed at once, like with the call button; the conversation with that number opens |
+| 9.6 | After a call from the card: go back out of the app, then open it from the recent apps; turn the phone during the call | No second call |
+| 9.7 | Voice call without the microphone permission; during another call of the app | As rows 1.2 and 2.16 |
+| 9.8 | A contact with an e-mail address only, one with a short code | Flarephone is not offered |
+| 9.9 | Sign out, open the contact again; if Flarephone is still offered, tap "Voice call", then sign in | The sign-in screen. No call after it. Record when the offer goes away |
+| 9.10 | 9.4 and 9.5 with Flarephone in the work profile: (a) a work contact, (b) a personal contact, (c) with the profile paused | Record all |
+| 9.11 | `adb shell am start -n <application id>/codes.thisguy.apps.flarephone.ui.PeopleInteraction` | Refused: "Permission Denial". If adb itself has the permission: the app opens and nothing else happens |
+| 9.13 | Select the other line in Settings; sign in with an account that has no line, and give it one later | `adb logcat -s PeopleDirectory` has a new request for a refresh each time |
+| 9.12 | On a version before QPR2: sign in, call, text | All works; nothing on the contact card |
 
 ## 10. Messaging
 
@@ -297,23 +316,30 @@ at once: `adb shell cmd jobscheduler run -f <application id> <job id>`; the ids 
 | # | Steps | Expected |
 |---|---|---|
 | 10.20 | **Sign in, receive texts and a picture, leave the phone on the charger overnight** | The backend gets `POST /queue/confirm` once, and its queue for this device is empty |
-| 10.21 | **Sign out, sign in again on the same phone** | All texts, pictures and calls come back, nothing is announced; texts that arrived in between come, too, and are announced once |
-| 10.22 | **Set up a second phone from the first one, sign in**; the same from Google's backup after the first phone was reset | As 10.21 |
-| 10.23 | As 10.22, but set the second phone up as new | No history; one notification that an earlier backup could not be opened, which opens the code of row 10.29 when tapped. The first phone goes on with its own backup |
-| 10.24 | **10.21 and 10.22 in a work profile** | Record whether Block Store brings the key along: Google does not document it |
-| 10.25 | Remove the screen lock, open the app; set one again | A bar asks for a screen lock and opens the settings; it goes when there is one again, and the backup goes on with the same files |
+| 10.21 | **Sign out, sign in again on the same phone, use the passkey** | One question for the passkey, no new one. All texts, pictures and calls come back, nothing is announced; texts that arrived in between come, too, and are announced once |
+| 10.22 | **First sign-in with an account that has no backup** | Android offers to create a passkey for `flarephone.app` with the e-mail address and the time, then asks for it once more. No bar at the top. Without `get_login_creds` in the published `assetlinks.json` it fails |
+| 10.23 | **Sign in on a second phone with the same Google account, use the passkey** | As 10.21 |
+| 10.24 | **10.22, 10.21 and 10.23 in a work profile**, also with the passkey from the personal profile (Android's "another device") | Record which password managers are offered, and which yield the secret ("This passkey can't protect a backup" if not) |
+| 10.25 | Close Android's screen: when creating, when it asks the second time, and when unlocking | Signed in all the same, and the questions for microphone and notifications come after it. A bar says that there is no passkey, or that the messages are locked. Tap it and close Android's screen again: a dialog with the reason. After closing the second question there is an unused passkey in the password manager |
+| 10.40 | In the dialog on a phone without the key: Get messages from another phone; on another one Start a new backup | The code of row 10.29; a new passkey, no history, and one notification that an earlier backup could not be opened |
+| 10.44 | After starting over in 10.40, with the old passkey still there: tap the notification, or Settings > Get messages from another phone; then Use a passkey instead | Android offers only the passkey of the old backup. The old messages appear beside the new ones, and are all there after 10.21 |
+| 10.45 | In 10.40, close Android's screen after Start a new backup, then tap Try again | Android offers to create a passkey again. No question for microphone and notifications comes up a second time |
+| 10.41 | Create the passkey in another password manager | Works, or "This passkey can't protect a backup" and the bar stays |
+| 10.42 | Update from version 0.1.31 while signed in | A bar asks for a passkey. Tap it: all that is on the phone is backed up |
+| 10.43 | Turn the phone while Android asks for the passkey | It goes on, or the dialog offers to try again |
 | 10.26 | Take the access to Drive away in the Google account, open the app | A bar asks for it, one tap opens Google's question. Texts arrive meanwhile |
 | 10.27 | The day after the sign-in, with the app closed: does the backup job get an access token without a question? | Yes |
 | 10.28 | Pause the work profile for a weekend | Missed calls and texts appear by themselves after it; no new sign-in |
 
 ### The backup key from another phone (prod)
 
-Two phones with the same Google account, A with the messages, B set up as new. Release build: nothing else shows that
+Two phones with the same Google account, A with the messages, B signed in without the passkey. Release build: nothing else shows that
 the shrunk scanner works.
 
 | # | Steps | Expected |
 |---|---|---|
-| 10.29 | **B: Settings > Get messages from another phone. A: Settings > Set up another phone, scan, Send** | A asks before it sends, then says "Key sent"; within a few seconds B says that it has the key, and the messages, pictures and calls of A appear. B's own are still there |
+| 10.29 | **B: Settings > Get messages from another phone. A: Settings > Set up another phone, scan, Send** | A asks before it sends, then says "Key sent"; within a few seconds B says that it has the key, the bar at the top goes, and the messages, pictures and calls of A appear. B's own are still there |
+| 10.46 | Three phones, A and C with one passkey, B started over. Send the key of B to A, then run the backups of A and C | C: "Messages are not backed up. Get the new key from your other phone." Tap it and scan the code with A or B, or use B's passkey: C backs up again |
 | 10.30 | 10.29 with brightness low, dark mode, and with several phones as A | The code is read at arm's length. B is at full brightness while it shows the code, and back to normal after it |
 | 10.31 | **10.29 with the camera app of A instead** | The link opens Flarephone with the question. `adb shell pm get-app-links codes.thisguy.apps.flarephone.internal` shows `flarephone.app: verified`. Record camera apps that lose the part after `#` ("not a Flarephone code") |
 | 10.32 | Screenshot, screen recording and recent apps while B shows the code | No code in any of them. B does not turn its screen off |

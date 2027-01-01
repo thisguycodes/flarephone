@@ -2,6 +2,7 @@ package codes.thisguy.apps.flarephone
 
 import android.Manifest
 import android.app.NotificationManager
+import android.content.pm.PackageManager
 import android.os.Looper
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -20,6 +21,7 @@ import codes.thisguy.apps.flarephone.backend.QueueRequest
 import codes.thisguy.apps.flarephone.data.AppDatabase
 import codes.thisguy.apps.flarephone.data.Attachment.Place
 import codes.thisguy.apps.flarephone.data.Backup
+import codes.thisguy.apps.flarephone.data.PasskeyFile
 import codes.thisguy.apps.flarephone.data.SessionState
 import codes.thisguy.apps.flarephone.data.messageFile
 import codes.thisguy.apps.flarephone.push.installInertWorkManager
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -39,6 +42,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowActivity
 
 /** The whole app against the mock backend, with real encryption. */
 @RunWith(RobolectricTestRunner::class)
@@ -56,6 +60,7 @@ class SignedInAppTest {
         container.session.login(GoogleAccount.idToken(app)) {}
         // A text can come before the history.
         assertTrue(container.sync.run())
+        container.backupPasskey.protect(app)
         assertTrue(container.restore.run())
         assertTrue(container.sync.run())
     }
@@ -133,6 +138,56 @@ class SignedInAppTest {
             compose.waitUntilAtLeastOneExists(hasText("Keypad"), 5_000)
             compose.onNodeWithText("Sign in again to call and to receive texts.").assertDoesNotExist()
             assertEquals(false, (container.session.state.value as SessionState.LoggedIn).signInAgain)
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `without the key the bar asks for the passkey, and a tap brings it back`() {
+        val key = container.identity.backupKey
+        container.identity.backupKey = null
+        ActivityScenario.launch(MainActivity::class.java).use {
+            val bar = hasText("Your earlier messages are locked. Unlock them with your passkey.")
+            compose.waitUntilAtLeastOneExists(bar, 5_000)
+            compose.onNode(bar).performClick()
+            compose.waitUntilDoesNotExist(bar, 5_000)
+            compose.waitUntil(5_000) { container.identity.backupKey.contentEquals(key) }
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `a passkey that fails does not bring the questions for permissions back`() {
+        val key = container.identity.backupKey
+        container.identity.backupKey = null
+        val (file, content) = runBlocking {
+            container.drive.list().single { PasskeyFile.isFile(it.name) }.let { it to container.drive.read(it.id) }
+        }
+        fun write(bytes: ByteArray) = runBlocking { container.drive.write(file.id, file.name, mac = "", bytes) }
+        write(ByteArray(60) { 1 })
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            fun asked(): ShadowActivity.PermissionsRequest? {
+                var request: ShadowActivity.PermissionsRequest? = null
+                scenario.onActivity { request = shadowOf(it).lastRequestedPermission }
+                return request
+            }
+            compose.waitUntil(5_000) { asked() != null }
+            val first = asked()!!
+            scenario.onActivity {
+                it.onRequestPermissionsResult(
+                    first.requestCode, first.requestedPermissions, IntArray(first.requestedPermissions.size) { PackageManager.PERMISSION_DENIED },
+                )
+            }
+            val bar = hasText("Your earlier messages are locked. Unlock them with your passkey.")
+            compose.waitUntilAtLeastOneExists(bar, 5_000)
+            compose.onNode(bar).performClick()
+            compose.waitUntilAtLeastOneExists(hasText("This passkey does not open your backup."), 5_000)
+            compose.waitForIdle()
+            assertSame(first, asked())
+
+            write(content)
+            compose.onNodeWithText("Try again").performClick()
+            compose.waitUntil(5_000) { container.identity.backupKey.contentEquals(key) }
         }
     }
 

@@ -23,13 +23,14 @@ import kotlinx.coroutines.launch
 
 /**
  * [detail] is what the text of [error] names: an address, or Google's reason. [driveQuestion] is Google's question about
- * Drive, to be shown.
+ * Drive, to be shown. After the sign-in, [signedIn] stays until the passkey has been asked for.
  */
 data class LoginUiState(
     val loading: Boolean = false,
     @StringRes val error: Int? = null,
     val detail: String = "",
     val driveQuestion: PendingIntent? = null,
+    val signedIn: Boolean = false,
 )
 
 class LoginViewModel(
@@ -49,7 +50,7 @@ class LoginViewModel(
         viewModelScope.launch {
             _state.value = try {
                 session.login(googleIdToken(activity), ::askForDrive)
-                LoginUiState()
+                LoginUiState(signedIn = true)
             } catch (e: OtherAccountException) {
                 LoginUiState(error = R.string.login_error_other_account, detail = e.email)
             } catch (e: NotSignedInByGoogleException) {
@@ -62,6 +63,8 @@ class LoginViewModel(
             }
         }
     }
+
+    fun onPasskeyAsked() = _state.update { it.copy(signedIn = false) }
 
     /** The question is on screen; a new activity must not show it again. */
     fun onDriveAsked() = _state.update { it.copy(driveQuestion = null) }

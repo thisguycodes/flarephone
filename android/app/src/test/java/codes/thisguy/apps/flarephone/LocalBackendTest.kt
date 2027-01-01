@@ -21,7 +21,7 @@ import codes.thisguy.apps.flarephone.data.Conversation
 import codes.thisguy.apps.flarephone.data.DefaultSessionRepository
 import codes.thisguy.apps.flarephone.data.FakeContactNames
 import codes.thisguy.apps.flarephone.data.FakeDrive
-import codes.thisguy.apps.flarephone.data.FakeKeys
+import codes.thisguy.apps.flarephone.data.FakePasskeyProvider
 import codes.thisguy.apps.flarephone.data.MessageRecord
 import codes.thisguy.apps.flarephone.data.MessageRepository
 import codes.thisguy.apps.flarephone.data.OutgoingAttachment
@@ -31,6 +31,7 @@ import codes.thisguy.apps.flarephone.data.RecordingNotifications
 import codes.thisguy.apps.flarephone.data.Restore
 import codes.thisguy.apps.flarephone.data.SessionState
 import codes.thisguy.apps.flarephone.data.Sync
+import codes.thisguy.apps.flarephone.data.newKey
 import codes.thisguy.apps.flarephone.push.PushHandler
 import codes.thisguy.apps.flarephone.telecom.CallManager
 import codes.thisguy.apps.flarephone.telecom.CallPhase
@@ -53,7 +54,6 @@ import kotlinx.serialization.Serializable
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.After
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -94,8 +94,8 @@ class LocalBackendTest {
         }
     }
 
-    /** An installation of the app. Those of one user share [drive] and [keys]. */
-    private inner class Phone(val drive: FakeDrive = FakeDrive(), val keys: FakeKeys = FakeKeys(), registers: Boolean = true) {
+    /** An installation of the app. Those of one user share [drive] and [key]. */
+    private inner class Phone(val drive: FakeDrive = FakeDrive(), val key: ByteArray = newKey(), registers: Boolean = true) {
         private val name = UUID.randomUUID().toString()
         private val context: Context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
             override fun getFilesDir() = File(super.getFilesDir(), name).apply { mkdirs() }
@@ -115,8 +115,8 @@ class LocalBackendTest {
         val queue = QueueStore(db, identity, notifications, names)
         val sync = Sync(context, db, api, identity, tokens, queue, upToDate = {})
         val messages = MessageRepository(context, db, notifications, scope, requestSync = {})
-        val backup = Backup(context, db, identity, api, keys, drive)
-        val restore = Restore(context, db, identity, api, keys, drive, backup, notifications, requestSync = {})
+        val backup = Backup(context, db, identity, api, drive)
+        val restore = Restore(context, db, identity, api, drive, backup, notifications, requestSync = {})
         val media = mutableListOf<FakeMedia>()
         private val calls = CallManager(
             scope, api, { FakeMedia().also(media::add) }, db.callDao(), notifications, FakeCallHost(),
@@ -128,6 +128,8 @@ class LocalBackendTest {
 
         init {
             phones += this
+            identity.backupKey = key
+            FakePasskeyProvider().protect(key, drive)
         }
 
         val call get() = calls.current.value?.state?.value
@@ -169,8 +171,8 @@ class LocalBackendTest {
     @After
     fun tearDown() = phones.forEach { it.close() }
 
-    private suspend fun signedIn(sub: String = "thisguy", drive: FakeDrive = FakeDrive(), keys: FakeKeys = FakeKeys()) =
-        Phone(drive, keys).also { it.signIn(sub) }
+    private suspend fun signedIn(sub: String = "thisguy", drive: FakeDrive = FakeDrive(), key: ByteArray = newKey()) =
+        Phone(drive, key).also { it.signIn(sub) }
 
     private suspend fun expectRefusal(status: Int, code: String, request: suspend () -> Unit) {
         val refusal = runCatching { request() }.exceptionOrNull() as? BackendException
@@ -238,13 +240,12 @@ class LocalBackendTest {
         val later = old.text("After the backup")
         until("the second reply") { old.reply("You said: \"After the backup\"") != null }
 
-        val new = signedIn(drive = old.drive, keys = old.keys)
+        val new = signedIn(drive = old.drive, key = old.key)
         assertNull(new.message(later))
         assertTrue(new.restore.run())
         assertTrue(new.sync.run())
         assertEquals(old.all().map { it.id to it.text }, new.all().map { it.id to it.text })
         assertTrue(new.all().map { it.id }.containsAll(listOf(id, later)))
-        assertArrayEquals(old.keys.key, new.keys.key)
         assertEquals(emptyList<Notice>(), new.notifications.notices)
     }
 

@@ -56,7 +56,7 @@ interface SessionRepository {
      */
     suspend fun login(idToken: String, askForDrive: suspend (PendingIntent) -> Unit)
 
-    /** Erases the app's data, which closes the app. The backup and its key stay. */
+    /** Erases the app's data, which closes the app. The backup stays, and the passkey opens it. */
     suspend fun logout()
     fun selectLine(lineId: String)
 }

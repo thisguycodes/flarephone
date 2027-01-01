@@ -2,7 +2,6 @@ package codes.thisguy.apps.flarephone.data
 
 import android.os.SystemClock
 import android.util.Log
-import codes.thisguy.apps.flarephone.backend.BackupKeys
 import codes.thisguy.apps.flarephone.backend.DriveFiles
 import codes.thisguy.apps.flarephone.backend.DriveNotAllowedException
 import codes.thisguy.apps.flarephone.backend.Identity
@@ -70,10 +69,9 @@ class PairingCode private constructor(private val hash: String, private val secr
  * a picture of the code is enough to get the key.
  */
 class KeyTransfer(
-    private val db: AppDatabase,
     private val identity: Identity,
-    private val keys: BackupKeys,
     private val drive: DriveFiles,
+    private val backup: Backup,
     private val restore: Restore,
     /** Runs [Restore]. */
     private val requestRestore: () -> Unit,
@@ -102,8 +100,9 @@ class KeyTransfer(
             return@withContext Received.NO_CONNECTION
         }
         try {
+            val end = clock() + VALID_MS
             show(code)
-            val reply = awaitReply(file, publicKey, visible) ?: return@withContext Received.EXPIRED
+            val reply = awaitReply(file, publicKey, visible, end) ?: return@withContext Received.EXPIRED
             val key = try {
                 pair.open(reply, code.purpose)
             } catch (e: GeneralSecurityException) {
@@ -116,8 +115,7 @@ class KeyTransfer(
     }
 
     /** Null once the code has expired. */
-    private suspend fun awaitReply(file: String, publicKey: ByteArray, visible: Flow<Boolean>): ByteArray? {
-        val end = clock() + VALID_MS
+    private suspend fun awaitReply(file: String, publicKey: ByteArray, visible: Flow<Boolean>, end: Long): ByteArray? {
         while (true) {
             withTimeoutOrNull(end - clock()) { visible.first { it } } ?: return null
             // The timeout stands still while the phone sleeps.
@@ -141,6 +139,8 @@ class KeyTransfer(
             Received.NOT_SAVED
         } finally {
             requestRestore()
+            // The bar at the top may still ask for this key.
+            backup.check()
         }
     }
 
@@ -154,7 +154,7 @@ class KeyTransfer(
     /** Hands this phone's key to the phone that shows [code]. Only after the user has agreed. */
     suspend fun send(code: PairingCode): Sent = withContext(Dispatchers.IO) {
         try {
-            val key = keys.read(checkNotNull(db.stateDao().get()).ownerId) ?: return@withContext Sent.NO_KEY
+            val key = identity.backupKey ?: return@withContext Sent.NO_KEY
             val files = drive.list()
             // With them the other phone gets what still waits for this one.
             if (files.none { it.name == BackupCipher(key).keysName(identity.deviceId) }) return@withContext Sent.NOT_IN_BACKUP

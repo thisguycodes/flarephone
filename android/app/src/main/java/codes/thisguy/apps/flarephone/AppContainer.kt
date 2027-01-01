@@ -15,6 +15,7 @@ import codes.thisguy.apps.flarephone.backend.TokenRenewal
 import codes.thisguy.apps.flarephone.backend.backendClient
 import codes.thisguy.apps.flarephone.data.AppDatabase
 import codes.thisguy.apps.flarephone.data.Backup
+import codes.thisguy.apps.flarephone.data.BackupPasskey
 import codes.thisguy.apps.flarephone.data.CallDao
 import codes.thisguy.apps.flarephone.data.ContactNames
 import codes.thisguy.apps.flarephone.data.DefaultSessionRepository
@@ -59,7 +60,6 @@ class AppContainer(private val app: Application) {
     val calls: CallDao = db.callDao()
     val notifications: AppNotifications = DefaultAppNotifications(app)
     val contactNames: ContactNames = SystemContactNames(app)
-    private val backupKeys = BackupModule.keys(app)
     val drive: DriveFiles = BackupModule.drive(app, owner = { checkNotNull(db.stateDao().get()).email })
     val session: SessionRepository = DefaultSessionRepository(
         db, backend, identity, appScope, drive, integrityToken = { PlayIntegrity.token(app, it) },
@@ -73,9 +73,10 @@ class AppContainer(private val app: Application) {
     val messages = MessageRepository(app, db, notifications, appScope, requestSync)
     private val queue = QueueStore(db, identity, notifications, contactNames)
     val sync = Sync(app, db, backend, identity, tokens, queue, upToDate)
-    val backup = Backup(app, db, identity, backend, backupKeys, drive)
-    val restore = Restore(app, db, identity, backend, backupKeys, drive, backup, notifications, requestSync)
-    val keyTransfer = KeyTransfer(db, identity, backupKeys, drive, restore, requestRestore = ::backUpNow)
+    val backup = Backup(app, db, identity, backend, drive)
+    val restore = Restore(app, db, identity, backend, drive, backup, notifications, requestSync)
+    val keyTransfer = KeyTransfer(identity, drive, backup, restore, requestRestore = ::backUpNow)
+    val backupPasskey = BackupPasskey(db, identity, drive, BackupModule.passkeys, backup, restore, requestRestore = ::backUpNow)
     val callingSetup = CallingSetup(app, session)
     val callHost = AndroidCallHost(app, callingSetup)
 
@@ -110,6 +111,10 @@ class AppContainer(private val app: Application) {
                 requestSync()
                 if (Restore.isDue(db)) RestoreWorker.enqueue(app)
             }
+        }
+        appScope.launch {
+            // After a sign-out the system asks later, when the data is gone; until then the state is already the new one.
+            peopleChanges(session.state).collect { refreshPeopleDirectory(app) }
         }
         appScope.launch {
             // Without the first value: at the next start it has already been said.

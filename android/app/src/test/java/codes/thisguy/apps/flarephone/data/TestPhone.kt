@@ -28,11 +28,12 @@ const val OTHER = "line1:$REMOTE,+12025550142"
 
 /**
  * The parts that store and exchange data, signed in at a [FakeBackend]. Phones with a different [name] do
- * not share files. [drive] and [keys] belong to the user, so phones can share them.
+ * not share files. [drive] and [passkeys] belong to the user, so phones can share them. A [key] has a passkey.
  */
 class TestPhone(
     upToDate: () -> Unit = {}, name: String = "phone", restored: Boolean = true,
-    val drive: FakeDrive = FakeDrive(), val keys: FakeKeys = FakeKeys(),
+    val drive: FakeDrive = FakeDrive(),
+    val passkeys: FakePasskeyProvider = FakePasskeyProvider(), key: ByteArray? = newKey(),
 ) {
     val context: Context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
         override fun getFilesDir() = File(super.getFilesDir(), name).apply { mkdirs() }
@@ -70,17 +71,24 @@ class TestPhone(
         onUpToDate, requestSync = { syncRequests++ },
     )
 
-    val backup = Backup(context, db, identity, backend, keys, drive, clock = { time })
-    val restore = Restore(context, db, identity, backend, keys, drive, backup, notifications, requestSync = { syncRequests++ })
-    val keyTransfer = KeyTransfer(db, identity, keys, drive, restore, requestRestore = { restoreRequests++ }, clock = { uptime })
+    val backup = Backup(context, db, identity, backend, drive, clock = { time })
+    val restore = Restore(context, db, identity, backend, drive, backup, notifications, requestSync = { syncRequests++ })
+    val keyTransfer = KeyTransfer(identity, drive, backup, restore, requestRestore = { restoreRequests++ }, clock = { uptime })
+    val backupPasskey = BackupPasskey(db, identity, drive, passkeys, backup, restore, requestRestore = { restoreRequests++ })
+
+    val key get() = identity.backupKey
 
     init {
+        if (key != null) {
+            identity.backupKey = key
+            if (drive.passkeyFiles.none { PasskeyFile.isFor(it, BackupCipher(key).id) }) passkeys.protect(key, drive)
+        }
         runBlocking { db.stateDao().save(AppState("1", "thisguy@example.com", "ThisGuy", restored = restored, lastBackup = 0)) }
     }
 
     suspend fun state() = db.stateDao().get()!!
 
-    fun cipher() = BackupCipher(keys.key!!)
+    fun cipher() = BackupCipher(key!!)
 
     suspend fun push(entry: QueueEntry, deviceId: String = identity.deviceId) = push(
         mapOf(

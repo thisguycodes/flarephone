@@ -74,7 +74,13 @@ class BackupCipher(key: ByteArray) {
 
     /** The device of a [keysName] of this key. */
     fun deviceOfKeys(name: String): String? = if (owns(name) && name.endsWith(".keys")) name.split('.')[1] else null
-    fun isOlderKey(name: String) = owns(name) && name.endsWith(".older")
+
+    /** The id of the older key in an [olderKeyName] of this key. */
+    fun idOfOlderKey(name: String): String? = if (owns(name) && name.endsWith(".older")) name.split('.')[1] else null
+
+    /** Whether [name] is the [olderKeyName] of this key under another one. */
+    fun isReplacedBy(name: String) = name.endsWith(".$id.older")
+
     fun isMonth(name: String) = owns(name) && MONTH.matches(name)
 
     /** Tells whether two contents differ. Not a plain hash, against which guesses could be tested. */

@@ -15,12 +15,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
-import codes.thisguy.apps.flarephone.backend.BackupModule
 import codes.thisguy.apps.flarephone.backend.DriveFile
 import codes.thisguy.apps.flarephone.backend.GoogleAccount
 import codes.thisguy.apps.flarephone.backend.Sealing
 import codes.thisguy.apps.flarephone.backend.SealingKey
 import codes.thisguy.apps.flarephone.data.PairingCode
+import codes.thisguy.apps.flarephone.data.PasskeyTask
 import codes.thisguy.apps.flarephone.push.installInertWorkManager
 import codes.thisguy.apps.flarephone.ui.MainActivity
 import com.google.zxing.BinaryBitmap
@@ -54,12 +54,12 @@ class PairingTest {
 
     private val app = RuntimeEnvironment.getApplication() as PhoneApplication
     private val container = app.container
-    private val keys = BackupModule.keys(app)
 
     @Before
     fun signIn() = runBlocking {
         installInertWorkManager(app)
         container.session.login(GoogleAccount.idToken(app)) {}
+        container.backupPasskey.protect(app)
         assertTrue(container.restore.run())
     }
 
@@ -98,7 +98,7 @@ class PairingTest {
             container.drive.write(file.id, file.name, mac = "", reply)
 
             waitFor("This phone now has the key.")
-            assertArrayEquals(key, keys.read(GoogleAccount.ID))
+            assertArrayEquals(key, container.identity.backupKey)
             assertEquals(0 to LayoutParams.BRIGHTNESS_OVERRIDE_NONE, window().let { (it.flags and flags) to it.screenBrightness })
             compose.onNodeWithText("Done").performClick()
             compose.onNodeWithText("Set up another phone").assertExists()
@@ -112,6 +112,22 @@ class PairingTest {
             assertTrue(pairFile() != null)
             compose.onNodeWithContentDescription("Back").performClick()
             compose.waitUntil(10_000) { pairFile() == null }
+        }
+    }
+
+    /** As after starting over: the old backup and its passkey are still there. */
+    @Test
+    fun `the notice of another backup leads to its passkey, too`() {
+        val old = container.identity.backupKey!!
+        runBlocking { container.backupPasskey.protect(app, PasskeyTask.START_OVER) }
+        // Before the two are joined, as on a phone that has never had the old key.
+        runBlocking { container.drive.list().filter { it.name.endsWith(".older") }.forEach { container.drive.delete(it.id) } }
+        ActivityScenario.launch<MainActivity>(AppIntents.getKey(app)).use {
+            val button = hasText("Use a passkey instead")
+            compose.waitUntilAtLeastOneExists(button, 5_000)
+            compose.onNode(button).performScrollTo().performClick()
+            compose.waitUntil(5_000) { container.identity.backupKey.contentEquals(old) }
+            compose.waitUntilDoesNotExist(button, 5_000)
         }
     }
 
@@ -149,7 +165,7 @@ class PairingTest {
             waitFor("Key sent.")
             val reply = container.drive.read(id)
             assertNotEquals(publicKey.size, reply.size)
-            assertArrayEquals(keys.read(GoogleAccount.ID), pair.open(reply, code.purpose))
+            assertArrayEquals(container.identity.backupKey, pair.open(reply, code.purpose))
             compose.onNodeWithText("OK").performClick()
             compose.onNodeWithText("Key sent.", substring = true).assertDoesNotExist()
         }

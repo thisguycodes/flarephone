@@ -12,8 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /*
- * Android's own "clear storage" would do the same, but Google Play services may then clear the app's
- * Block Store as well, and with it the key of the backup.
+ * Android's own "clear storage" would also take the permissions away that the user has given.
  */
 
 /** Closes the app and deletes everything it has stored. Does not return. */

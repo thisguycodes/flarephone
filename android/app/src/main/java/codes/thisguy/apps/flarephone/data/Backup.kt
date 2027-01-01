@@ -5,7 +5,6 @@ import android.util.Log
 import codes.thisguy.apps.flarephone.backend.BackendApi
 import codes.thisguy.apps.flarephone.backend.BackendException
 import codes.thisguy.apps.flarephone.backend.BackendJson
-import codes.thisguy.apps.flarephone.backend.BackupKeys
 import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.ConfirmRequest
 import codes.thisguy.apps.flarephone.backend.DriveFile
@@ -18,7 +17,6 @@ import codes.thisguy.apps.flarephone.backend.MessageStatus
 import codes.thisguy.apps.flarephone.backend.QueueRequest
 import codes.thisguy.apps.flarephone.data.Attachment.Place
 import java.io.IOException
-import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,7 +28,14 @@ import kotlinx.coroutines.withContext
 
 /** Why messages are not backed up; the user can do something about it. */
 sealed interface BackupProblem {
-    data object NoScreenLock : BackupProblem
+    /** Drive has no passkey for the key of this phone. */
+    sealed interface NoWayBack : BackupProblem
+
+    /** [locked]: this phone has no key, but Drive has one for a passkey. */
+    data class NoPasskey(val locked: Boolean) : NoWayBack
+
+    /** Another phone uses a newer key, and has deleted the passkey files of this one. A new one would be deleted, too. */
+    data object KeyReplaced : NoWayBack
     data object DriveNotAllowed : BackupProblem
 
     /** Nothing but time has shown it. */
@@ -47,13 +52,16 @@ class Backup(
     private val db: AppDatabase,
     private val identity: Identity,
     private val backend: BackendApi,
-    private val keys: BackupKeys,
     private val drive: DriveFiles,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     enum class Result { COMPLETE, OBSTACLE, FAILED }
 
     private val lock = Mutex()
+
+    /** The id of the key that Drive has a passkey for, as far as last seen. */
+    @Volatile
+    private var protectedKey: String? = null
 
     private val _problem = MutableStateFlow<BackupProblem?>(null)
     val problem: StateFlow<BackupProblem?> = _problem.asStateFlow()
@@ -79,24 +87,39 @@ class Backup(
 
     /**
      * Looks for a [problem] without backing up. True if that should follow at once: what was missing is
-     * there again, or the screen lock is gone, and then [run] takes the key out of the cloud.
+     * there again.
      */
     suspend fun check(): Boolean {
         val state = db.stateDao().get() ?: return false
         val before = _problem.value
         val now = when {
-            !attempt(true) { keys.endToEnd() } -> BackupProblem.NoScreenLock
-            // Without a network the last answer counts.
-            !attempt(_problem.value != BackupProblem.DriveNotAllowed) { drive.permission(state.email) == null } -> BackupProblem.DriveNotAllowed
-            clock() - state.lastBackup > OVERDUE_MS -> BackupProblem.Overdue(state.lastBackup)
-            else -> null
+            attempt(before == BackupProblem.DriveNotAllowed) { drive.permission(state.email) != null } -> BackupProblem.DriveNotAllowed
+            else -> attempt(before as? BackupProblem.NoWayBack) { passkeyProblem() }
+                ?: BackupProblem.Overdue(state.lastBackup).takeIf { clock() - it.since > OVERDUE_MS }
         }
         _problem.value = now
-        val repaired = before == BackupProblem.NoScreenLock || before == BackupProblem.DriveNotAllowed
-        return now != before && (repaired || now == BackupProblem.NoScreenLock)
+        return now != before && (before == BackupProblem.DriveNotAllowed || before is BackupProblem.NoWayBack)
     }
 
-    private suspend fun attempt(otherwise: Boolean, question: suspend () -> Boolean) = try {
+    /** Looks into Drive only as long as it has not seen a passkey for the key. */
+    private suspend fun passkeyProblem(): BackupProblem.NoWayBack? {
+        val cipher = identity.backupKey?.let(::BackupCipher)
+        if (cipher != null && cipher.id == protectedKey) return null
+        val files = drive.list()
+        return if (cipher == null) BackupProblem.NoPasskey(locked = files.any { PasskeyFile.isFile(it.name) }) else passkeyProblem(cipher, files)
+    }
+
+    private fun passkeyProblem(cipher: BackupCipher, files: List<DriveFile>): BackupProblem.NoWayBack? {
+        protectedKey = cipher.id.takeIf { files.any { PasskeyFile.isFor(it.name, cipher.id) } }
+        return when {
+            protectedKey != null -> null
+            files.any { cipher.isReplacedBy(it.name) } -> BackupProblem.KeyReplaced
+            else -> BackupProblem.NoPasskey(locked = false)
+        }
+    }
+
+    /** Without a network the last answer, [otherwise], counts. */
+    private suspend fun <T> attempt(otherwise: T, question: suspend () -> T): T = try {
         question()
     } catch (e: IOException) {
         Log.w(TAG, "Not known", e)
@@ -104,22 +127,20 @@ class Backup(
     }
 
     private suspend fun backUp(): Result {
-        val state = db.stateDao().get()
+        val state = db.stateDao().get() ?: return Result.FAILED
+        val cipher = BackupCipher(identity.backupKey ?: return Result.OBSTACLE)
         // Before that, a month file of this device may hold more than the database.
-        if (state == null || !state.restored) return Result.FAILED
-        val known = keys.read(state.ownerId)
-        if (!keys.endToEnd()) {
-            known?.let { keys.save(state.ownerId, it, cloud = false) }
-            return Result.OBSTACLE
-        }
-        val key = known ?: ByteArray(BackupCipher.KEY_BYTES).also(SecureRandom()::nextBytes)
-        // Also a known one: it may not be in the cloud yet.
-        keys.save(state.ownerId, key, cloud = true)
-        val cipher = BackupCipher(key)
+        if (!state.restored) return Result.FAILED
 
         val messages = db.messageDao().all()
         val calls = db.callDao().all()
-        val folder = Folder(cipher, drive.list())
+        val files = drive.list()
+        // Nobody could read this backup once this phone is gone.
+        if (passkeyProblem(cipher, files) != null) return Result.OBSTACLE
+        // The passkey of an older key would lead the next phone to that key only.
+        val older = files.mapNotNull { cipher.idOfOlderKey(it.name) }
+        files.filter { file -> older.any { PasskeyFile.isFor(file.name, it) } }.forEach { drive.delete(it.id) }
+        val folder = Folder(cipher, files)
         folder.putKeys()
         BackedUpMonth.split(messages.map { it.toBackup() }, calls.map { it.toInfo() }).forEach { (month, content) ->
             folder.put(cipher.monthName(identity.deviceId, month), BackendJson.encodeToString(content).toByteArray())

@@ -24,7 +24,9 @@
 
     <!-- Status. A notice takes the time as %1$s if it names it. -->
     <string name="sign_in_again">Sign in again to call and to receive texts.</string>
-    <string name="backup_no_screen_lock">Messages are not backed up. Set a screen lock.</string>
+    <string name="backup_no_passkey">Messages are not backed up. Create a passkey.</string>
+    <string name="backup_locked">Your earlier messages are locked. Unlock them with your passkey.</string>
+    <string name="backup_key_replaced">Messages are not backed up. Get the new key from your other phone.</string>
     <string name="backup_drive_not_allowed">Messages are not backed up. Allow Google Drive.</string>
     <string name="backup_overdue">Messages have not been backed up since %1$s. Tap to try now.</string>
     <string name="backup_fix">Fix</string>
@@ -35,7 +37,7 @@
     <string name="notice_gap">Some calls and texts may be missing.</string>
     <string name="notice_gap_text">This phone was not in contact with the server for too long.</string>
     <string name="notice_other_backup">An earlier backup could not be opened.</string>
-    <string name="notice_other_backup_text">Its key is not on this phone, or a file is damaged. If another phone has your messages, tap to get them from there.</string>
+    <string name="notice_other_backup_text">Its key is not on this phone, or a file is damaged. Tap to open it with its passkey or from another phone.</string>
 
     <!-- Tabs -->
     <string name="tab_keypad">Keypad</string>
@@ -101,23 +103,34 @@
     <string name="settings_no_lines">No lines on this account</string>
     <string name="settings_default_line_hint">The selected line is used for new calls and messages.</string>
     <string name="settings_backup">Backup</string>
-    <string name="settings_receive_key">Shows a code for a phone that already has your messages.</string>
+    <string name="settings_receive_key">Shows a code for a phone that already has your messages. You can also use their passkey.</string>
     <string name="settings_send_key">Scans the code shown on your new phone.</string>
     <string name="settings_developer">Developer</string>
     <string name="settings_simulate_call">Simulate incoming call</string>
     <string name="settings_logout">Sign out</string>
-    <string name="settings_logout_confirm">This backs up your messages, then deletes them from this phone and closes the app. They come back from your Google Drive when you sign in again on this phone.</string>
+    <string name="settings_logout_confirm">This backs up your messages and asks for your passkey, then deletes the messages from this phone and closes the app. To get them back, sign in again and use the same passkey. Without it they are lost.</string>
     <string name="sign_out_backing_up">Backing up…</string>
     <string name="sign_out_erasing">Signing out…</string>
     <string name="sign_out_incomplete">Not everything is backed up. If you sign out now, what is missing may be lost.</string>
+    <string name="sign_out_passkey_failed">Your passkey did not open the backup. If you sign out now and can\'t use it later, your messages are lost.</string>
     <string name="sign_out_anyway">Sign out anyway</string>
     <string name="settings_version">Version %1$s</string>
+
+    <!-- The passkey for the backup. A reason comes from Android or the password manager. -->
+    <string name="passkey">Passkey for your messages</string>
+    <string name="passkey_failed">The passkey was not used: %1$s</string>
+    <string name="passkey_no_secret">This passkey can\'t protect a backup. Try again and choose another password manager, such as Google\'s.</string>
+    <string name="passkey_wrong">This passkey does not open your backup.</string>
+    <string name="passkey_no_other_backup">There is no other backup that a passkey can open.</string>
+    <string name="passkey_locked">You can also get the key from another phone. If you start a new backup instead, earlier messages that are not on this phone stay locked.</string>
+    <string name="passkey_start_over">Start a new backup</string>
 
     <!-- The backup key for another phone. The website names the label of the second row, too. -->
     <string name="receive_key">Get messages from another phone</string>
     <string name="receive_key_how">On the phone that has your messages, open Flarephone, then Settings, and tap “Set up another phone”. Scan this code. Both phones must use the same Google account.</string>
     <string name="receive_key_code">Code for your other phone</string>
     <string name="receive_key_valid">Valid for 5 minutes. Do not send anyone a picture of it.</string>
+    <string name="receive_key_passkey">Use a passkey instead</string>
     <string name="receive_key_done">This phone now has the key. Your earlier messages are being loaded.</string>
     <string name="receive_key_expired">This code has expired.</string>
     <string name="receive_key_wrong_reply">The answer did not fit this code. Nothing was changed.</string>

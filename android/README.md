@@ -46,21 +46,45 @@ contacts, and ask for that permission only then.
 When the backend refuses the token (`401` for `/auth/renew`), nothing is
 erased: a bar at the top asks for a new sign-in, and until then there are no calls and no texts.
 
+### Contact card
+
+From Android 17 QPR2 on, the app is a
+[People Directory](https://developer.android.com/identity/providers/people-directory): Android asks it which numbers it can
+call and text, and a contacts or phone app that supports this can then offer "Voice call" and "Message" with Flarephone.
+
+- The app gets the numbers from Android with the question. It does not read the contacts for this, and needs no permission.
+  It answers for every number that is valid on the selected line. That says nothing about whether somebody is there.
+- Other apps cannot ask the app, or start a call in it, directly. **But an app that Android lets use the People Directory can
+  have Android start a call to a number it chooses, and that call is placed without a question.** Android's documentation does
+  not say which permission that app needs for it.
+- Android keeps the answers and asks when it sees fit, perhaps only while the phone is idle and charging. The app requests a
+  refresh whenever the number or country of the selected line changes, also by the first sync, a sign-in or a sign-out.
+
+Not tried on a phone yet. Not known: which contacts apps show it, and whether they do for an app in the work profile.
+
 ### Backup
 
 Texts, pictures and calls are kept on the phone and, encrypted, in a hidden folder of the user's Google Drive.
 The backend keeps what is new, encrypted for the phone, only until it is in there, for 30 days at most.
 
 - The backup runs while the phone is charging, typically at night. If something is in its way, a bar at the top
-  says so: no screen lock, no permission for Drive, or four days without a backup.
-- The key is in Android's Block Store, whose copy in Google's backup is encrypted with the screen lock. The backend
-  never has it, and Drive only an earlier one, encrypted with the one that replaced it. **Without a screen lock there is no backup.** Texts arrive all the same.
-- **Set up a new phone from the old one or from Google's backup.** That brings the key along. Otherwise the
-  phone starts without the history, which stays in Drive, unreadable, and begins a backup of its own, until it gets
-  the key from a phone that has it (below).
-- **To leave a phone, sign out in the app; do not clear its storage.** Signing out backs up, deletes the messages
-  from the phone and closes the app; after signing in again on this phone they come back. Clearing the storage can
-  delete the key as well.
+  says so: no passkey, no permission for Drive, or four days without a backup.
+- The key is in the files of the app, and in Drive, encrypted with the secret that a **passkey** of the user yields
+  (WebAuthn's extension "prf"). The backend never has it. Right after the sign-in the app asks for the passkey, or
+  creates the first one. **Without a passkey there is no backup.** Calls and texts work all the same, and the bar at
+  the top tries again.
+- **On a new phone, sign in and use the passkey.** The password manager brings it along. Without it there are two
+  ways, both offered when it fails: get the key from a phone that has it (below), or start a new backup. In that case the
+  old one stays in Drive, locked.
+- **Two backups with two passkeys can be joined later**, also on one phone: Settings > Get messages from another phone >
+  Use a passkey instead. The name of a passkey has the time it was made, to tell it from others.
+- The passkey is only for the backup, not for the sign-in. **If it is deleted in the password manager, the app cannot
+  notice** until the sign-out: the backup goes on, but only a phone that is still signed in can hand on its key.
+- Not every password manager has the secret. The app finds out right after creating the passkey, and says so.
+- **To leave a phone, sign out in the app; do not clear its storage.** Signing out backs up, asks for the passkey to
+  see that it opens the backup, deletes the messages and the key from the phone and closes the app; after the next sign-in the
+  passkey brings them back. If the passkey does not open it, the app warns first. Clearing the
+  storage deletes them without a last backup.
 - "Disconnect from Drive" or "Delete hidden app data" in the settings of Google Drive deletes the backup.
 
 **The key from another phone.** The new phone shows a QR code (Settings > Get messages from another phone), the
@@ -73,6 +97,8 @@ must use the same Google account.
   captured.
 - From then on both phones use the same key. What the new phone had backed up before stays readable for both. A
   phone that has already restored does not fetch it, though; it shows after the next sign-in.
+- The backup then deletes the passkey files of the replaced key, which would lead to only a part. Another phone that still
+  uses that key stops backing up. Its bar opens the screen with the code, where it can get the new key in both ways.
 - If somebody can write to the user's Drive and shows a code of their own, only the question before sending stops them.
 - Somebody who has a picture of the code and can also write to the user's Drive within the 5 minutes can answer first,
   with a key of their own. They can then read what the new phone has backed up, and what it backs up from then on. Two
@@ -85,9 +111,10 @@ must use the same Google account.
   [website](../web/README.md); before that, it opens a page that points to the scanner in the app. A camera app of
   the personal profile opens that page, too, if Flarephone is in the work profile.
 
-Not tried on a phone yet, and not known: whether Block Store brings the key to a new phone from a **work profile**.
-Other things to know about a work profile: while it is paused, the app does not ring; after a restart it rings only
-once the work lock has been entered; do not install the app in both profiles, or both ring.
+Not tried on a phone yet: the passkey, and whether the password manager of a **work profile** has one with a secret.
+(Android's Block Store, used before, keeps no end-to-end encrypted copy for a work profile.) Other things to know
+about a work profile: while it is paused, the app does not ring; after a restart it rings only once the work lock has
+been entered; do not install the app in both profiles, or both ring.
 
 ### Mock
 
@@ -95,9 +122,9 @@ once the work lock has been entered; do not install the app in both profiles, or
 ./gradlew :app:installMockDebug
 ```
 
-The sign-in button needs no Google account here, and the mock needs no screen lock. Folders of the app stand in for
-Drive and Block Store. The first sign-in finds a backup there with some calls and texts. Signing out deletes these
-folders, too, so what you add does not come back.
+The sign-in button needs no Google account here, and the passkey is made up and asks nothing. A folder of the app stands
+in for Drive. The first sign-in finds a backup there with some calls and texts. Signing out deletes this folder, too, so
+what you add does not come back.
 
 "Set up another phone" opens no camera here: the mock plays the new phone and answers with its code. "Get messages from
 another phone" shows a real code, but nothing can answer it, because two phones with the mock share no Drive.
@@ -148,7 +175,9 @@ clients are registered in one Google Cloud project (Google Auth Platform > Clien
 
 **Backup.** Enable the Google Drive API in the same project, and add the scope `drive.appdata` to its consent
 screen (Google Auth Platform > Data Access). The app asks for the permission during the sign-in, and does not sign in
-without it. Always keep this project: the folder in Drive belongs to it.
+without it. Always keep this project: the folder in Drive belongs to it. Always keep `flarephone.app`, too: the
+passkeys belong to it, and its `assetlinks.json` has to name the application id and the signing key. A debug build is
+not in there, so it has no passkey and no backup.
 
 **Play Integrity.** If the backend asks for it, the sign-in works only in an app installed from Google Play. Link the
 project in the Play Console (App integrity). The app takes the project's number from the beginning

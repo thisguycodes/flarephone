@@ -15,15 +15,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 
 /**
- * Asks for what is not allowed yet, once each time the app is opened. Android leaves out what is
- * allowed, and what the user has refused twice.
+ * Asks for what is not allowed yet, once each time the app is opened, as soon as it is [enabled]. Always to be
+ * composed, or it forgets that it has asked. Android leaves out what is allowed, and what the user has refused twice.
  */
 @Composable
-fun RequestPermissions() {
+fun RequestPermissions(enabled: Boolean) {
     var asked by rememberSaveable { mutableStateOf(false) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
-    LaunchedEffect(Unit) {
-        if (asked) return@LaunchedEffect
+    LaunchedEffect(enabled) {
+        if (!enabled || asked) return@LaunchedEffect
         asked = true
         launcher.launch(
             arrayOf(

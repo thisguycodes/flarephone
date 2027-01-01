@@ -13,7 +13,7 @@ import codes.thisguy.apps.flarephone.appContainer
 import codes.thisguy.apps.flarephone.push.SyncWorker
 import codes.thisguy.apps.flarephone.ui.theme.FlarephoneTheme
 
-/** Launcher activity; also the target of tel:/sms: intents, of the link in a pairing code and of notification deep links. */
+/** Launcher activity; also the target of tel:/sms: intents, of a contact card, of the link in a pairing code and of notification deep links. */
 class MainActivity : ComponentActivity() {
     private var pendingDestination by mutableStateOf<IntentDestination?>(null)
 

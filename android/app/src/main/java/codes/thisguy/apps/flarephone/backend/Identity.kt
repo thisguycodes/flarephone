@@ -26,6 +26,7 @@ class Identity(file: File) {
         val installationId: String? = null,
         /** The user's id at Google. */
         val ownerId: String? = null,
+        val backupKey: String? = null,
     )
 
     private val file = AtomicFile(file)
@@ -51,6 +52,14 @@ class Identity(file: File) {
     var installationId: String?
         @Synchronized get() = stored.installationId
         @Synchronized set(value) = save(stored.copy(installationId = value))
+
+    /**
+     * The key of the backup; null until a passkey, or another phone, has brought it. It goes into Drive, sealed for
+     * the user's passkey, and to a phone that the user pairs.
+     */
+    var backupKey: ByteArray?
+        @Synchronized get() = stored.backupKey?.let(Base64.getDecoder()::decode)
+        @Synchronized set(value) = save(stored.copy(backupKey = value?.let(Base64.getEncoder()::encodeToString)))
 
     /** Newest last. They go into the backup, and nowhere else. */
     val keys: List<SealingKey>

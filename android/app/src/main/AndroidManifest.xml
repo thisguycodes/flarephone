@@ -79,6 +79,30 @@
             </intent-filter>
         </activity>
 
+        <!-- "Voice call" and "Message" of Flarephone on a contact card. Only the system has this permission.
+             An app that may use the People Directory can ask the system to start this, and then the call is placed without a
+             question. MainActivity itself does not need the permission: the name in the intent tells the two apart. -->
+        <activity-alias
+            android:name=".ui.PeopleInteraction"
+            android:exported="true"
+            android:permission="android.permission.BIND_DIRECTORY_SEARCH"
+            android:targetActivity=".ui.MainActivity">
+            <intent-filter>
+                <action android:name="android.provider.action.START_PEOPLE_INTERACTION" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+
+        <provider
+            android:name=".PeopleDirectory"
+            android:authorities="${applicationId}.people"
+            android:exported="true"
+            android:readPermission="android.permission.BIND_DIRECTORY_SEARCH">
+            <property
+                android:name="android.content.PeopleDirectory"
+                android:value="true" />
+        </provider>
+
         <activity
             android:name=".ui.call.CallActivity"
             android:excludeFromRecents="true"

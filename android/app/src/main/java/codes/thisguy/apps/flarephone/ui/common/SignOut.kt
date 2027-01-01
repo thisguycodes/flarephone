@@ -1,5 +1,7 @@
 package codes.thisguy.apps.flarephone.ui.common
 
+import android.content.Context
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.AlertDialog
@@ -22,11 +24,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-enum class SignOutStep { CONFIRM, BACKING_UP, INCOMPLETE, SIGNING_OUT }
+enum class SignOutStep { CONFIRM, BACKING_UP, INCOMPLETE, PASSKEY_FAILED, SIGNING_OUT }
 
-/** Backs up, then erases. A call that comes in meanwhile stops it. */
+/** Backs up, sees whether the passkey opens the backup, then erases. A call that comes in meanwhile stops it. */
 class SignOutViewModel(
     private val backUp: suspend () -> Backup.Result,
+    private val passkeyOpens: suspend (activity: Context) -> Boolean,
     private val signOut: suspend () -> Unit,
     private val inCall: () -> Boolean,
 ) : ViewModel() {
@@ -44,10 +47,15 @@ class SignOutViewModel(
     }
 
     /** Also to try it again. */
-    fun confirm() {
+    fun confirm(activity: Context) {
         _step.value = SignOutStep.BACKING_UP
         work = viewModelScope.launch {
-            if (backUp() == Backup.Result.COMPLETE) erase() else _step.value = SignOutStep.INCOMPLETE
+            when {
+                backUp() != Backup.Result.COMPLETE -> _step.value = SignOutStep.INCOMPLETE
+                // Erasing takes the only other copy of the key.
+                !passkeyOpens(activity) -> _step.value = SignOutStep.PASSKEY_FAILED
+                else -> erase()
+            }
         }
     }
 
@@ -67,7 +75,7 @@ class SignOutViewModel(
 
 @Composable
 fun signOutViewModel() = appViewModel {
-    SignOutViewModel(it.backup::run, it.session::logout, inCall = { it.callManager.active != null })
+    SignOutViewModel(it.backup::run, it.backupPasskey::opens, it.session::logout, inCall = { it.callManager.active != null })
 }
 
 /** The dialogs of [viewModel], as far as it has any. [enabled] is false during a call. */
@@ -75,6 +83,7 @@ fun signOutViewModel() = appViewModel {
 fun SignOutDialog(viewModel: SignOutViewModel, enabled: Boolean) {
     val step by viewModel.step.collectAsStateWithLifecycle()
     val current = step ?: return
+    val activity = checkNotNull(LocalActivity.current)
     val working = current == SignOutStep.BACKING_UP || current == SignOutStep.SIGNING_OUT
     AlertDialog(
         onDismissRequest = { if (!working) viewModel.cancel() },
@@ -83,6 +92,7 @@ fun SignOutDialog(viewModel: SignOutViewModel, enabled: Boolean) {
             when (current) {
                 SignOutStep.CONFIRM -> Text(stringResource(R.string.settings_logout_confirm))
                 SignOutStep.INCOMPLETE -> Text(stringResource(R.string.sign_out_incomplete))
+                SignOutStep.PASSKEY_FAILED -> Text(stringResource(R.string.sign_out_passkey_failed))
                 else -> Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator()
                     Text(stringResource(if (current == SignOutStep.BACKING_UP) R.string.sign_out_backing_up else R.string.sign_out_erasing))
@@ -91,10 +101,10 @@ fun SignOutDialog(viewModel: SignOutViewModel, enabled: Boolean) {
         },
         confirmButton = {
             when (current) {
-                SignOutStep.CONFIRM -> TextButton(viewModel::confirm, enabled = enabled) { Text(stringResource(R.string.settings_logout)) }
-                SignOutStep.INCOMPLETE -> {
+                SignOutStep.CONFIRM -> TextButton({ viewModel.confirm(activity) }, enabled = enabled) { Text(stringResource(R.string.settings_logout)) }
+                SignOutStep.INCOMPLETE, SignOutStep.PASSKEY_FAILED -> {
                     TextButton(viewModel::eraseAnyway, enabled = enabled) { Text(stringResource(R.string.sign_out_anyway)) }
-                    TextButton(viewModel::confirm, enabled = enabled) { Text(stringResource(R.string.action_try_again)) }
+                    TextButton({ viewModel.confirm(activity) }, enabled = enabled) { Text(stringResource(R.string.action_try_again)) }
                 }
                 else -> Unit
             }

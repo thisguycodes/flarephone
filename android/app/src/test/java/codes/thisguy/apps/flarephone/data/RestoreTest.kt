@@ -12,6 +12,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,8 +29,8 @@ class RestoreTest {
     fun tearDown() = phones.forEach { it.db.close() }
 
     /** Another phone of the same user, just signed in. */
-    private fun newPhone(name: String = "new", keys: FakeKeys = old.keys) =
-        TestPhone(name = name, restored = false, drive = old.drive, keys = keys).also {
+    private fun newPhone(name: String = "new", key: ByteArray? = old.key) =
+        TestPhone(name = name, restored = false, drive = old.drive, passkeys = old.passkeys, key = key).also {
             phones += it
             it.backend.others[old.identity.deviceId] = old.backend
         }
@@ -231,7 +232,7 @@ class RestoreTest {
         old.backup.run()
         val before = old.drive.stored.toMap()
 
-        val new = newPhone(keys = FakeKeys())
+        val new = newPhone(key = newKey())
         new.settle()
         assertTrue(new.thread().isEmpty())
         assertTrue(new.backend.adopted.isEmpty())
@@ -241,7 +242,8 @@ class RestoreTest {
         assertTrue(new.restore.run())
         assertEquals(1, new.notifications.notices.size)
         before.forEach { (id, file) -> assertTrue(old.drive.stored[id] === file) }
-        assertEquals(before.size + 2, old.drive.stored.size)
+        // With its passkey.
+        assertEquals(before.size + 3, old.drive.stored.size)
     }
 
     @Test
@@ -259,32 +261,28 @@ class RestoreTest {
     }
 
     @Test
-    fun `Block Store failing is not a missing key`() = runBlocking {
-        old.receive("m1")
+    fun `without a key it waits, and what is here stays`() = runBlocking {
+        old.receive("m1", MediaRef("image/png"))
         old.backup.run()
-        val new = newPhone()
-        old.keys.broken = true
-        assertFalse(new.restore.run())
+        val before = old.drive.stored.toMap()
+        val new = newPhone(key = null)
+        new.receive("m2")
+        assertTrue(new.restore.run())
+        assertEquals(before, old.drive.stored)
         assertFalse(new.state().restored)
-        old.keys.broken = false
-        new.settle()
-        assertEquals(1, new.thread().size)
-    }
+        assertNull(new.key)
+        assertEquals(BackupProblem.NoPasskey(locked = true), new.backup.problem.value)
+        assertTrue(new.notifications.notices.isEmpty() && new.backend.confirmed.isEmpty())
 
-    @Test
-    fun `a restore needs no screen lock and makes no key`() = runBlocking {
-        old.receive("m1")
-        old.backup.run()
-        old.keys.locked = false
-        val new = newPhone()
-        new.settle()
-        assertEquals(1, new.thread().size)
-        assertEquals(BackupProblem.NoScreenLock, new.backup.problem.value)
-
-        val other = newPhone("other", FakeKeys().apply { locked = false })
-        other.settle()
-        assertTrue(other.state().restored)
-        assertEquals(null, other.keys.key)
+        // The key is gone, but pictures are still to be fetched: they are not lost.
+        new.restore.useKey(old.key!!)
+        old.drive.onAccess = { if (it.contains(".file.")) throw IOException("no network") }
+        old.drive.add(old.cipher().pictureName("m1", 0), old.cipher().seal(old.cipher().pictureName("m1", 0), ByteArray(1)))
+        assertFalse(new.restore.run())
+        old.drive.onAccess = {}
+        new.identity.backupKey = null
+        assertTrue(new.restore.run())
+        assertEquals(Place.IN_BACKUP, new.thread().single { it.id == "m1" }.attachments.single().place)
     }
 
     /** Android has deleted the database; identity, keys and files are still there. */

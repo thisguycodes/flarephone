@@ -14,7 +14,6 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.junit.After
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -32,7 +31,6 @@ class BackupTest {
     private val phone = TestPhone()
     private val backend = phone.backend
     private val drive = phone.drive
-    private val keys = phone.keys
 
     @After
     fun tearDown() = phone.db.close()
@@ -57,7 +55,7 @@ class BackupTest {
         receive("m1", NOVEMBER)
         val last = receive("m2", DECEMBER)
         assertEquals(Result.COMPLETE, backUp())
-        assertEquals(setOf(keysName, month("2026-11"), month("2026-12")), drive.names.toSet())
+        assertEquals(setOf(keysName, month("2026-11"), month("2026-12")), drive.backups.values.map { it.file.name }.toSet())
         assertEquals("m1", content<BackedUpMonth>(month("2026-11")).messages.single().message.id)
         assertEquals(listOf(last.number), backend.confirmed.map { it.number })
         assertEquals(1_000L to last.number, phone.state().let { it.lastBackup to it.confirmed })
@@ -71,10 +69,10 @@ class BackupTest {
         backUp()
         // Also the read mark counts.
         assertEquals(setOf(month("2026-11"), month("2026-12")), drive.written.toSet())
-        assertEquals(3, drive.stored.size)
+        assertEquals(3, drive.backups.size)
 
         drive.written.clear()
-        drive.stored.clear()
+        drive.deleteBackups()
         backUp()
         assertEquals(3, drive.written.size)
     }
@@ -105,72 +103,81 @@ class BackupTest {
     // ---- The key ----------------------------------------------------------------------------------
 
     @Test
-    fun `without a screen lock nothing is stored, and the bar says so`() = runBlocking {
-        keys.locked = false
+    fun `without a key nothing is stored or confirmed, and the bar says why`() = runBlocking {
+        phone.identity.backupKey = null
         receive("m1", DECEMBER)
         assertEquals(Result.OBSTACLE, backUp())
-        assertNull(keys.key)
-        assertTrue(drive.stored.isEmpty() && backend.confirmed.isEmpty())
-        assertEquals(BackupProblem.NoScreenLock, phone.backup.problem.value)
-
-        keys.locked = true
-        assertEquals(Result.COMPLETE, backUp())
-        assertNull(phone.backup.problem.value)
-        assertTrue(keys.inCloud)
+        assertEquals(BackupProblem.NoPasskey(locked = true), phone.backup.problem.value)
+        drive.stored.clear()
+        assertEquals(Result.OBSTACLE, backUp())
+        assertEquals(BackupProblem.NoPasskey(locked = false), phone.backup.problem.value)
+        assertTrue(drive.written.isEmpty() && backend.confirmed.isEmpty())
+        assertNull(phone.key)
+        assertEquals(1, phone.notifications.shown.size)
     }
 
     @Test
-    fun `when the lock goes, the key leaves the cloud but not the phone`() = runBlocking {
-        backUp()
-        val key = keys.key!!
-        keys.locked = false
+    fun `a key without a passkey is no backup, until there is one again`() = runBlocking {
         receive("m1", DECEMBER)
+        assertEquals(Result.COMPLETE, backUp())
+        val confirmed = backend.confirmed.size
+        val passkey = drive.stored.entries.single { PasskeyFile.isFile(it.value.file.name) }.toPair()
+        drive.stored.remove(passkey.first)
+        // Of another key.
+        phone.passkeys.protect(newKey(), drive)
+        receive("m2", DECEMBER)
         drive.written.clear()
         assertEquals(Result.OBSTACLE, backUp())
-        assertFalse(keys.inCloud)
-        assertEquals(emptyList<String>(), drive.written)
+        assertEquals(BackupProblem.NoPasskey(locked = false), phone.backup.problem.value)
+        assertTrue(drive.written.isEmpty() && backend.confirmed.size == confirmed)
 
-        keys.locked = true
-        backUp()
-        assertArrayEquals(key, keys.key)
-        assertTrue(keys.inCloud)
+        drive.stored += passkey
+        // Asks for a run, once.
+        assertTrue(phone.backup.check())
+        assertFalse(phone.backup.check())
+        assertNull(phone.backup.problem.value)
+        assertEquals(Result.COMPLETE, backUp())
         assertEquals(listOf(month("2026-12")), drive.written)
     }
 
     @Test
-    fun `a lock that goes or comes back asks for a run, once`() = runBlocking {
-        backUp()
-        assertFalse(phone.backup.check())
-        keys.locked = false
-        assertTrue(phone.backup.check())
-        assertFalse(phone.backup.check())
-        keys.locked = true
-        assertTrue(phone.backup.check())
-        assertFalse(phone.backup.check())
+    fun `without a network the bar keeps its last answer, and Drive is not asked again once all is well`() = runBlocking {
+        phone.identity.backupKey = null
+        drive.onAccess = { throw IOException("no network") }
+        phone.backup.check()
+        assertNull(phone.backup.problem.value)
+        drive.onAccess = {}
+        phone.backup.check()
+        drive.onAccess = { throw IOException("no network") }
+        phone.backup.check()
+        assertEquals(BackupProblem.NoPasskey(locked = true), phone.backup.problem.value)
+
+        val other = TestPhone(name = "other")
+        other.backup.check()
+        other.drive.onAccess = { error("Drive was used") }
+        other.backup.check()
+        assertNull(other.backup.problem.value)
+        other.db.close()
     }
 
     @Test
-    fun `a Block Store that fails is not an empty one`() = runBlocking {
-        backUp()
-        val key = keys.key!!
-        keys.broken = true
-        assertEquals(Result.FAILED, backUp())
-        keys.broken = false
-        assertArrayEquals(key, keys.key)
-        assertEquals(Result.COMPLETE, backUp())
-    }
+    fun `passkeys of older keys go once there is one for the key of today`() = runBlocking {
+        val older = newKey()
+        val cipher = phone.cipher()
+        val name = cipher.olderKeyName(BackupCipher(older))
+        drive.add(name, cipher.seal(name, older))
+        phone.passkeys.protect(older, drive)
+        val stranger = newKey()
+        phone.passkeys.protect(stranger, drive)
+        val own = drive.stored.filterValues { PasskeyFile.isFor(it.file.name, cipher.id) }
+        own.keys.forEach(drive.stored::remove)
+        assertEquals(Result.OBSTACLE, backUp())
+        assertEquals(2, drive.passkeyFiles.size)
 
-    @Test
-    fun `a lost key starts a new set beside the old one`() = runBlocking {
-        receive("m1", DECEMBER)
-        backUp()
-        val old = drive.stored.toMap()
-        keys.key = null
-        drive.written.clear()
+        drive.stored += own
         assertEquals(Result.COMPLETE, backUp())
-        assertEquals(setOf(keysName, month("2026-12")), drive.written.toSet())
-        assertEquals(4, drive.stored.size)
-        old.forEach { (id, file) -> assertTrue(drive.stored[id] === file) }
+        assertEquals(setOf(cipher.id, BackupCipher(stranger).id), drive.passkeyFiles.map { it.split('.')[1] }.toSet())
+        assertTrue(name in drive.names)
     }
 
     // ---- Confirming --------------------------------------------------------------------------------
@@ -185,7 +192,7 @@ class BackupTest {
         for (failing in 1..5) {
             var access = 0
             drive.onAccess = { if (++access == failing) throw IOException("no network") }
-            drive.stored.clear()
+            drive.deleteBackups()
             val result = backUp()
             assertEquals(if (failing <= 4) Result.FAILED else Result.COMPLETE, result)
             assertEquals(failing == 5, backend.confirmed.isNotEmpty())
@@ -228,7 +235,7 @@ class BackupTest {
     fun `before the restore there is no backup`() = runBlocking {
         val new = TestPhone(name = "new", restored = false)
         assertEquals(Result.FAILED, new.backup.run())
-        assertTrue(new.drive.stored.isEmpty())
+        assertTrue(new.drive.backups.isEmpty())
         new.db.close()
     }
 
