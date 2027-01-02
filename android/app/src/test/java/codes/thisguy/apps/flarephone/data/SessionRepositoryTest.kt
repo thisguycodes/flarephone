@@ -1,12 +1,9 @@
 package codes.thisguy.apps.flarephone.data
 
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
+import codes.thisguy.apps.flarephone.TestEncryption
 import codes.thisguy.apps.flarephone.backend.BackendException
 import codes.thisguy.apps.flarephone.backend.Identity
-import codes.thisguy.apps.flarephone.backend.MessageStatus
-import codes.thisguy.apps.flarephone.data.Attachment.Place
-import java.io.File
 import java.util.Base64
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +12,6 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,7 +28,7 @@ import org.robolectric.RuntimeEnvironment
 class SessionRepositoryTest {
     private val context: Context = RuntimeEnvironment.getApplication()
     private val backend = FakeBackend()
-    private val databases = mutableListOf<AppDatabase>()
+    private val databases = mutableListOf<PhoneDatabase>()
     private val running = SupervisorJob()
     private lateinit var identity: Identity
     private var answers = 0
@@ -41,11 +37,12 @@ class SessionRepositoryTest {
 
     /** As after a start of the app. */
     private fun repository(): SessionRepository {
-        val db = AppDatabase.create(context).also(databases::add)
-        identity = Identity(File(context.noBackupFilesDir, "identity.json"))
+        val phone = PhoneDatabase.open(context, TestEncryption).also(databases::add)
+        identity = identity(context)
         val scope = CoroutineScope(SupervisorJob(running) + Dispatchers.Default)
+        val vault = Vault(context, TestEncryption, identity, PlainData(context, phone, identity), scope) {}
         return DefaultSessionRepository(
-            db, backend, identity, scope, integrityToken = { "answer ${++answers} to $it" }, { forgotten++ }, { cleared++ },
+            phone, vault, backend, identity, scope, integrityToken = { "answer ${++answers} to $it" }, { forgotten++ }, { cleared++ },
         )
     }
 
@@ -75,7 +72,11 @@ class SessionRepositoryTest {
         assertNull(repository.loggedIn.line)
         assertEquals("person.1.first", identity.token.value)
         val request = backend.logins.single()
-        assertEquals(listOf(idToken, identity.deviceId, identity.publicKey), listOf(request.idToken, request.deviceId, request.publicKey))
+        assertEquals(
+            listOf(idToken, identity.deviceId, identity.publicKey, identity.contentKey),
+            listOf(request.idToken, request.deviceId, request.publicKey, request.contentKey),
+        )
+        assertNotEquals(identity.publicKey, identity.contentKey)
     }
 
     @Test
@@ -161,67 +162,6 @@ class SessionRepositoryTest {
         assertTrue(second.loggedIn.alwaysFlarephone)
     }
 
-    /** The database as [version] had it. */
-    private fun oldDatabase(version: Int, fill: (SQLiteDatabase) -> Unit) {
-        val schema = JSONObject(File("schemas/${AppDatabase::class.java.name}/$version.json").readText()).getJSONObject("database")
-        val file = context.getDatabasePath("flarephone.db").apply { parentFile!!.mkdirs() }
-        SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
-            val tables = schema.getJSONArray("entities")
-            for (i in 0 until tables.length()) {
-                val table = tables.getJSONObject(i)
-                db.execSQL(table.getString("createSql").replace("\${TABLE_NAME}", table.getString("tableName")))
-                val indices = table.optJSONArray("indices") ?: continue
-                for (j in 0 until indices.length()) {
-                    db.execSQL(indices.getJSONObject(j).getString("createSql").replace("\${TABLE_NAME}", table.getString("tableName")))
-                }
-            }
-            val setup = schema.getJSONArray("setupQueries")
-            for (i in 0 until setup.length()) db.execSQL(setup.getString(i))
-            fill(db)
-            db.version = version
-        }
-    }
-
-    @Test
-    fun `an update from version 4 of the database keeps who is signed in`() {
-        oldDatabase(4) {
-            it.execSQL(
-                "INSERT INTO state (ownerId, email, name, lines, last, confirmed, restored, lastBackup, id) " +
-                    "VALUES ('1', 'thisguy@example.com', 'ThisGuy', '[]', 7, 7, 1, 1000, 0)",
-            )
-        }
-        val updated = repository().loggedIn
-        assertEquals("thisguy@example.com", updated.account.email)
-        assertEquals(false, updated.alwaysFlarephone)
-    }
-
-    @Test
-    fun `an update from version 5 keeps messages and calls and goes on with the queue`() = runBlocking {
-        oldDatabase(5) {
-            it.execSQL(
-                "INSERT INTO state (ownerId, email, name, lines, selectedLineId, last, confirmed, restored, lastBackup, alwaysFlarephone, id) " +
-                    "VALUES ('1', 'thisguy@example.com', 'ThisGuy', '[]', 'line2', 9, 7, 0, 1000, 1, 0)",
-            )
-            val files = """[{"contentType":"image/png","fileName":"a","place":"IN_BACKUP"},{"contentType":"image/png","fileName":"b","place":"AT_SERVER","entry":8}]"""
-            it.execSQL(
-                "INSERT INTO messages (id, conversationId, direction, sender, text, attachments, status, sentAt, attempt, read) VALUES " +
-                    "('m1', '$THREAD', 'INBOUND', '$REMOTE', 'look', '$files', 'RECEIVED', 10, 1, 'UNREAD'), " +
-                    "('m2', '$THREAD', 'OUTBOUND', NULL, 'hello', '[]', 'QUEUED', 20, 1, 'READ')",
-            )
-            it.execSQL("INSERT INTO calls (callId, lineId, direction, remoteNumber, startedAt) VALUES ('c1', 'line1', 'INBOUND', '$REMOTE', 100)")
-            it.execSQL("INSERT INTO call_ends (callId, endedAt, endReason) VALUES ('c1', 120, 'TIMEOUT')")
-        }
-        assertTrue(repository().loggedIn.alwaysFlarephone)
-        val db = databases.last()
-        val state = db.stateDao().get()!!
-        assertEquals(listOf(9L, 7L, identity.deviceId, "line2"), listOf(state.last, state.confirmed, state.deviceId, state.selectedLineId))
-        val (received, queued) = db.messageDao().all()
-        assertEquals(listOf(Place.GONE to null, Place.AT_SERVER to 8L), received.attachments.map { it.place to it.entry })
-        assertEquals("look" to ReadState.UNREAD, received.text to received.read)
-        assertEquals(MessageStatus.QUEUED to 1, queued.status to queued.attempt)
-        assertTrue(db.callDao().all().single().missed)
-    }
-
     @Test
     fun `a chosen line that is gone gives way to the first one`() {
         fun state(lines: Int) = SessionState.LoggedIn(Account("", ""), FakeBackend.LINES.take(lines), "line2", signInAgain = false)
@@ -281,15 +221,5 @@ class SessionRepositoryTest {
             }
             endTransaction()
         }
-    }
-
-    @Test
-    fun `the database of an earlier version is replaced`() {
-        val file = context.getDatabasePath("flarephone.db").apply { parentFile!!.mkdirs() }
-        SQLiteDatabase.openOrCreateDatabase(file, null).use {
-            it.execSQL("CREATE TABLE sync_state (cursor TEXT)")
-            it.version = 2
-        }
-        assertEquals(SessionState.LoggedOut, repository().state.value)
     }
 }

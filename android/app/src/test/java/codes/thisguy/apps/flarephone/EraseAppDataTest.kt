@@ -12,6 +12,7 @@ import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -33,7 +34,7 @@ class EraseAppDataTest {
         File(app.filesDir, "messages/deep").mkdirs()
         listOf(
             File(app.filesDir, "messages/deep/m1.0"), File(app.noBackupFilesDir, "identity.json"), File(app.cacheDir, "c"),
-            app.getDatabasePath("flarephone.db").apply { parentFile!!.mkdirs() }, File(app.dataDir, "top"),
+            app.getDatabasePath("messages.db").apply { parentFile!!.mkdirs() }, File(app.dataDir, "top"),
         ).forEach { it.writeText("x") }
         app.getSharedPreferences("p", Context.MODE_PRIVATE).edit().putString("a", "b").commit()
     }
@@ -45,22 +46,25 @@ class EraseAppDataTest {
         val notifications = app.getSystemService(NotificationManager::class.java)
         notifications.notify(1, NotificationCompat.Builder(app, "c").setSmallIcon(1).build())
 
-        eraseAppData(app)
+        val key = TestEncryption.key(KeystoreKey.MAIN)
+        eraseAppData(app, TestEncryption)
         assertTrue(ShadowProcess.wasKilled(Process.myPid()))
         assertTrue(shadowOf(notifications).allNotifications.isEmpty())
         assertEquals(WorkInfo.State.CANCELLED, workManager.getWorkInfosForUniqueWork("sync").get().single().state)
         assertEquals(emptyList<File>(), files.filter { "work" !in it.name })
         assertTrue(marker.exists())
+        // What lingers on the flash cannot be read any more.
+        assertNotEquals(key, TestEncryption.key(KeystoreKey.MAIN))
     }
 
     @Test
     fun `what is left is deleted at the next start, once`() {
-        finishErasing(app)
+        finishErasing(app, TestEncryption)
         assertTrue(files.isNotEmpty())
 
         // Stopped halfway, or written by a thread that was still running.
         marker.createNewFile()
-        finishErasing(app)
+        finishErasing(app, TestEncryption)
         assertEquals(emptyList<File>(), files)
         assertFalse(marker.exists())
         assertTrue(app.filesDir.isDirectory)
@@ -69,12 +73,12 @@ class EraseAppDataTest {
     @Test
     fun `what the mock left is deleted, and nothing else`() {
         eraseMockData(app)
-        finishErasing(app)
+        finishErasing(app, TestEncryption)
         assertTrue(files.isNotEmpty())
 
         File(app.filesDir, "mock-server.json").writeText("{}")
         eraseMockData(app)
-        finishErasing(app)
+        finishErasing(app, TestEncryption)
         assertEquals(emptyList<File>(), files)
         assertFalse(marker.exists())
     }

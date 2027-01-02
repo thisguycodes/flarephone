@@ -1,5 +1,6 @@
 package codes.thisguy.apps.flarephone.backend
 
+import java.io.OutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -9,8 +10,10 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
-import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
+import okio.source
 import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
@@ -50,10 +53,11 @@ class RetrofitBackendApi internal constructor(
 
     override suspend fun confirmQueue(request: ConfirmRequest): ConfirmReply = call { service.confirmQueue(request) }
 
-    override suspend fun downloadFile(number: Long, position: Int): SealedFile = call {
-        val response = service.downloadFile(number, position)
-        val body = response.body() ?: throw HttpException(response)
-        SealedFile(response.headers()["X-Key-Id"].orEmpty(), body.bytes())
+    override suspend fun downloadFile(number: Long, position: Int, to: OutputStream) = call {
+        val body = service.downloadFile(number, position)
+        // It is read only now: a large one does not fit into memory.
+        withContext(Dispatchers.IO) { body.use { it.byteStream().copyTo(to) } }
+        Unit
     }
 
     override suspend fun sendMessage(messageId: String, request: SendMessageRequest, files: List<MessageFile>): Receipt = call {
@@ -62,15 +66,21 @@ class RetrofitBackendApi internal constructor(
             json
         } else {
             MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("message", null, json).apply {
-                files.forEach {
-                    addFormDataPart("file", it.fileName ?: "attachment", it.file.asRequestBody(it.contentType.toMediaTypeOrNull()))
-                }
+                files.forEach { addFormDataPart("file", it.fileName ?: "attachment", it.toRequestBody()) }
             }.build()
         }
         service.sendMessage(messageId, body)
     }
 
     override suspend fun markRead(request: ReadRequest): Receipt = call { service.markRead(request) }
+
+    private fun MessageFile.toRequestBody() = object : RequestBody() {
+        override fun contentType() = contentType.toMediaTypeOrNull()
+        override fun contentLength() = length
+        override fun writeTo(sink: BufferedSink) {
+            open().use { sink.writeAll(it.source()) }
+        }
+    }
 
     private inline fun <T> call(block: () -> T): T = try {
         block()

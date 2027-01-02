@@ -84,7 +84,7 @@ Result legend: P pass, F fail (link an issue), N/A.
 | 1.11 | prod: sign out, open the app, sign in | The picker offers every account again |
 | 1.12 | prod: sign in on a phone without a Google account | Record what Google offers |
 | 1.13 | The sign-in screen in light and dark mode | The button matches the mode and is readable |
-| 1.14 | Update from version 0.1.31 while signed in, with texts, pictures and calls | Still signed in, everything is there, no bar at the top, and texts go on arriving. Only pictures that were still to be fetched from the backup are missing |
+| 1.14 | **Update from a version before the encryption while signed in, with many texts, pictures and calls: (a) with the app opened at once, (b) with the phone locked, then a call and a text before it is unlocked** | Still signed in, no bar at the top. (a) The lists may load for a moment, then everything is there. (b) It rings, and the text is announced without its words; after unlocking and opening the app everything is there |
 | 1.15 | prod, backend asks for Play Integrity: sign in (a) with an install from Google Play, (b) with a build installed by cable, (c) after the login screen was open for a day | (a) and (c) Signed in. (b) "Install Flarephone from Google Play" |
 
 ## 2. Mock flavor walkthrough
@@ -341,6 +341,25 @@ No SMS permission is requested and the system SMS app is not involved in any of 
 | 10.21 | 10.20 with the second phone of the account switched off for some days | It gets everything once it is on again |
 | 10.28 | Pause the work profile for a weekend | Missed calls and texts appear by themselves after it; no new sign-in |
 
+### Locked phone (prod, on a phone with a PIN and a fingerprint)
+
+Lock it with the power button and wait 10 seconds. `adb shell dumpsys trust` shows `deviceLocked=1`.
+
+| # | Steps | Expected |
+|---|---|---|
+| 10.50 | **Locked: receive a text. Repeat with the app swiped away from the recent apps before** | Sender and "New message", no words |
+| 10.51 | **Unlock with the fingerprint, with the face, with the PIN; tap the notification** | The conversation with the text, each time. Record how long it takes until the notification itself has the words, if it gets them at all |
+| 10.52 | **Locked, process gone: receive a call; answer without unlocking; talk; hang up** | As always. Record the time from the start of the process to the ringing and compare it with the version before: `adb logcat -v time -s ActivityManager:I FlareCall:I \| grep -E 'Start proc .*flarephone\|phase=RINGING'` |
+| 10.53 | Locked: let a call ring out; then read a new text on the second phone of the account | One missed call with the name; the notification of the text goes |
+| 10.54 | Write a text and send a picture to a number in airplane mode, lock the phone, network back on | Both go out while it is locked (pictures: once the backend takes them) |
+| 10.55 | Press the power button while it rings, and during a call | The call goes on, its entry is in Recents after unlocking |
+| 10.56 | Restart the phone; receive a text and a call before the first unlocking; unlock | Nothing before it. Then the text arrives, and the call as missed |
+| 10.57 | Change the PIN; remove the screen lock; set one again. Open the app after each | Everything is there |
+| 10.58 | Leave the phone locked for more than a week, with texts arriving. Unlock, open the app, receive another text | All texts with their words. The keys change only after the unlocking |
+| 10.59 | App in a work profile with its own lock: lock the phone, receive a text at once, and again after the profile has locked | The first may come with its words, the second without |
+| 10.60 | Recent apps; a screenshot of a conversation | An empty card; the screenshot works |
+| 10.61 | Smart Lock (trusted place or device), phone locked there | Record whether the words are shown |
+
 ### Android's copy to a new phone
 
 The script `test_d2d.sh` from [Android's guide](https://developer.android.com/identity/data/testingbackup) plays it on
@@ -350,10 +369,12 @@ without messages that matter. `adb logcat -s BackupManagerService PFTBT BackupXm
 | # | Steps | Expected |
 |---|---|---|
 | 10.22 | **mock, then prod: `test_d2d.sh <application id>`, open the app** | All texts, pictures and calls are there and can be read. The bar at the top asks for the sign-in; no text can be sent before it |
+| 10.62 | **10.22 with a text that came while the phone was locked and was not opened since; then once more with the phone locked when the copy starts** | The text is there, with its words. Locked: the app opens with the sign-in and no messages, and after it the code comes up |
+| 10.63 | `adb shell run-as <application id> ls databases` after the script, before and after opening the app (debug build) | `copy.db` before; `messages.db` and `phone.db` after, and nothing else |
 | 10.23 | **10.22 (prod), sign in with the same account** | Calls and texts work. Nothing is announced a second time, and no notification says that something is missing |
 | 10.24 | Before the script: send a text in airplane mode, and read one. Airplane mode off only after it, then sign in | The text goes out once. On another phone of the account the other one is read |
 | 10.25 | 10.22, then sign in with another account | Refused: the phone holds the messages of the first one |
-| 10.26 | **Set up a new phone (reset, if need be) from the old one with a cable or over Wi-Fi, and have it copy the apps. Keep both** | As 10.22 and 10.23. Both phones are signed in, and both ring. A text that waited on the old phone goes out once. What came between the copy and the sign-in is only on the old phone, until “Get messages from another phone” brings it. Do the same with a Samsung phone and its Smart Switch, and record the result |
+| 10.26 | **Set up a new phone (reset, if need be) from the old one with a cable or over Wi-Fi, and have it copy the apps. Keep both** | As 10.22 and 10.23. Both phones are signed in, and both ring. A text that waited on the old phone goes out once. Record whether the setup keeps the old phone unlocked, and lock it halfway in a second try. What came between the copy and the sign-in is only on the old phone, until “Get messages from another phone” brings it. Do the same with a Samsung phone and its Smart Switch, and record the result |
 | 10.27 | `adb shell bmgr backupnow <application id>` with the usual transport, then uninstall, install, open | The app is refused or nothing is stored; it opens with the sign-in and no messages |
 | 10.29 | 10.26 with the app in a work profile of the old phone | The new one starts without messages |
 

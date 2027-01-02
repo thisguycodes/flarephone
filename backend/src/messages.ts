@@ -1,7 +1,7 @@
 import { Failure, invalid, PHONE_NUMBER, text, texts, UUID, whole, type Message, type MessageStatus, type Receipt } from './api'
 import { lines } from './demo'
 import type { Person } from './person'
-import type { MessageEvents } from './phone'
+import type { MessageEvents, Received } from './phone'
 
 type Sent = { attempt: number; status: MessageStatus; handed: number }
 
@@ -44,11 +44,11 @@ export class Messages implements MessageEvents {
     })
   }
 
-  async received(message: Pick<Message, 'lineId' | 'from' | 'participants' | 'text'>) {
+  async received(message: Received) {
     await this.person.exclusive(() => this.person.change([{
       type: 'message',
       message: {
-        id: crypto.randomUUID(), direction: 'inbound', status: 'received', attempt: 1, media: [], sentAt: Date.now(), ...message,
+        id: crypto.randomUUID(), direction: 'inbound', status: 'received', attempt: 1, files: 0, sentAt: Date.now(), ...message,
       },
     }]))
   }
@@ -71,7 +71,7 @@ export class Messages implements MessageEvents {
     if (!line) throw new Failure(404, 'not_found', 'No such line.')
     if (participants.includes(line.number)) throw invalid('to')
     return {
-      id, lineId: line.id, direction: 'outbound', from: line.number, participants, text: content, media: [], status: 'sent', attempt,
+      id, lineId: line.id, direction: 'outbound', from: line.number, participants, text: content, files: 0, status: 'sent', attempt,
       sentAt: Date.now(),
     }
   }

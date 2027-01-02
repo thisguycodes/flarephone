@@ -7,7 +7,8 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
-import codes.thisguy.apps.flarephone.backend.MessageStatus
+import codes.thisguy.apps.flarephone.backend.Sealing
+import codes.thisguy.apps.flarephone.backend.SealingKey
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -24,8 +25,11 @@ interface CallDao {
     @Query("SELECT * FROM calls WHERE telecomId = :telecomId LIMIT 1")
     suspend fun byTelecomId(telecomId: String): CallStart?
 
-    @Query("SELECT EXISTS (SELECT * FROM call_ends WHERE callId = :callId)")
-    suspend fun hasEnded(callId: String): Boolean
+    @Query("SELECT * FROM calls")
+    suspend fun starts(): List<CallStart>
+
+    @Query("SELECT * FROM call_ends")
+    suspend fun ends(): List<CallEnd>
 
     @Upsert
     suspend fun upsertStart(start: CallStart)
@@ -80,36 +84,12 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE id IN (:ids)")
     suspend fun byIds(ids: List<String>): List<MessageRecord>
 
-    @Query("SELECT * FROM messages WHERE status = 'QUEUED' ORDER BY sentAt")
-    suspend fun queued(): List<MessageRecord>
-
-    /** With files in [place], an [Attachment.Place]. */
-    @Query("SELECT * FROM messages WHERE attachments LIKE '%\"' || :place || '\"%' ORDER BY sentAt")
-    suspend fun withFiles(place: String): List<MessageRecord>
-
     @Upsert
     suspend fun upsert(message: MessageRecord)
 
-    /** Changes nothing if the file is not in [from] any more. */
-    @Transaction
-    suspend fun setPlace(id: String, position: Int, place: Attachment.Place, from: Attachment.Place) {
-        val message = byIds(listOf(id)).single()
-        if (message.attachments[position].place != from) return
-        val attachments = message.attachments.toMutableList()
-        attachments[position] = attachments[position].copy(place = place, entry = null)
-        upsert(message.copy(attachments = attachments))
-    }
-
-    /** What became of a queued message, unless the queue has already told. */
-    @Query("UPDATE messages SET status = :status WHERE id = :id AND attempt = :attempt AND status = 'QUEUED'")
-    suspend fun settle(id: String, attempt: Int, status: MessageStatus)
-
-    /** "Not sent", in the attempt before: what the backend says about the real one wins, and trying again repeats it. */
-    @Query("UPDATE messages SET status = 'FAILED', attempt = attempt - 1 WHERE status = 'QUEUED' AND sentAt < :before")
-    suspend fun giveUpQueued(before: Long)
-
+    /** Returns 0 if it has not failed. */
     @Query("UPDATE messages SET status = 'QUEUED', attempt = attempt + 1, sentAt = :now WHERE id = :id AND status = 'FAILED'")
-    suspend fun queueAgain(id: String, now: Long)
+    suspend fun queueAgain(id: String, now: Long): Int
 
     /** Returns how many were unread. */
     @Query("UPDATE messages SET read = 'READ_HERE' WHERE conversationId = :conversationId AND read = 'UNREAD'")
@@ -121,9 +101,30 @@ interface MessageDao {
     /** The backend knows it. */
     @Query("UPDATE messages SET read = 'READ' WHERE id IN (:ids)")
     suspend fun setRead(ids: List<String>)
+}
 
-    @Query("SELECT EXISTS (SELECT * FROM messages WHERE conversationId = :conversationId AND read = 'UNREAD')")
-    suspend fun hasUnread(conversationId: String): Boolean
+@Dao
+interface ContentKeyDao {
+    @Query("SELECT * FROM content_key WHERE id = :id")
+    suspend fun byId(id: String): ContentKey?
+
+    @Insert
+    suspend fun insert(key: ContentKey)
+
+    @Query("DELETE FROM content_key WHERE id <> :id")
+    suspend fun deleteAllBut(id: String)
+
+    /**
+     * Makes a pair and returns its public half. Of those before, only the one with the public half [current] stays, for
+     * what the backend seals until it knows the new one.
+     */
+    @Transaction
+    suspend fun next(current: String?): String {
+        deleteAllBut(current?.let(Sealing::keyId).orEmpty())
+        val new = SealingKey.generate()
+        insert(ContentKey(new.id, new))
+        return new.publicKey
+    }
 }
 
 @Dao

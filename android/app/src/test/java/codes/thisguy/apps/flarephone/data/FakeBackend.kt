@@ -14,6 +14,7 @@ import codes.thisguy.apps.flarephone.backend.HangupRequest
 import codes.thisguy.apps.flarephone.backend.Line
 import codes.thisguy.apps.flarephone.backend.LoginRequest
 import codes.thisguy.apps.flarephone.backend.LoginResponse
+import codes.thisguy.apps.flarephone.backend.MessageContent
 import codes.thisguy.apps.flarephone.backend.MessageFile
 import codes.thisguy.apps.flarephone.backend.PlaceCallRequest
 import codes.thisguy.apps.flarephone.backend.QueueEntry
@@ -25,19 +26,25 @@ import codes.thisguy.apps.flarephone.backend.Receipt
 import codes.thisguy.apps.flarephone.backend.RenewRequest
 import codes.thisguy.apps.flarephone.backend.SdpAnswer
 import codes.thisguy.apps.flarephone.backend.SdpOffer
-import codes.thisguy.apps.flarephone.backend.SealedFile
 import codes.thisguy.apps.flarephone.backend.Sealing
 import codes.thisguy.apps.flarephone.backend.SendMessageRequest
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
+import java.security.MessageDigest
 import java.util.Base64
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import org.junit.Assert.assertEquals
 
-/** Scriptable backend with the queue of one device, whose public key is [key]. Call-control endpoints are unused. */
-class FakeBackend(private val key: () -> String = { error("no key") }) : BackendApi {
+/**
+ * Scriptable backend with the queue of one device, whose public keys are [key] and [contentKey]. Without the second it is a
+ * backend that does not know it yet. Call-control endpoints are unused.
+ */
+class FakeBackend(private val key: () -> String = { error("no key") }, private val contentKey: () -> String? = { null }) : BackendApi {
     /** What waits for the device, oldest first. */
     val entries = mutableListOf<QueueEntry>()
-    private var last = 0L
+    var last = 0L
     var pageSize = 200
     var renewDue = false
     val reads = mutableListOf<QueueRequest>()
@@ -45,7 +52,7 @@ class FakeBackend(private val key: () -> String = { error("no key") }) : Backend
     /** Runs after the reply to readQueue has been put together. */
     var onRead: suspend () -> Unit = {}
 
-    val files = mutableMapOf<Pair<Long, Int>, SealedFile>()
+    val files = mutableMapOf<Pair<Long, Int>, ByteArray>()
     var downloadError: BackendException? = null
 
     val renewals = mutableListOf<String>()
@@ -77,22 +84,38 @@ class FakeBackend(private val key: () -> String = { error("no key") }) : Backend
     /** For the next confirmation. */
     var rotateDue = false
 
-    /** A new entry in the queue; the caller may push it. */
-    fun put(item: QueueItem, publicKey: String = key()): QueueEntry {
-        val sealed = Sealing.seal(publicKey, BackendJson.encodeToString(item).toByteArray(), Sealing.ENTRY)
-        return append(Sealing.keyId(publicKey), Base64.getEncoder().encodeToString(sealed))
+    /** A new entry in the queue; the caller may push it. The text and the files of a message come apart from it. */
+    fun put(item: QueueItem, publicKey: String = key(), contentKey: String? = contentKey()): QueueEntry {
+        val number = maxOf(last, 1_000_000_000_000) + 1
+        if (item !is QueueItem.NewMessage || contentKey == null) return append(Sealing.keyId(publicKey), seal(publicKey, item, Sealing.ENTRY))
+        val content = MessageContent(item.message.text, List(item.message.files) { Attachment("image/png", "$it.png", fileKey(number, it)) })
+        val envelope: QueueItem = item.copy(message = item.message.copy(text = null))
+        return append(
+            Sealing.keyId(publicKey), seal(publicKey, envelope, Sealing.ENTRY), Sealing.keyId(contentKey), seal(contentKey, content, Sealing.CONTENT, item.message.id),
+        )
     }
 
-    fun append(keyId: String, payload: String): QueueEntry {
-        val entry = QueueEntry(number = maxOf(last, 1_000_000_000_000) + 1, previous = last, keyId, payload)
+    private inline fun <reified T> seal(publicKey: String, value: T, purpose: String, aad: String = ""): String =
+        Base64.getEncoder().encodeToString(Sealing.seal(publicKey, BackendJson.encodeToString(value).toByteArray(), purpose, aad))
+
+    fun append(keyId: String, payload: String, contentKeyId: String? = null, content: String? = null): QueueEntry {
+        val entry = QueueEntry(number = maxOf(last, 1_000_000_000_000) + 1, previous = last, keyId, payload, contentKeyId, content)
         last = entry.number
         entries += entry
         return entry
     }
 
-    fun putFile(entry: QueueEntry, position: Int, context: String, content: String, publicKey: String = key()) {
-        val sealed = Sealing.seal(publicKey, content.toByteArray(), Sealing.FILE, context)
-        files[entry.number to position] = SealedFile(Sealing.keyId(publicKey), sealed)
+    /** Every entry has its own. */
+    private fun fileKey(entry: Long, position: Int): String =
+        Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest("$entry/$position".toByteArray()))
+
+    fun putFile(entry: QueueEntry, position: Int, content: String) {
+        val out = ByteArrayOutputStream()
+        EncryptingStream(out, Base64.getDecoder().decode(fileKey(entry.number, position))).run {
+            write(content.toByteArray())
+            finish()
+        }
+        files[entry.number to position] = out.toByteArray()
     }
 
     override suspend fun login(request: LoginRequest): LoginResponse {
@@ -131,14 +154,15 @@ class FakeBackend(private val key: () -> String = { error("no key") }) : Backend
         return page
     }
 
-    override suspend fun downloadFile(number: Long, position: Int): SealedFile {
-        downloadError?.let { throw it }
-        return files[number to position] ?: throw BackendException(404, "not_found", "no such file")
+    override suspend fun downloadFile(number: Long, position: Int, to: OutputStream) {
+        // It breaks off in the middle.
+        downloadError?.let { to.write(1); throw it }
+        to.write(files[number to position] ?: throw BackendException(404, "not_found", "no such file"))
     }
 
     override suspend fun sendMessage(messageId: String, request: SendMessageRequest, files: List<MessageFile>): Receipt {
         sendCalls += messageId to request
-        sentFiles += files.map { it.fileName to it.file.readText() }
+        sentFiles += files.map { it.fileName to it.text() }
         onSend()
         sendErrors.removeFirstOrNull()?.let { throw it }
         if (!receipts) return Receipt()
@@ -158,6 +182,8 @@ class FakeBackend(private val key: () -> String = { error("no key") }) : Backend
         files.keys.removeAll { it.first <= request.number }
         return ConfirmReply(rotateDue.also { rotateDue = false })
     }
+
+    private fun MessageFile.text() = open().use { it.readBytes() }.also { assertEquals(it.size.toLong(), length) }.decodeToString()
 
     private fun unused(): Nothing = throw UnsupportedOperationException("not used by these tests")
 
@@ -188,9 +214,16 @@ class FakeContactNames(private val names: Map<String, String> = emptyMap()) : Co
 }
 
 class RecordingNotifications : AppNotifications {
-    data class Shown(val conversationId: String, val from: String, val name: String?, val text: String, val group: Boolean)
+    data class Shown(val conversationId: String, val from: String, val name: String?, val text: String?, val group: Boolean)
 
+    /** [Shown.text] is null if the phone was locked. */
     val shown = mutableListOf<Shown>()
+
+    /** The texts that came later. */
+    val filledIn = mutableListOf<String?>()
+
+    /** The newest message of each notification that is there. */
+    private val newest = mutableMapOf<String, String>()
     var posts = 0
     val cancelled = mutableListOf<String>()
     val notices = mutableListOf<Notice>()
@@ -205,12 +238,18 @@ class RecordingNotifications : AppNotifications {
     }
     override fun showMessages(conversationId: String, messages: List<MessageNotice>, group: Boolean) {
         posts++
-        shown += messages.map { Shown(conversationId, it.from, it.name, it.text, group) }
+        val (announced, new) = messages.partition { it.announced }
+        filledIn += announced.map { it.text }
+        shown += new.map { Shown(conversationId, it.from, it.name, it.text, group) }
+        new.lastOrNull()?.let { newest[conversationId] = it.id }
     }
 
     override fun cancelMessage(conversationId: String) {
         cancelled += conversationId
+        newest -= conversationId
     }
+
+    override fun cancelRead(ids: List<String>) = newest.filterValues { it in ids }.keys.toList().forEach(::cancelMessage)
 
     override fun showNotice(notice: Notice, time: Long) {
         notices += notice

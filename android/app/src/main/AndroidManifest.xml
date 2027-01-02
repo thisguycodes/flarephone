@@ -23,11 +23,14 @@
     <uses-feature android:name="android.software.telecom" android:required="true" />
     <uses-feature android:name="android.hardware.microphone" android:required="true" />
 
-    <!-- allowBackup: nothing goes into the cloud. For a copy to a new phone Android 17 does not look at it, only at the rules. -->
+    <!-- allowBackup: nothing goes into the cloud. For a copy to a new phone Android 17 does not look at it, only at the rules.
+         fullBackupOnly: without it an agent would mean that there are no files to copy. -->
     <application
         android:name=".PhoneApplication"
         android:allowBackup="false"
+        android:backupAgent=".CopyAgent"
         android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupOnly="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"

@@ -27,6 +27,9 @@ it('stores nothing readable and logs nothing', async () => {
   })
   expect(Object.keys(stored).sort()).toEqual(['call', 'device', 'entry', 'message'])
   expect(stored.call).toMatch(/connected[^]*ringing/)
+  const contents = await runInDurableObject(personOf('thisguy'), (_, { storage: { sql } }) =>
+    sql.exec('SELECT 1 FROM entry WHERE content IS NOT NULL').toArray().length)
+  expect(contents).toBe(6)
   expect(stored.entry!.length).toBeGreaterThan(10_000)
   const all = Object.values(stored).join('\n')
   for (const secret of ['private', 'another', 'You said', '2025550', 'Personal', 'read-message', 'thisguy', 'example.com', 'inbound', 'of the app', phone.token]) {

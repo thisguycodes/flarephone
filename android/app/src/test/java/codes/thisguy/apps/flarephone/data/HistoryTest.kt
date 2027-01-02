@@ -2,13 +2,11 @@ package codes.thisguy.apps.flarephone.data
 
 import android.net.Uri
 import codes.thisguy.apps.flarephone.backend.CallEndReason
-import codes.thisguy.apps.flarephone.backend.MediaRef
 import codes.thisguy.apps.flarephone.backend.MessageStatus
 import codes.thisguy.apps.flarephone.backend.QueueItem
 import codes.thisguy.apps.flarephone.backend.Sealing
 import codes.thisguy.apps.flarephone.backend.SealingKey
 import codes.thisguy.apps.flarephone.backend.TokenRenewal
-import codes.thisguy.apps.flarephone.data.Attachment.Place
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -28,23 +26,21 @@ import org.robolectric.RobolectricTestRunner
 class HistoryTest {
     private val old = TestPhone(name = "old")
     private val new = TestPhone(name = "new")
-    private val picture = MediaRef("image/png", "sunset.png")
 
     init {
-        old.backend.otherKeys += new.identity.publicKey
-        new.backend.otherKeys += old.identity.publicKey
+        old.backend.otherKeys += new.identity.contentKey!!
+        new.backend.otherKeys += old.identity.contentKey!!
     }
 
     private suspend fun TestPhone.receive(item: QueueItem) = backend.put(item).also { assertTrue(queue.accept(it)) }
 
     private suspend fun TestPhone.receivePicture(id: String, content: String) {
-        val entry = receive(QueueItem.NewMessage(inbound(id, null, picture)))
-        backend.putFile(entry, 0, "$id/0", content)
+        val entry = receive(QueueItem.NewMessage(inbound(id, null, files = 1)))
+        backend.putFile(entry, 0, content)
         assertTrue(sync.run())
     }
 
     private suspend fun TestPhone.message(id: String) = db.messageDao().byIds(listOf(id)).single()
-    private fun TestPhone.content(id: String) = context.messageFile(id, 0).readText()
 
     /** As it goes through the camera. */
     private suspend fun code() = PairingCode.parse(PairingCode.ADDRESS + new.history.newCode()!!.digits + "123")!!
@@ -63,7 +59,7 @@ class HistoryTest {
         old.receive(QueueItem.NewMessage(outbound("delivered", MessageStatus.DELIVERED, attempt = 2)))
         old.receivePicture("picture", "x".repeat(200_000))
         // Its file never comes.
-        old.receive(QueueItem.NewMessage(inbound("gone", null, picture)))
+        old.receive(QueueItem.NewMessage(inbound("gone", null, files = 1)))
         old.receive(started("missed"))
         old.receive(ended("missed"))
         old.receive(started("answered"))
@@ -76,8 +72,9 @@ class HistoryTest {
         assertEquals("Flarephone messages", file.name)
         assertEquals(1f, steps.last())
         // The old phone has first fetched what waited for it alone.
-        assertEquals(Place.GONE, old.message("gone").attachments.single().place)
-        for (text in listOf("unread", "sunset", REMOTE, "xxxxxxxx")) assertFalse(text, file.readBytes().decodeToString().contains(text))
+        assertEquals(emptyList<Any>(), old.phone.fileDao().all())
+        assertNull(old.picture("gone"))
+        for (text in listOf("unread", "0.png", REMOTE, "xxxxxxxx")) assertFalse(text, file.readBytes().decodeToString().contains(text))
 
         steps.clear()
         assertEquals(Received.ALL, open(file, code) { steps += it })
@@ -85,7 +82,7 @@ class HistoryTest {
         val (messages, calls) = new.everything()
         assertEquals(old.everything(), messages to calls)
         assertEquals(5, messages.size)
-        assertEquals("x".repeat(200_000), new.content("picture"))
+        assertEquals("x".repeat(200_000), new.picture("picture"))
         assertEquals(ReadState.UNREAD, new.message("unread").read)
         assertEquals(listOf("missed"), calls.filter { it.missed }.map { it.callId })
         assertEquals(emptyList<Any>(), new.notifications.shown + new.notifications.missed + new.notifications.notices)
@@ -104,9 +101,9 @@ class HistoryTest {
         }
         old.receivePicture("lost here", "picture")
         old.receivePicture("still to come", "picture")
-        new.receive(QueueItem.NewMessage(inbound("lost here", null, picture)))
+        new.receive(QueueItem.NewMessage(inbound("lost here", null, files = 1)))
         assertTrue(new.sync.run())
-        assertEquals(Place.GONE, new.message("lost here").attachments.single().place)
+        assertNull(new.picture("lost here"))
         val code = code()
         val file = fileFor(code)
 
@@ -114,7 +111,7 @@ class HistoryTest {
         new.receive(QueueItem.NewStatus("text", 1, MessageStatus.DELIVERED))
         new.messages.markRead(THREAD)
         new.receive(ended("call", CallEndReason.DECLINED))
-        new.receive(QueueItem.NewMessage(inbound("still to come", null, picture)))
+        new.receive(QueueItem.NewMessage(inbound("still to come", null, files = 1)))
         new.messages.send(THREAD, "written here", emptyList())
         val before = new.db.messageDao().all().associateBy { it.id }
 
@@ -122,7 +119,7 @@ class HistoryTest {
         assertEquals(MessageStatus.DELIVERED, new.message("text").status)
         assertEquals(ReadState.READ_HERE, new.message("seen").read)
         assertEquals(CallEndReason.DECLINED, new.db.callDao().byId("call")!!.endReason)
-        assertEquals(Place.HERE to "picture", new.message("lost here").attachments.single().place to new.content("lost here"))
+        assertEquals("picture", new.picture("lost here"))
         // The sync fetches it.
         assertEquals(before["still to come"], new.message("still to come"))
         assertEquals(before.values.single { it.text == "written here" }, new.db.messageDao().all().single { it.text == "written here" })
@@ -139,7 +136,7 @@ class HistoryTest {
         new.receive(QueueItem.NewStatus("text", 1, MessageStatus.FAILED))
         new.receive(QueueItem.Read(listOf("question")))
         // Android may have ended the process since the code was made: nothing in memory counts.
-        fun restarted() = new.run { Sync(context, db, backend, identity, TokenRenewal(identity, backend), queue, upToDate = {}) }
+        fun restarted() = new.run { Sync(context, phone, vault, backend, identity, TokenRenewal(identity, backend), queue, upToDate = {}) }
         assertTrue(restarted().run())
         assertEquals(2, new.backend.entries.size)
 
@@ -196,10 +193,10 @@ class HistoryTest {
         old.backend.sendErrors += FakeBackend.networkError()
         val code = code()
         assertThrows(IOException::class.java) { runBlocking { fileFor(code) } }
-        assertEquals(1, old.db.messageDao().queued().size)
+        assertEquals(1, old.phone.outboxDao().all().size)
 
         val out = File.createTempFile("history", null)
-        out.outputStream().use { old.history.write(it, new.identity.publicKey, code) {} }
+        out.outputStream().use { old.context.writeHistory(old.db, "1", it, new.identity.contentKey!!, code) {} }
         assertEquals(Received.ALL, open(out, code))
         assertEquals(0, new.db.messageDao().count())
     }
@@ -218,7 +215,7 @@ class HistoryTest {
         refused(file, PairingCode(SealingKey.generate().publicKey))
         refused(File.createTempFile("other", null).apply { writeText("hello") }, code)
         refused(File.createTempFile("empty", null), code)
-        old.db.stateDao().save(old.state().copy(ownerId = "2"))
+        old.phone.stateDao().save(old.state().copy(ownerId = "2"))
         refused(fileFor(code), code)
         assertEquals(Received.ALL, open(file, code))
     }
@@ -244,7 +241,7 @@ class HistoryTest {
 
         assertEquals(Received.ALL, open(file, code))
         assertEquals(old.everything(), new.everything())
-        assertEquals("y".repeat(300_000), new.content("z"))
+        assertEquals("y".repeat(300_000), new.picture("z"))
     }
 
     @Test
@@ -256,9 +253,9 @@ class HistoryTest {
         new.backend.rotateDue = true
         new.receive(QueueItem.NewMessage(inbound("news")))
         assertTrue(new.sync.run())
-        assertFalse(code.isFor(new.identity.publicKey))
-        assertNotNull(new.identity.key(code.keyId))
-        assertEquals(new.identity.publicKey, new.backend.reads.last().publicKey)
+        assertFalse(code.isFor(new.identity.contentKey!!))
+        assertNotNull(new.db.contentKeyDao().byId(code.keyId))
+        assertEquals(new.identity.contentKey, new.backend.reads.last().contentKey)
         assertEquals(Received.ALL, open(file, code))
         assertEquals(2, new.db.messageDao().count())
         assertEquals(1_120 + 32 + 16, Sealing.seal(new.identity.publicKey, ByteArray(32), code.purpose).size)

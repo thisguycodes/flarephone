@@ -54,6 +54,11 @@ class ThreadViewModel(
     val messages: StateFlow<List<MessageRecord>?> = repository.messages(conversationId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    /** The files that are still to be fetched: the id of the message and their position. */
+    val missingFiles: StateFlow<Set<Pair<String, Int>>> = repository.missingFiles
+        .map { files -> files.map { it.messageId to it.position }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
     val conversation = Conversation.parse(conversationId)
 
     /** Name or formatted number of each participant. */

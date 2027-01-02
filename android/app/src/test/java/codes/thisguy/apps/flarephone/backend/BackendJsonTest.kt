@@ -1,5 +1,6 @@
 package codes.thisguy.apps.flarephone.backend
 
+import codes.thisguy.apps.flarephone.data.Attachment
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -9,7 +10,7 @@ class BackendJsonTest {
 
     @Test
     fun `nulls are omitted`() {
-        val media = BackendJson.encodeToJsonElement(MediaRef("image/png")).jsonObject
+        val media = BackendJson.encodeToJsonElement(Attachment("image/png", null)).jsonObject
         assertEquals(setOf("contentType"), media.keys)
     }
 

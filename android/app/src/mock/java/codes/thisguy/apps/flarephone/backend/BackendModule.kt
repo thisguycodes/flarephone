@@ -13,6 +13,6 @@ object BackendModule {
     @Suppress("UNUSED_PARAMETER")
     fun create(context: Context, client: OkHttpClient): BackendApi = FakeBackendApi(
         CoroutineScope(SupervisorJob() + Dispatchers.Default), { LoopbackRemotePeer(context) }, context.filesDir,
-        onSignIn = { SeedHistory.addTo(context, context.appContainer.db) },
+        onSignIn = { SeedHistory.addTo(context, context.appContainer.vault.db()) },
     )
 }

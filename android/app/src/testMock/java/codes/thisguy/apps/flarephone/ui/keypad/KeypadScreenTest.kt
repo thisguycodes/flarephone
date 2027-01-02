@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.test.core.app.ApplicationProvider
 import codes.thisguy.apps.flarephone.PhoneApplication
+import codes.thisguy.apps.flarephone.TestApplication
 import codes.thisguy.apps.flarephone.ui.theme.FlarephoneTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -22,7 +23,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = PhoneApplication::class)
+@Config(application = TestApplication::class)
 class KeypadScreenTest {
     private val compose = createAndroidComposeRule<ComponentActivity>()
 

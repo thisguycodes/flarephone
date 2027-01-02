@@ -32,7 +32,7 @@ it('puts a text into every queue, then its delivery and the reply', async () => 
   const message = messageOf(await phone.open(entry!))
   expect(message).toEqual({
     id, lineId: 'line-1', direction: 'outbound', from: '+12025550100', participants: ['+12025550122', '+12025550123'],
-    text: 'Hello ThisGuy', media: [], status: 'sent', attempt: 1, sentAt: expect.any(Number),
+    text: 'Hello ThisGuy', files: 0, status: 'sent', attempt: 1, sentAt: expect.any(Number),
   })
   expect(message.sentAt).toBeGreaterThanOrEqual(before)
 
@@ -40,7 +40,7 @@ it('puts a text into every queue, then its delivery and the reply', async () => 
   expect(items.slice(0, 2)).toEqual([{ type: 'message', message }, { type: 'status', messageId: id, attempt: 1, status: 'delivered' }])
   expect(messageOf(items[2]!)).toEqual({
     id: expect.not.stringMatching(id), lineId: 'line-1', direction: 'inbound', from: '+12025550122',
-    participants: ['+12025550122', '+12025550123'], text: 'You said: "Hello ThisGuy"', media: [], status: 'received', attempt: 1,
+    participants: ['+12025550122', '+12025550123'], text: 'You said: "Hello ThisGuy"', files: 0, status: 'received', attempt: 1,
     sentAt: expect.any(Number),
   })
   expect(wait.mock.calls).toEqual([[2_000], [3_000]])

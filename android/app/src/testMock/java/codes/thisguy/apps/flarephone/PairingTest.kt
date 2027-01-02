@@ -63,7 +63,7 @@ private const val QUESTION = "Send your messages to this phone?"
 /** The two sides on the screen. The mock plays the other phone each time. */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(application = PhoneApplication::class)
+@Config(application = TestApplication::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PairingTest {
     @get:Rule
@@ -214,7 +214,7 @@ class PairingTest {
 
     @Test
     fun `what another app puts into the intent is not taken for the saved state`() {
-        val file = File(app.noBackupFilesDir, "identity.json")
+        val file = File(app.noBackupFilesDir, "identity")
         assertTrue(file.isFile)
         for (extras in listOf(Bundle().apply { putString("file", file.path) }, Bundle().apply { putString("link", link.dataString) }, Bundle().apply { putInt("link", 1) })) {
             val intent = Intent(Intent.ACTION_MAIN).setClass(app, MainActivity::class.java).putExtras(extras)
@@ -230,7 +230,7 @@ class PairingTest {
 
     @Test
     fun `a code that is gone with its screen holds nothing back, one that Android brings back does`() {
-        fun expected() = runBlocking { container.db.stateDao().get()!!.historyExpected }
+        fun expected() = runBlocking { container.phone.stateDao().get()!!.historyExpected }
         runBlocking { container.history.newCode() }
         Robolectric.buildActivity(MainActivity::class.java).setup(Bundle()).close()
         // The task of a camera app; the code may be on the screen in the app's own.
@@ -252,7 +252,7 @@ class PairingTest {
             waitFor("That is not a Flarephone code.")
             close()
         }
-        val own = PairingCode.ADDRESS + PairingCode(container.identity.publicKey).digits
+        val own = PairingCode.ADDRESS + PairingCode(container.identity.contentKey!!).digits
         open(Intent(link).setData(Uri.parse(own))).run {
             waitFor("This is the code of this phone. Scan it with your other phone.")
             close()

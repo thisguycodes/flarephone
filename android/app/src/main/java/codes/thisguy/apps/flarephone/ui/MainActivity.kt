@@ -30,6 +30,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Android would store the picture for the recent apps outside of the app's encryption. Screenshots stay possible.
+        setRecentsScreenshotEnabled(false)
         // A recreated activity gets its original intent again; only route it the first time.
         // A destination that was not routed yet (the login was in front) is carried
         // over a configuration change or process death instead.
@@ -49,6 +51,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        appContainer.settle()
         SyncWorker.enqueue(this)
     }
 

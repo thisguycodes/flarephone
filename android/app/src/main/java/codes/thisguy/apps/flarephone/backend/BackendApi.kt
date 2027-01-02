@@ -1,5 +1,6 @@
 package codes.thisguy.apps.flarephone.backend
 
+import java.io.OutputStream
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -48,8 +49,8 @@ interface BackendApi {
     suspend fun readQueue(request: QueueRequest): QueuePage
     /** Deletes this device's entries up to a number, with their files. */
     suspend fun confirmQueue(request: ConfirmRequest): ConfirmReply
-    /** File [position] of the message in entry [number]. A 404 means that it will never come. */
-    suspend fun downloadFile(number: Long, position: Int): SealedFile
+    /** Writes file [position] of the message in entry [number] as it comes, encrypted. A 404 means that it will never come. */
+    suspend fun downloadFile(number: Long, position: Int, to: OutputStream)
 
     // Messaging
     /** Sends under [messageId], a new UUID. Only a higher [SendMessageRequest.attempt] sends it again. */

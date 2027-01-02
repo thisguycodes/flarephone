@@ -4,14 +4,12 @@ import android.database.SQLException
 import codes.thisguy.apps.flarephone.Notice
 import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.CallEndReason
-import codes.thisguy.apps.flarephone.backend.MediaRef
 import codes.thisguy.apps.flarephone.backend.Message
 import codes.thisguy.apps.flarephone.backend.MessageStatus
 import codes.thisguy.apps.flarephone.backend.QueueEntry
 import codes.thisguy.apps.flarephone.backend.QueueItem
 import codes.thisguy.apps.flarephone.backend.Sealing
 import codes.thisguy.apps.flarephone.backend.SealingKey
-import codes.thisguy.apps.flarephone.data.Attachment.Place
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -29,7 +27,7 @@ class QueueStoreTest {
     private val notifications = phone.notifications
 
     @After
-    fun tearDown() = phone.db.close()
+    fun tearDown() = phone.close()
 
     private fun put(message: Message) = backend.put(QueueItem.NewMessage(message))
 
@@ -38,12 +36,13 @@ class QueueStoreTest {
 
     @Test
     fun `a new inbound message is unread and announced, with the contact name`() = runBlocking {
-        put(inbound("m1", text = null, MediaRef("image/png", "a.png")))
+        put(inbound("m1", text = null, files = 1))
         storeAll()
 
         val stored = phone.thread().single()
         assertEquals(ReadState.UNREAD, stored.read)
-        assertEquals(listOf(Attachment("image/png", "a.png", Place.AT_SERVER, phone.last())), stored.attachments)
+        assertEquals("0.png", stored.attachments.single().fileName)
+        assertEquals(listOf(MissingFile("m1", 0, phone.last())), phone.phone.fileDao().all())
         assertEquals(listOf(RecordingNotifications.Shown(THREAD, REMOTE, "ThisGuy", "Photo", group = false)), notifications.shown)
     }
 
@@ -120,12 +119,15 @@ class QueueStoreTest {
 
     @Test
     fun `the message of another entry keeps the files and the read mark`() = runBlocking {
-        phone.queue.accept(put(inbound("m1", "look", MediaRef("image/png"))))
-        phone.db.messageDao().setPlace("m1", 0, Place.HERE, from = Place.AT_SERVER)
+        val first = put(inbound("m1", "look", files = 1))
+        backend.putFile(first, 0, "picture")
+        phone.queue.accept(first)
+        assertTrue(phone.sync.run())
         phone.messages.markRead(THREAD)
-        phone.queue.accept(put(inbound("m1", "look", MediaRef("image/png"))))
+        // Its files have other keys.
+        phone.queue.accept(put(inbound("m1", "look", files = 1)))
         val stored = phone.thread().single()
-        assertEquals(Place.HERE, stored.attachments.single().place)
+        assertEquals("picture", phone.picture("m1"))
         assertEquals(ReadState.READ_HERE, stored.read)
         assertEquals(1, notifications.shown.size)
     }
@@ -163,7 +165,7 @@ class QueueStoreTest {
         val before = phone.thread()
         val announced = notifications.shown.size to notifications.missed.size
 
-        phone.db.stateDao().save(phone.db.stateDao().get()!!.copy(last = 0))
+        phone.phone.stateDao().save(phone.state().copy(last = 0))
         storeAll()
         assertEquals(before, phone.thread())
         assertEquals(announced, notifications.shown.size to notifications.missed.size)
@@ -201,8 +203,7 @@ class QueueStoreTest {
     @Test
     fun `a missed call the phone did not see is announced once, others are not`() = runBlocking {
         val dao = phone.db.callDao()
-        dao.insertStart(started("rang").toStart("telecom-1"))
-        dao.end(CallEnd("rang", null, 130, CallEndReason.TIMEOUT), fromBackend = false)
+        phone.queue.add(listOf(started("rang"), ended("rang", CallEndReason.TIMEOUT)), quiet = true)
         val entries = listOf(
             started("c1"), ended("c1"), started("c1"), ended("c1"), ended("rang"),
             started("answered"), ended("answered", CallEndReason.REMOTE_HANGUP, answeredAt = 110),
@@ -217,9 +218,9 @@ class QueueStoreTest {
     @Test
     fun `the backend decides which lines there are`() = runBlocking {
         phone.queue.accept(backend.put(QueueItem.Lines(FakeBackend.LINES)))
-        phone.db.stateDao().selectLine("line2")
+        phone.phone.stateDao().selectLine("line2")
         phone.queue.accept(backend.put(QueueItem.Lines(FakeBackend.LINES.take(1))))
-        val state = phone.db.stateDao().get()!!
+        val state = phone.state()
         assertEquals(FakeBackend.LINES.take(1), state.lines)
         // The choice was not forgotten.
         assertEquals("line2", state.selectedLineId)
@@ -234,6 +235,22 @@ class QueueStoreTest {
         assertEquals(listOf("m1"), phone.thread().map { it.id })
         assertEquals(backend.entries.last().number, phone.last())
         assertEquals(listOf(Notice.UNREADABLE_ENTRY), notifications.notices)
+    }
+
+    @Test
+    fun `a message whose content cannot be opened is there without it, and reported`() = runBlocking {
+        backend.put(QueueItem.NewMessage(inbound("m1")), contentKey = SealingKey.generate().publicKey)
+        put(inbound("m2"))
+        storeAll()
+        assertEquals(listOf(null, "m2"), phone.thread().map { it.text })
+        assertEquals(listOf(Notice.UNREADABLE_ENTRY), notifications.notices)
+    }
+
+    @Test
+    fun `a message in one part, from before the backend knew the content key, is the same`() = runBlocking {
+        phone.queue.accept(backend.put(QueueItem.NewMessage(inbound("m1")), contentKey = null))
+        assertEquals(listOf("m1"), phone.thread().map { it.text })
+        assertEquals(listOf("m1"), notifications.shown.map { it.text })
     }
 
     @Test
@@ -253,7 +270,7 @@ class QueueStoreTest {
     @Test
     fun `an entry and its number are stored together or not at all`() = runBlocking {
         put(inbound("m1"))
-        val sql = phone.db.openHelper.writableDatabase
+        val sql = phone.phone.openHelper.writableDatabase
         sql.execSQL("CREATE TRIGGER broken BEFORE UPDATE ON state BEGIN SELECT RAISE(ABORT, 'broken'); END")
         try {
             storeAll()
@@ -269,7 +286,7 @@ class QueueStoreTest {
 
     @Test
     fun `without a sign-in nothing is stored`() = runBlocking {
-        phone.db.clearAllTables()
+        phone.phone.openHelper.writableDatabase.execSQL("DELETE FROM state")
         assertFalse(phone.queue.accept(put(inbound("m1"))))
         storeAll()
         assertTrue(phone.thread().isEmpty())

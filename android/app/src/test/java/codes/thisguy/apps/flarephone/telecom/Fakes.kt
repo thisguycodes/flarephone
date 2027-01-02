@@ -1,9 +1,6 @@
 package codes.thisguy.apps.flarephone.telecom
 
 import android.telecom.DisconnectCause
-import codes.thisguy.apps.flarephone.AppNotifications
-import codes.thisguy.apps.flarephone.MessageNotice
-import codes.thisguy.apps.flarephone.Notice
 import codes.thisguy.apps.flarephone.backend.BackendApi
 import codes.thisguy.apps.flarephone.backend.BackendException
 import codes.thisguy.apps.flarephone.backend.CallEndReason
@@ -17,6 +14,7 @@ import codes.thisguy.apps.flarephone.backend.LoginRequest
 import codes.thisguy.apps.flarephone.backend.LoginResponse
 import codes.thisguy.apps.flarephone.backend.MessageFile
 import codes.thisguy.apps.flarephone.backend.PlaceCallRequest
+import codes.thisguy.apps.flarephone.backend.QueueItem
 import codes.thisguy.apps.flarephone.backend.QueuePage
 import codes.thisguy.apps.flarephone.backend.QueueRequest
 import codes.thisguy.apps.flarephone.backend.ReadRequest
@@ -24,13 +22,12 @@ import codes.thisguy.apps.flarephone.backend.Receipt
 import codes.thisguy.apps.flarephone.backend.RenewRequest
 import codes.thisguy.apps.flarephone.backend.SdpAnswer
 import codes.thisguy.apps.flarephone.backend.SdpOffer
-import codes.thisguy.apps.flarephone.backend.SealedFile
 import codes.thisguy.apps.flarephone.backend.SendMessageRequest
-import codes.thisguy.apps.flarephone.data.CallDao
-import codes.thisguy.apps.flarephone.data.CallEnd
 import codes.thisguy.apps.flarephone.data.CallRecord
-import codes.thisguy.apps.flarephone.data.CallStart
+import codes.thisguy.apps.flarephone.data.Waiting
+import codes.thisguy.apps.flarephone.data.newsWhileLocked
 import codes.thisguy.apps.flarephone.media.MediaEngine
+import java.io.OutputStream
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -108,7 +105,7 @@ class FakeBackend : BackendApi {
     override suspend fun renewToken(request: RenewRequest) = error("unused")
     override suspend fun readQueue(request: QueueRequest): QueuePage = error("unused")
     override suspend fun confirmQueue(request: ConfirmRequest): ConfirmReply = error("unused")
-    override suspend fun downloadFile(number: Long, position: Int): SealedFile = error("unused")
+    override suspend fun downloadFile(number: Long, position: Int, to: OutputStream) = error("unused")
     override suspend fun markRead(request: ReadRequest): Receipt = error("unused")
 }
 
@@ -204,50 +201,33 @@ class FakeCallHost : CallHost {
     }
 }
 
-class FakeCallDao : CallDao {
-    private val starts = mutableMapOf<String, CallStart>()
-    private val ends = mutableMapOf<String, CallEnd>()
+/** What waits in the [codes.thisguy.apps.flarephone.data.QueueStore], and what it would announce. */
+class FakeCallLog {
+    private val rows = mutableListOf<Waiting>()
+    val missed = mutableListOf<String>()
+
+    @Suppress("RedundantSuspendModifier")
+    suspend fun add(items: List<QueueItem>, quiet: Boolean) = store(items, number = null, quiet)
+
+    /** The queue tells of it. */
+    fun tell(item: QueueItem) = store(listOf(item), number = 1, quiet = false)
+
+    private fun store(items: List<QueueItem>, number: Long?, quiet: Boolean) {
+        items.forEach { rows += Waiting(it, number, time = 0, announced = quiet, id = rows.size + 1L) }
+        missed += newsWhileLocked(rows).missed.map { it.callId }
+        rows.replaceAll { it.copy(announced = true) }
+    }
 
     /** All that have begun, and those that are over. */
-    val started get() = starts.values.map { start ->
-        val end = ends[start.callId]
+    val started get() = rows.mapNotNull { it.item as? QueueItem.CallStarted }.distinctBy { it.callId }.map { start ->
+        val ends = rows.filter { it.callId == start.callId && it.item is QueueItem.CallEnded }
+        val end = (ends.lastOrNull { it.number != null } ?: ends.firstOrNull())?.item as QueueItem.CallEnded?
+        val telecomId = ends.firstNotNullOfOrNull { (it.item as QueueItem.CallEnded).telecomId }
         with(start) {
             CallRecord(callId, telecomId, lineId, direction, remoteNumber, startedAt, end?.answeredAt, end?.endedAt, end?.endReason)
         }
     }
-    val records get() = started.filter { it.callId in ends }
-
-    override fun observeAll(): Flow<List<CallRecord>> = error("unused")
-    override suspend fun all(): List<CallRecord> = error("unused")
-    override suspend fun byTelecomId(telecomId: String): CallStart? = error("unused")
-    override suspend fun byId(callId: String) = started.find { it.callId == callId }
-    override suspend fun hasEnded(callId: String) = callId in ends
-    override suspend fun upsertStart(start: CallStart) {
-        starts[start.callId] = start
-    }
-    override suspend fun insertStart(start: CallStart) {
-        starts.putIfAbsent(start.callId, start)
-    }
-    override suspend fun setTelecomId(callId: String, telecomId: String) {
-        starts.computeIfPresent(callId) { _, start -> start.copy(telecomId = telecomId) }
-    }
-    override suspend fun insertEnd(end: CallEnd): Long = if (ends.putIfAbsent(end.callId, end) == null) 1 else -1
-    override suspend fun updateEnd(end: CallEnd) {
-        ends[end.callId] = end
-    }
-}
-
-class FakeNotifications : AppNotifications {
-    val missed = mutableListOf<String>()
-    override var openConversationId: String? = null
-    override fun ensureChannels() = Unit
-    override fun showMissedCall(call: CallRecord, name: String?) {
-        missed += call.callId
-    }
-    override fun showMessages(conversationId: String, messages: List<MessageNotice>, group: Boolean) = Unit
-    override fun cancelMessage(conversationId: String) = Unit
-    override fun showNotice(notice: Notice, time: Long) = Unit
-    override fun cancelNotice(notice: Notice) = Unit
+    val records get() = started.filter { it.endReason != null }
 }
 
 fun ended(reason: CallEndReason) = CallEvent.State(CallState.ENDED, reason)

@@ -219,7 +219,8 @@ The mapping is **[inferred]**; the reasons are **[CF-doc]**
 ### 3.4 Messages and the queue
 
 Nothing the app stores is kept readable at the backend. Each change is sealed for every device of the user
-and waits in that device's queue until the device has stored it.
+and waits in that device's queue until the device has stored it. A message is sealed in two parts, so that a locked phone can
+tell who has written, but not show the text.
 
 ```mermaid
 sequenceDiagram
@@ -233,9 +234,9 @@ sequenceDiagram
     Note over BE: verify, seal once per device, store sealed, number it
     BE-->>Prov: 200
     BE->>FCM: entry push with the same sealed entry
-    FCM->>App: {number, previous, entry}
+    FCM->>App: {number, previous, entry, content}
     alt previous is the last number the app has
-        Note over App: open, store, announce
+        Note over App: open the entry, store, announce. The content waits until the phone is unlocked
     else something is missing
         App->>BE: POST /queue {after}
         BE-->>App: entries
@@ -246,7 +247,7 @@ sequenceDiagram
 ```
 
 - **Inbound**: verify the signature of the webhook, seal, store, answer it, push. A message with files is
-  sealed at once. Its entry gets its number when all files are fetched and sealed, or after one hour without
+  sealed at once. Its entry gets its number when all files are fetched and encrypted, or after one hour without
   the missing ones. Until then the backend keeps the address of each file only encrypted.
 - **Outbound**: `PUT /messages/{messageId}` seals the message for every device and hands it to the provider
   within the request. The sending device gets its entry in the reply, the others by push. Each status report
@@ -272,12 +273,12 @@ sequenceDiagram
 
 | What | Readable for the backend | Until |
 |---|---|---|
-| Entry with its files | no; only its number, `keyId`, date, `type`, and the id of a message | the device confirms it, 30 days after its arrival at most |
+| Entry with its files | no; only its number, key ids, date, `type`, and the id of a message | the device confirms it, 30 days after its arrival at most |
 | Id, attempt and status of a sent message | yes | 30 days |
 | File of an outgoing message, for the provider | no; the one-time key is only in the address given to the provider | the final status, 2 hours at most |
 | Call: id, line, state, times, the device that has it, ids at the SFU, SHA-256 of the app's media answer. No number | yes | 1 hour after its end, for a late `callEvents` |
 | SDP that Cloudflare made for a call | yes | the call ends |
-| Device: id, hashes of its tokens, public key, push address, last number | yes | it signs out, 30 days after its last contact at most |
+| Device: id, hashes of its tokens, public keys, push address, last number | yes | it signs out, 30 days after its last contact at most |
 | User and lines | yes | the user is removed |
 
 - Cloudflare can take the database of a person back to any point of the
@@ -391,7 +392,8 @@ Consequences for the contract:
   Google Play would sign phones out in their sleep. The backend does not ask for it yet: until then the list of
   allowed users is the gate.
 - **Sealing**: the backend holds only public keys, so its store cannot be read with what is in it. Every
-  device has its own key pair and makes a new one after 7 days. A Worker can seal with npm `hpke` 1.1.10 and the
+  device has its own two key pairs and makes new ones after 7 days. Two seals for each message and device are pure
+  CPU time: watch it once people have many devices. A Worker can seal with npm `hpke` 1.1.10 and the
   compatibility flag `webcrypto_modern_algorithms`; `sealing-vector.json` was made that way in the
   local Workers runtime. Not tested in a deployed Worker.
 - **Phone numbers** are in request bodies and in sealed entries, which are also pushed, because the app must

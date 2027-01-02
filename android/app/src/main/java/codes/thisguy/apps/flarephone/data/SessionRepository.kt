@@ -8,7 +8,6 @@ import codes.thisguy.apps.flarephone.backend.Identity
 import codes.thisguy.apps.flarephone.backend.Line
 import codes.thisguy.apps.flarephone.backend.LoginRequest
 import codes.thisguy.apps.flarephone.backend.LoginResponse
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
@@ -63,7 +62,8 @@ interface SessionRepository {
 }
 
 class DefaultSessionRepository(
-    private val db: AppDatabase,
+    private val phone: PhoneDatabase,
+    private val vault: Vault,
     private val backend: BackendApi,
     private val identity: Identity,
     private val scope: CoroutineScope,
@@ -75,7 +75,7 @@ class DefaultSessionRepository(
     private val eraseAppData: suspend () -> Unit,
 ) : SessionRepository {
 
-    private val stored = combine(db.stateDao().observe(), identity.token) { state, token ->
+    private val stored = combine(phone.stateDao().observe(), identity.token) { state, token ->
         if (state == null) {
             SessionState.LoggedOut
         } else {
@@ -86,30 +86,24 @@ class DefaultSessionRepository(
     }
 
     // Before anything else happens: a push may have started the app.
-    private val _state = MutableStateFlow(
-        runBlocking {
-            db.settle(identity.deviceId)
-            stored.first()
-        },
-    )
+    private val _state = MutableStateFlow(runBlocking { stored.first() })
     override val state: StateFlow<SessionState> = _state.asStateFlow()
     private val updates = scope.launch { stored.collect { _state.value = it } }
 
     override suspend fun login(idToken: String): Boolean {
         val user = IdTokenClaims.of(idToken)
         val name = user.name ?: user.email
-        val owner = db.stateDao().get()
+        val owner = phone.stateDao().get()
         if (owner != null && owner.ownerId != user.sub) throw OtherAccountException(owner.email)
         identity.claim(user.sub)
-        val reply = loginReply(LoginRequest(idToken, identity.deviceId, identity.publicKey))
-        // Texts that are still to be sent go out now. If Android has copied them from another phone, that one may have sent
-        // them, too. The backend knows them by their ids, but not for longer than this.
-        db.messageDao().giveUpQueued(before = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(30))
+        // It makes the content key.
+        vault.db()
+        val reply = loginReply(LoginRequest(idToken, identity.deviceId, identity.publicKey, identity.contentKey))
         identity.signedIn(reply.token)
         if (owner == null) {
-            db.stateDao().save(AppState(user.sub, user.email, name, deviceId = identity.deviceId))
+            phone.stateDao().save(AppState(user.sub, user.email, name, deviceId = identity.deviceId))
         } else {
-            db.stateDao().rename(user.email, name)
+            phone.stateDao().rename(user.email, name)
         }
         state.first { it is SessionState.LoggedIn && !it.signInAgain }
         return owner == null && reply.otherDevices
@@ -151,11 +145,11 @@ class DefaultSessionRepository(
     }
 
     override fun selectLine(lineId: String) {
-        scope.launch { db.stateDao().selectLine(lineId) }
+        scope.launch { phone.stateDao().selectLine(lineId) }
     }
 
     override fun setAlwaysFlarephone(always: Boolean) {
-        scope.launch { db.stateDao().setAlwaysFlarephone(always) }
+        scope.launch { phone.stateDao().setAlwaysFlarephone(always) }
     }
 
     private companion object {

@@ -40,7 +40,7 @@ fun RecentsScreen(
     onCall: (number: String) -> Unit,
     onMessage: (number: String) -> Unit,
 ) {
-    val viewModel = appViewModel { RecentsViewModel(it.calls, it.callManager.call, it.contactNames) }
+    val viewModel = appViewModel { RecentsViewModel(it.vault.observe { db -> db.callDao().observeAll() }, it.callManager.call, it.contactNames) }
     val calls by viewModel.calls.collectAsStateWithLifecycle()
 
     Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.tab_recents)) }) }) { padding ->

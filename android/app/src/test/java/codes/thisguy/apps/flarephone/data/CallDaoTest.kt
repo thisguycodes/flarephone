@@ -45,13 +45,13 @@ class CallDaoTest {
     fun `start and end make one call, in either order, and an end alone none`() = runBlocking {
         calls.insertStart(start)
         assertEquals(listOf(record.copy(endedAt = null, endReason = null)), calls.all())
-        assertFalse(calls.hasEnded("c1"))
+        assertFalse(calls.ends().any { it.callId == "c1" })
         calls.insertEnd(end)
         assertEquals(listOf(record), calls.all())
 
         calls.insertEnd(end.copy(callId = "c2"))
         assertEquals(listOf(record), calls.all())
-        assertTrue(calls.hasEnded("c2"))
+        assertTrue(calls.ends().any { it.callId == "c2" })
         calls.insertStart(start.copy(callId = "c2", startedAt = 110))
         assertEquals(listOf(record, record.copy(callId = "c2", startedAt = 110)), calls.all())
         assertEquals(calls.all().reversed(), calls.observeAll().first())

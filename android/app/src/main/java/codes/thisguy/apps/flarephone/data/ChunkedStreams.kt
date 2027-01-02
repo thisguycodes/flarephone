@@ -1,11 +1,14 @@
 package codes.thisguy.apps.flarephone.data
 
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.PushbackInputStream
 import java.nio.ByteBuffer
 import java.security.GeneralSecurityException
+import java.security.SecureRandom
+import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -30,6 +33,24 @@ private class Chunks(private val mode: Int, key: ByteArray) {
         return cipher.doFinal(content, 0, size)
     }
 }
+
+/** Encrypts it into [file], and returns the new key, base64. The file is then safely on the disk. */
+fun InputStream.encryptTo(file: File): String {
+    val key = ByteArray(32).also(SecureRandom()::nextBytes)
+    file.outputStream().use { out ->
+        val encrypted = EncryptingStream(out, key)
+        copyTo(encrypted)
+        encrypted.finish()
+        out.fd.sync()
+    }
+    return Base64.getEncoder().encodeToString(key)
+}
+
+/** The content of a file that [encryptTo] has made. Reading throws [IOException] if it is damaged. */
+fun File.decrypt(key: String): InputStream = DecryptingStream(inputStream(), Base64.getDecoder().decode(key))
+
+/** How long the content of a file with [length] bytes is. */
+fun decryptedLength(length: Long): Long = length - TAG * Math.ceilDiv(length, (CHUNK + TAG).toLong())
 
 class EncryptingStream(private val out: OutputStream, key: ByteArray) : OutputStream() {
     private val chunks = Chunks(Cipher.ENCRYPT_MODE, key)
@@ -65,6 +86,8 @@ class DecryptingStream(source: InputStream, key: ByteArray) : InputStream() {
     private var chunk = ByteArray(0)
     private var position = 0
     private var last = false
+
+    override fun close() = source.close()
 
     override fun read(): Int {
         val byte = ByteArray(1)

@@ -6,17 +6,23 @@
 
 Only the screens named in main() are taken; the Settings tab with its developer tools is none of
 them. The run goes on with a real call and with the messages for and from another phone, so it also shows that
-the shrunk build works. Last, calls from the phone's own Phone app, and the app in a work profile.
+the shrunk build works. Then calls from the phone's own Phone app, a locked phone, and the app in a work profile. Android's
+Keystore and SQLCipher are not in the unit tests: that they work, and that nothing readable is on the disk, shows only here.
 """
+import json
 import pathlib
 import re
+import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 
 PACKAGE, OUT = sys.argv[1], pathlib.Path(sys.argv[2])
 NAME, NUMBER, NUMBER_SHOWN = "ThisGuy", "+12025550123", "+1 202-555-0123"
 PERMISSIONS = ("RECORD_AUDIO", "POST_NOTIFICATIONS", "CALL_PHONE", "READ_CONTACTS")
+PIN = "1234"
+SCHEMA = pathlib.Path(__file__).parent.parent / "app/schemas/codes.thisguy.apps.flarephone.data.AppDatabase/6.json"
 
 
 def adb(*command, **options):
@@ -80,15 +86,19 @@ def prepare():
     for command in ("enter", "clock -e hhmm 0900", "battery -e level 100 -e plugged false",
                     "network -e wifi show -e level 4 -e fully true", "notifications -e visible false"):
         shell(f"am broadcast -a com.android.systemui.demo -e command {command}")
-    for permission in PERMISSIONS:
-        shell(f"pm grant {PACKAGE} android.permission.{permission}")
-    shell(f"appops set {PACKAGE} USE_FULL_SCREEN_INTENT allow")
+    allow()
     contacts = "content insert --uri content://com.android.contacts"
     shell(f"{contacts}/raw_contacts --bind account_type:n: --bind account_name:n:")
     row = re.search(r"_id=(\d+)", shell("content query --uri content://com.android.contacts/raw_contacts --projection _id"))[1]
     data = f"{contacts}/data --bind raw_contact_id:i:{row} --bind mimetype:s:vnd.android.cursor.item"
     shell(f"{data}/name --bind data1:s:{NAME}")
     shell(f"{data}/phone_v2 --bind data1:s:{NUMBER} --bind data2:i:2")
+
+
+def allow(user=0):
+    for permission in PERMISSIONS:
+        shell(f"pm grant --user {user} {PACKAGE} android.permission.{permission}")
+    shell(f"appops set --user {user} {PACKAGE} USE_FULL_SCREEN_INTENT allow")
 
 
 def launch():
@@ -120,11 +130,10 @@ def main():
     wait_for(NAME)
     photograph("3")
 
-    # From the lock screen, where the call opens by itself. The allowance is what a real push brings.
+    # From the lock screen, where the call opens by itself.
     shell("input keyevent KEYCODE_SLEEP")
     time.sleep(2)
-    shell(f"cmd deviceidle tempwhitelist -d 10000 {PACKAGE}")
-    shell(f"am broadcast -n {PACKAGE}/codes.thisguy.apps.flarephone.backend.IncomingCallReceiver --es number {NUMBER}")
+    incoming()
     wait_for("Answer")
     photograph("4")
     shell("cmd uimode night yes")
@@ -137,7 +146,9 @@ def main():
 
     with_another_phone()
     from_phone_app()
+    locked()
     in_work_profile()
+    data_of_an_earlier_version()
 
 
 def with_another_phone():
@@ -154,11 +165,8 @@ def with_another_phone():
     tap("Settings")
     tap("Send messages to another phone")
     tap("Send")
-    end = time.monotonic() + 40
-    while not re.search(r"topResumedActivity=.*ChooserActivity", shell("dumpsys activity activities")):
-        if time.monotonic() > end:
-            fail("Android's share window did not open")
-        time.sleep(0.5)
+    # Android's share window; this emulator has nothing to share with. Before it says so, it ignores the back key.
+    wait_for(r"No apps can perform this action\.")
     shell("input keyevent KEYCODE_BACK")
     tap("Done")
 
@@ -176,12 +184,17 @@ def in_work_profile():
     user = re.search(r"id (\d+)", shell("pm create-user --profileOf 0 --managed Work"))[1]
     shell(f"am start-user -w {user}")
     shell(f"pm install-existing --user {user} {PACKAGE}")
-    for permission in PERMISSIONS:
-        shell(f"pm grant --user {user} {PACKAGE} android.permission.{permission}")
-    shell(f"appops set --user {user} {PACKAGE} USE_FULL_SCREEN_INTENT allow")
+    allow(user)
 
     shell(f"am start --user {user} -n {PACKAGE}/codes.thisguy.apps.flarephone.ui.MainActivity")
     tap("Sign in with Google")
+    # Android's Keystore does not know this profile before the phone has been locked and unlocked.
+    wait_for("Android has not released the key .*")
+    shell(f"locksettings set-pin {PIN}")
+    lock()
+    unlock()
+    wait_for("Keypad")
+    shell(f"locksettings clear --old {PIN}")
     tap("Recents")
     wait_for(re.escape(NUMBER_SHOWN))  # Contacts of the personal profile are not visible here.
     tap("Settings")
@@ -191,11 +204,152 @@ def in_work_profile():
 
     shell("input keyevent KEYCODE_SLEEP")
     time.sleep(2)
-    shell(f"cmd deviceidle tempwhitelist -u {user} -d 10000 {PACKAGE}")
-    shell(f"am broadcast --user {user} -n {PACKAGE}/codes.thisguy.apps.flarephone.backend.IncomingCallReceiver --es number {NUMBER}")
+    incoming(user)
     tap("Answer")
     wait_for(r"00:\d\d")
     tap("Hang up")
+
+    # With a lock of its own.
+    shell(f"locksettings set-pin --user {user} {PIN}")
+    lock(user)
+    incoming(user, text="Marzipan")
+    announced_without("Marzipan", user)
+    shell("input keyevent KEYCODE_WAKEUP")
+    shell("wm dismiss-keyguard")
+    shell(f"am start --user {user} -n {PACKAGE}/codes.thisguy.apps.flarephone.ui.MainActivity")
+    time.sleep(3)
+    enter_pin()
+    tap("Messages")
+    wait_for("Marzipan")
+
+
+def incoming(user=0, text=None):
+    """A call, or a text. The allowance is what a real push brings."""
+    shell(f"cmd deviceidle tempwhitelist -u {user} -d 10000 {PACKAGE}")
+    shell(f"am broadcast --user {user} -n {PACKAGE}/codes.thisguy.apps.flarephone.backend.IncomingCallReceiver --es number {NUMBER}"
+          + (f" --es text {text}" if text else ""))
+
+
+def until(done, reason, seconds=40):
+    end = time.monotonic() + seconds
+    while not done():
+        if time.monotonic() > end:
+            fail(reason)
+        time.sleep(0.5)
+
+
+def lock(user=0):
+    shell("input keyevent KEYCODE_SLEEP")
+    until(lambda: re.search(rf"\(id={user},.*deviceLocked=1", shell("dumpsys trust")), f"User {user} did not get locked", seconds=90)
+
+
+def enter_pin():
+    shell(f"input text {PIN}")
+    shell("input keyevent KEYCODE_ENTER")
+
+
+def unlock():
+    shell("input keyevent KEYCODE_WAKEUP")
+    shell("wm dismiss-keyguard")
+    time.sleep(2)
+    enter_pin()
+
+
+def files_with(text, user=0):
+    return shell(f"su 0 grep -rlF '{text}' /data/user/{user}/{PACKAGE} || true").strip()
+
+
+def announced_without(text, user=0):
+    """The notification of a text that came while the phone was locked, and what is stored of it."""
+    def records():
+        every = shell("dumpsys notification --noredact").split("NotificationRecord(")
+        return [record for record in every if f"pkg={PACKAGE} user=UserHandle{{{user}}}" in record]
+
+    until(lambda: any("New message" in record for record in records()), "The text was not announced")
+    if text in "".join(records()):
+        fail("The notification shows the text")
+    if files := files_with(text, user):
+        fail(f"The text can be read in {files}")
+    for name in ("messages.db", "phone.db"):
+        if "SQLite" in shell(f"su 0 head -c 15 /data/user/{user}/{PACKAGE}/databases/{name} | tr -cd '[:print:]'"):
+            fail(f"{name} is not encrypted")
+
+
+def locked():
+    """A phone with a PIN, and the app without a process when the text comes."""
+    shell(f"locksettings set-pin {PIN}")
+    shell("input keyevent KEYCODE_HOME")
+    lock()
+    shell(f"am kill {PACKAGE}")
+    incoming(text="Marzipan")
+    announced_without("Marzipan")
+
+    incoming()
+    tap("Answer")
+    wait_for(r"00:\d\d")
+    tap("Hang up")
+    time.sleep(3)
+
+    unlock()
+    time.sleep(2)
+    shell("cmd statusbar expand-notifications")
+    # Android may have given the app the time to fill it in.
+    tap("New message|Marzipan")
+    wait_for("Text message")
+    wait_for("Marzipan")
+    if files := files_with("Marzipan"):
+        fail(f"The text can be read in {files}")
+
+    # The key must outlive the screen lock: there is no backup.
+    shell(f"locksettings clear --old {PIN}")
+    shell(f"am force-stop {PACKAGE}")
+    launch()
+    tap("Messages")
+    wait_for("Marzipan")
+
+
+def data_of_an_earlier_version():
+    """An update from a version that did not encrypt. Last, because it clears the app first."""
+    shell(f"pm clear {PACKAGE}")
+    allow()
+    with tempfile.TemporaryDirectory() as folder:
+        file = pathlib.Path(folder) / "flarephone.db"
+        write_earlier_database(file)
+        adb("push", str(file), "/data/local/tmp/flarephone.db")
+    data = f"/data/user/0/{PACKAGE}"
+    shell(f"su 0 mkdir -p {data}/databases {data}/files/messages")
+    shell(f"su 0 cp /data/local/tmp/flarephone.db {data}/databases/")
+    shell(f"su 0 cp /system/etc/hosts {data}/files/messages/m1.0")
+    shell(f"su 0 chown -R $(su 0 stat -c %u:%g {data}) {data}/databases {data}/files")
+    shell(f"su 0 restorecon -R {data}")
+
+    launch()
+    tap("Messages")
+    wait_for("Nougat")
+    left = shell(f"su 0 find {data}/databases {data}/files")
+    if "flarephone.db" in left or "files/messages" in left or "files/media/m1.0" not in left or files_with("Nougat"):
+        fail(f"The old data was not taken over as it should: {left}")
+    # The next to be installed is the real app, which deletes the data of a mock that is signed in.
+    tap(r"Sign in again to call and to receive texts\.")
+    tap("Sign in with Google")
+    wait_for("Keypad")
+
+
+def write_earlier_database(file):
+    schema = json.loads(SCHEMA.read_text())["database"]
+    db = sqlite3.connect(file)
+    for table in schema["entities"]:
+        for item in (table, *table.get("indices", [])):
+            db.execute(item["createSql"].replace("${TABLE_NAME}", table["tableName"]))
+    for statement in schema["setupQueries"]:
+        db.execute(statement)
+    db.execute("INSERT INTO state (ownerId, email, name, lines, last, confirmed, id) VALUES ('1', 'thisguy@example.com', 'ThisGuy', '[]', 0, 0, 0)")
+    files = json.dumps([{"contentType": "image/png", "fileName": "a.png", "place": "HERE"}])
+    db.execute("INSERT INTO messages (id, conversationId, direction, sender, text, attachments, status, sentAt, attempt, read) "
+               "VALUES ('m1', ?, 'INBOUND', ?, 'Nougat', ?, 'RECEIVED', 1, 1, 'READ')", (f"line-1:{NUMBER}", NUMBER, files))
+    db.execute("PRAGMA user_version = 6")
+    db.commit()
+    db.close()
 
 
 def from_phone_app():
@@ -208,11 +362,7 @@ def from_phone_app():
     dial()
     tap("SIM")
     # Android asks about this call again, and now it must go through.
-    end = time.monotonic() + 20
-    while "mCallState=2" not in shell("dumpsys telephony.registry"):
-        if time.monotonic() > end:
-            fail("The call with the SIM did not start")
-        time.sleep(0.5)
+    until(lambda: "mCallState=2" in shell("dumpsys telephony.registry"), "The call with the SIM did not start")
     shell("input keyevent KEYCODE_ENDCALL")
     time.sleep(3)
 

@@ -1,10 +1,10 @@
 package codes.thisguy.apps.flarephone.backend
 
+import codes.thisguy.apps.flarephone.data.Attachment
 import java.io.File
 import java.security.GeneralSecurityException
 import java.util.Base64
 import kotlinx.serialization.Serializable
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -18,7 +18,7 @@ class SealingTest {
 
     @Serializable
     class Vector(
-        val privateKey: String, val publicKey: String, val keyId: String, val entry: Sealed, val file: Sealed,
+        val privateKey: String, val publicKey: String, val keyId: String, val entry: Sealed, val content: Sealed,
     )
 
     // Made by the backend's library, so it proves that both sides use the same format.
@@ -28,36 +28,40 @@ class SealingTest {
 
     private fun bytes(base64: String): ByteArray = Base64.getDecoder().decode(base64)
 
-    private fun assertRefused(sealed: ByteArray, purpose: String, context: String = "", key: SealingKey = this.key) {
-        assertThrows(GeneralSecurityException::class.java) { key.open(sealed, purpose, context) }
+    private fun assertRefused(sealed: ByteArray, purpose: String, key: SealingKey = this.key, aad: String = "") {
+        assertThrows(GeneralSecurityException::class.java) { key.open(sealed, purpose, aad) }
     }
 
     @Test
     fun `the shared vector opens`() {
         assertEquals(vector.keyId, key.id)
+        assertEquals("" to messageId, vector.entry.aad to vector.content.aad)
 
         val entry = key.open(bytes(vector.entry.sealed), Sealing.ENTRY).decodeToString()
         assertEquals(
             QueueItem.NewMessage(
                 Message(
                     id = messageId, lineId = "line-1", direction = MessageDirection.INBOUND, from = "+12025550123",
-                    participants = listOf("+12025550123"), text = "Hello ThisGuy, árvíztűrő 👋",
-                    media = listOf(MediaRef(contentType = "image/png", fileName = "sunset.png")),
+                    participants = listOf("+12025550123"), files = 1,
                     status = MessageStatus.RECEIVED, sentAt = 1798700000000, attempt = 1,
                 ),
             ),
             BackendJson.decodeFromString<QueueItem>(entry),
         )
-        val file = key.open(bytes(vector.file.sealed), Sealing.FILE, Sealing.fileContext(messageId, 0))
-        assertArrayEquals(bytes(vector.file.plaintext), file)
+        val fileKey = Base64.getEncoder().encodeToString(ByteArray(32) { it.toByte() })
+        assertEquals(
+            MessageContent("Hello ThisGuy, árvíztűrő 👋", listOf(Attachment("image/png", "sunset.png", fileKey))),
+            key.open<MessageContent>(vector.content.sealed, Sealing.CONTENT, vector.content.aad),
+        )
     }
 
     @Test
-    fun `another key, purpose or place and damaged bytes are refused`() {
+    fun `another key, purpose or message and damaged bytes are refused`() {
         val entry = bytes(vector.entry.sealed)
         assertRefused(entry, Sealing.ENTRY, key = SealingKey.generate())
-        assertRefused(entry, Sealing.FILE)
-        assertRefused(bytes(vector.file.sealed), Sealing.FILE, Sealing.fileContext(messageId, 1))
+        assertRefused(entry, Sealing.CONTENT)
+        assertRefused(bytes(vector.content.sealed), Sealing.ENTRY, aad = messageId)
+        assertRefused(bytes(vector.content.sealed), Sealing.CONTENT, aad = "another message")
         for (position in listOf(0, 1_100, 1_120, entry.lastIndex)) {
             val changed = entry.clone().also { it[position] = (it[position] + 1).toByte() }
             assertRefused(changed, Sealing.ENTRY)

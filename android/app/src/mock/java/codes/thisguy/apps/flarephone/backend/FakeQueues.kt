@@ -1,6 +1,9 @@
 package codes.thisguy.apps.flarephone.backend
 
 import android.util.AtomicFile
+import codes.thisguy.apps.flarephone.data.Attachment
+import codes.thisguy.apps.flarephone.data.EncryptingStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.SecureRandom
 import java.util.Base64
@@ -22,7 +25,7 @@ class FakeQueues(
 ) {
     @Serializable
     private class Device(
-        val id: String, var publicKey: String, var keySince: Long, var token: String, var tokenSince: Long, var last: Long = 0,
+        val id: String, var publicKey: String, var contentKey: String? = null, var keySince: Long, var token: String, var tokenSince: Long, var last: Long = 0,
     ) {
         @Transient val entries = ArrayList<Waiting>()
     }
@@ -38,12 +41,12 @@ class FakeQueues(
     private val devices = listOfNotNull(current).associateByTo(LinkedHashMap()) { it.id }
 
     @Synchronized
-    fun signIn(deviceId: String, publicKey: String): String {
+    fun signIn(deviceId: String, publicKey: String, contentKey: String?): String {
         val token = newToken()
-        val device = devices.getOrPut(deviceId) { Device(deviceId, publicKey, now(), token, now()).also { add(it, QueueItem.Lines(lines)) } }
+        val device = devices.getOrPut(deviceId) { Device(deviceId, publicKey, contentKey, now(), token, now()).also { add(it, QueueItem.Lines(lines)) } }
         device.token = token
         device.tokenSince = now()
-        useKey(device, publicKey)
+        useKeys(device, publicKey, contentKey)
         current = device
         save()
         return token
@@ -69,7 +72,7 @@ class FakeQueues(
     @Synchronized
     fun read(request: QueueRequest): QueuePage {
         val device = signedIn()
-        useKey(device, request.publicKey)
+        useKeys(device, request.publicKey, request.contentKey)
         // The app learns its numbers only from the queue.
         if (request.after == 0L && device.entries.none { it.item is QueueItem.Lines }) add(device, QueueItem.Lines(lines))
         save()
@@ -80,28 +83,28 @@ class FakeQueues(
     @Synchronized
     fun confirm(request: ConfirmRequest): ConfirmReply {
         val device = signedIn()
-        useKey(device, request.publicKey)
+        useKeys(device, request.publicKey, request.contentKey)
         device.entries.removeAll { it.entry.number <= request.number }
         save()
         return ConfirmReply(rotate = now() - device.keySince > ROTATE_AFTER_MS)
     }
 
     @Synchronized
-    fun file(number: Long, position: Int): SealedFile {
+    fun file(number: Long, position: Int): ByteArray {
         val waiting = signedIn().entries.firstOrNull { it.entry.number == number }
-        val bytes = waiting?.files?.getOrNull(position) ?: throw BackendException(404, "not_found", "no such file")
-        return SealedFile(waiting.entry.keyId, bytes)
+        return waiting?.files?.getOrNull(position) ?: throw BackendException(404, "not_found", "no such file")
     }
 
     /**
      * Puts [item] into the queue of every device. The signed-in one is told by push, or by the
-     * [Receipt] if this answers its own request. Not [pushed] is what another entry follows at once.
+     * [Receipt] if this answers its own request. Not [pushed] is what another entry follows at once. The [text] and the [files]
+     * of a message come apart from it.
      */
     @Synchronized
-    fun put(item: QueueItem, files: List<ByteArray> = emptyList(), asReply: Boolean = false, pushed: Boolean = true): Receipt {
+    fun put(item: QueueItem, text: String? = null, files: List<Pair<MessageFile, ByteArray>> = emptyList(), asReply: Boolean = false, pushed: Boolean = true): Receipt {
         var receipt = Receipt()
         for (device in devices.values) {
-            val entry = add(device, item, files)
+            val entry = add(device, item, text, files)
             if (device !== current) continue
             if (asReply) receipt = Receipt(entry) else if (pushed) push(entryPush(device.id, entry))
         }
@@ -118,26 +121,36 @@ class FakeQueues(
 
     private fun numberOf(token: String): Int? = TOKEN.matchEntire(token)?.groupValues?.get(1)?.toIntOrNull()
 
-    private fun useKey(device: Device, publicKey: String) {
+    private fun useKeys(device: Device, publicKey: String, contentKey: String?) {
+        device.contentKey = contentKey ?: device.contentKey
         if (device.publicKey == publicKey) return
         device.publicKey = publicKey
         device.keySince = now()
     }
 
-    private fun add(device: Device, item: QueueItem, files: List<ByteArray> = emptyList()): QueueEntry {
-        val payload = Sealing.seal(device.publicKey, BackendJson.encodeToString(item).toByteArray(), Sealing.ENTRY)
-        val id = (item as? QueueItem.NewMessage)?.message?.id
-        val sealedFiles = files.mapIndexed { position, bytes ->
-            Sealing.seal(device.publicKey, bytes, Sealing.FILE, Sealing.fileContext(id!!, position))
+    private fun add(device: Device, item: QueueItem, text: String? = null, files: List<Pair<MessageFile, ByteArray>> = emptyList()): QueueEntry {
+        val encrypted = files.map { (_, bytes) ->
+            val key = ByteArray(32).also(SecureRandom()::nextBytes)
+            key to ByteArrayOutputStream().also { out -> EncryptingStream(out, key).run { write(bytes); finish() } }.toByteArray()
         }
+        val attachments = files.zip(encrypted) { (file), (key) -> Attachment(file.contentType, file.fileName, base64(key)) }
+        val message = (item as? QueueItem.NewMessage)?.message
+        val content = device.contentKey?.takeIf { message != null }
+            ?.let { it to seal(it, BackendJson.encodeToString(MessageContent(text, attachments)), Sealing.CONTENT, aad = message!!.id) }
         val entry = QueueEntry(
             number = maxOf(now(), device.last + 1), previous = device.last,
-            Sealing.keyId(device.publicKey), Base64.getEncoder().encodeToString(payload),
+            Sealing.keyId(device.publicKey), seal(device.publicKey, BackendJson.encodeToString(item), Sealing.ENTRY),
+            content?.first?.let(Sealing::keyId), content?.second,
         )
         device.last = entry.number
-        device.entries += Waiting(entry, item, sealedFiles)
+        device.entries += Waiting(entry, item, encrypted.map { it.second })
         return entry
     }
+
+    private fun seal(publicKey: String, json: String, purpose: String, aad: String = "") =
+        base64(Sealing.seal(publicKey, json.toByteArray(), purpose, aad))
+
+    private fun base64(bytes: ByteArray) = Base64.getEncoder().encodeToString(bytes)
 
     private fun save() {
         val device = current ?: return
@@ -162,7 +175,8 @@ class FakeQueues(
         /** The same sealed entry as in the queue if it fits, otherwise only its numbers. */
         fun entryPush(deviceId: String, entry: QueueEntry): Map<String, String> {
             val numbers = mapOf("deviceId" to deviceId, "number" to "${entry.number}", "previous" to "${entry.previous}")
-            val whole = numbers + mapOf("keyId" to entry.keyId, "entry" to entry.payload)
+            val content = if (entry.content == null) emptyMap() else mapOf("contentKeyId" to entry.contentKeyId!!, "content" to entry.content)
+            val whole = numbers + mapOf("keyId" to entry.keyId, "entry" to entry.payload) + content
             return if (whole.entries.sumOf { it.key.length + it.value.length } <= PUSH_BYTES) whole else numbers
         }
     }

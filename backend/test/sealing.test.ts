@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import vector from '../../docs/sealing-vector.json'
-import { sealEntry, suite } from '../src/seal'
+import { seal, suite } from '../src/seal'
 
 const bytes = (base64: string) => Uint8Array.fromBase64(base64)
 const key = () => suite.DeserializePrivateKey(bytes(vector.privateKey), false)
@@ -11,7 +11,7 @@ async function open(sealed: Uint8Array<ArrayBuffer>, info: string, aad: string, 
   return new Uint8Array(await suite.Open(privateKey ?? await key(), sealed.slice(0, 1120), sealed.slice(1120), context)).toBase64()
 }
 
-for (const kind of ['entry', 'file'] as const) {
+for (const kind of ['entry', 'content'] as const) {
   const { info, aad, plaintext, sealed } = vector[kind]
 
   it(`opens the shared example: ${kind}`, async () => {
@@ -29,12 +29,11 @@ for (const kind of ['entry', 'file'] as const) {
       await expect(open(damaged, info, aad)).rejects.toThrow()
     }
   })
-}
 
-it('seals like the shared example', async () => {
-  const { info, aad, plaintext, sealed } = vector.entry
-  const own = await sealEntry(vector.publicKey, JSON.parse(new TextDecoder().decode(bytes(plaintext))))
-  expect(own.keyId).toBe(vector.keyId)
-  expect(own.bytes.length).toBe(bytes(sealed).length)
-  expect(await open(own.bytes as Uint8Array<ArrayBuffer>, info, aad)).toBe(plaintext)
-})
+  it(`seals like the shared example: ${kind}`, async () => {
+    const own = await seal(vector.publicKey, JSON.parse(new TextDecoder().decode(bytes(plaintext))), kind, aad)
+    expect(own.keyId).toBe(vector.keyId)
+    expect(own.bytes.length).toBe(bytes(sealed).length)
+    expect(await open(own.bytes as Uint8Array<ArrayBuffer>, info, aad)).toBe(plaintext)
+  })
+}

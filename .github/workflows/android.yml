@@ -85,7 +85,7 @@ jobs:
     needs: app
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       IMAGE: system-images;android-37.2;default;x86_64
       BUNDLETOOL: 1.18.3

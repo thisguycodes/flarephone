@@ -3,6 +3,7 @@ package codes.thisguy.apps.flarephone.push
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Context
+import android.os.Bundle
 import android.text.format.DateUtils
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
@@ -62,18 +63,28 @@ class DefaultAppNotifications(context: Context) : AppNotifications {
     override fun showMessages(conversationId: String, messages: List<MessageNotice>, group: Boolean) {
         if (conversationId == openConversationId) return
         // The posted notification holds the messages shown so far.
-        val style = manager.activeNotifications.firstOrNull { it.tag == conversationId && it.id == ID_MESSAGE }
-            ?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it.notification) }
-            ?: NotificationCompat.MessagingStyle(Person.Builder().setName("You").build())
-        for (message in messages) {
+        val shown = posted().firstOrNull { it.tag == conversationId }?.notification
+        val (announced, new) = messages.partition { it.announced }
+        // The user has removed it.
+        if (shown == null && new.isEmpty()) return
+        val style = NotificationCompat.MessagingStyle(Person.Builder().setName("You").build())
+        val earlier = shown?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }?.messages.orEmpty()
+        for (message in earlier) {
+            val text = announced.firstOrNull { it.from == message.person?.key && it.sentAt == message.timestamp }?.text ?: message.text
+            style.addMessage(text, message.timestamp, message.person)
+        }
+        for (message in new) {
             val name = message.name ?: PhoneNumbers.format(message.from)
-            style.addMessage(message.text, message.sentAt, Person.Builder().setKey(message.from).setName(name).build())
+            val sender = Person.Builder().setKey(message.from).setName(name).build()
+            style.addMessage(message.text ?: context.getString(R.string.notification_new_message), message.sentAt, sender)
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setStyle(style.setGroupConversation(group))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)
+            .setSilent(new.isEmpty())
+            .addExtras(Bundle().apply { putString(NEWEST, new.lastOrNull()?.id ?: shown?.extras?.getString(NEWEST)) })
             .setContentIntent(
                 activity(conversationId.hashCode(), AppIntents.openConversation(context, conversationId)),
             )
@@ -84,6 +95,11 @@ class DefaultAppNotifications(context: Context) : AppNotifications {
     override fun cancelMessage(conversationId: String) {
         manager.cancel(conversationId, ID_MESSAGE)
     }
+
+    override fun cancelRead(ids: List<String>) =
+        posted().filter { it.notification.extras.getString(NEWEST) in ids }.forEach { manager.cancel(it.tag, ID_MESSAGE) }
+
+    private fun posted() = manager.activeNotifications.filter { it.id == ID_MESSAGE }
 
     override fun showNotice(notice: Notice, time: Long) {
         val text = context.getString(notice.text)
@@ -114,6 +130,8 @@ class DefaultAppNotifications(context: Context) : AppNotifications {
         const val CHANNEL_MESSAGES = "messages"
         const val CHANNEL_NOTICES = "notices"
         private const val WITH_DATE = DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_SHOW_TIME
+        /** Extra: the id of the newest message in the notification. */
+        private const val NEWEST = "codes.thisguy.apps.flarephone.newest"
         // One notification per call, conversation or notice: the tag says which.
         private const val ID_MISSED_CALL = 2001
         private const val ID_MESSAGE = 2002

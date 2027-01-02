@@ -2,7 +2,7 @@ import { runInDurableObject } from 'cloudflare:test'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { QueueItem } from '../src/api'
 import type { Person } from '../src/person'
-import { Device, ok, personOf, pushesTo, refused } from './device'
+import { Device, messageOf, ok, personOf, pushesTo, refused } from './device'
 import { fcm } from './fakes'
 
 const wait = vi.spyOn(scheduler, 'wait')
@@ -45,10 +45,30 @@ it('leaves out the entry if it does not fit: 1,852 bytes do, 1,853 do not', asyn
   expect((await push(fid, 2)).data).toEqual({ deviceId: phone.id, number: `${entry.number}`, previous: `${entry.previous}` })
 })
 
+it('brings a text of 430 letters in two parts, and a longer one only by its numbers', async () => {
+  const phone = await Device.signIn('thisguy', fid)
+  const text = (length: number): QueueItem => ({
+    type: 'message',
+    message: {
+      id: crypto.randomUUID(), lineId: 'line-1', direction: 'inbound', from: '+12025550123', participants: ['+12025550123'],
+      text: 'x'.repeat(length), files: 0, status: 'received', attempt: 1, sentAt: Date.now(),
+    },
+  })
+  await happens(text(430))
+  const entry = (await phone.read()).at(-1)!
+  expect((await push(fid)).data).toEqual({
+    deviceId: phone.id, number: `${entry.number}`, previous: `${entry.previous}`, keyId: entry.keyId, entry: entry.payload,
+    contentKeyId: entry.contentKeyId, content: entry.content,
+  })
+  await happens(text(470))
+  expect(Object.keys((await push(fid, 2)).data)).toEqual(['deviceId', 'number', 'previous'])
+  expect(messageOf(await phone.open((await phone.read()).at(-1)!)).text).toHaveLength(470)
+})
+
 it('hurries only for received messages and calls', async () => {
   const phone = await Device.signIn('thisguy', fid)
   const message = {
-    id: 'm1', lineId: 'line-1', from: '+12025550123', participants: ['+12025550123'], text: 'Hi', media: [], attempt: 1, sentAt: 1,
+    id: 'm1', lineId: 'line-1', from: '+12025550123', participants: ['+12025550123'], text: 'Hi', files: 0, attempt: 1, sentAt: 1,
   }
   const cases: [QueueItem, string, string][] = [
     [{ type: 'message', message: { ...message, direction: 'inbound', status: 'received' } }, 'HIGH', '604800s'],

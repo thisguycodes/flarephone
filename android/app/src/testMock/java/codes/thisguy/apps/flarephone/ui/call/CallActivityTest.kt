@@ -16,6 +16,7 @@ import android.telecom.PhoneAccount
 import android.telecom.TelecomManager
 import codes.thisguy.apps.flarephone.AppIntents
 import codes.thisguy.apps.flarephone.PhoneApplication
+import codes.thisguy.apps.flarephone.TestApplication
 import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.GoogleAccount
 import codes.thisguy.apps.flarephone.backend.QueueItem
@@ -76,7 +77,7 @@ class PostedShadow : ShadowService() {
 
 /** The call screen and the call service in the whole app, up to where Telecom comes in. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = PhoneApplication::class, shadows = [SilentTelecomShadow::class, PostedShadow::class])
+@Config(application = TestApplication::class, shadows = [SilentTelecomShadow::class, PostedShadow::class])
 class CallActivityTest {
     private val app = RuntimeEnvironment.getApplication() as PhoneApplication
     private val calls = app.container.callManager

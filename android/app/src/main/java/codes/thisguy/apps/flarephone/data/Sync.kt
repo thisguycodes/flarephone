@@ -11,12 +11,10 @@ import codes.thisguy.apps.flarephone.backend.MessageStatus
 import codes.thisguy.apps.flarephone.backend.QueueRequest
 import codes.thisguy.apps.flarephone.backend.ReadRequest
 import codes.thisguy.apps.flarephone.backend.Receipt
-import codes.thisguy.apps.flarephone.backend.Sealing
 import codes.thisguy.apps.flarephone.backend.SendMessageRequest
 import codes.thisguy.apps.flarephone.backend.TokenRenewal
 import codes.thisguy.apps.flarephone.backend.isTransient
-import codes.thisguy.apps.flarephone.data.Attachment.Place
-import java.security.GeneralSecurityException
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -26,11 +24,13 @@ import kotlinx.coroutines.withContext
 
 /**
  * Reads the queue, sends what is waiting here, fetches files, and has the backend delete what is then safely here. The queue
- * comes first, so that news does not wait for an upload.
+ * comes first, so that news does not wait for an upload. While the phone is locked it does the same, but for read marks and new
+ * keys.
  */
 class Sync(
     private val context: Context,
-    db: AppDatabase,
+    private val phone: PhoneDatabase,
+    private val vault: Vault,
     private val backend: BackendApi,
     private val identity: Identity,
     private val tokens: TokenRenewal,
@@ -38,8 +38,7 @@ class Sync(
     /** Everything at the backend is known here. */
     private val upToDate: () -> Unit,
 ) {
-    private val messages = db.messageDao()
-    private val state = db.stateDao()
+    private val state = phone.stateDao()
     private val reading = Mutex()
     private val transferring = Mutex()
 
@@ -68,7 +67,7 @@ class Sync(
         var renew: Boolean
         do {
             val after = state.get()?.last ?: return
-            val page = backend.readQueue(QueueRequest(after, identity.publicKey, identity.installationId))
+            val page = backend.readQueue(QueueRequest(after, identity.publicKey, identity.contentKey, identity.installationId))
             queue.store(page.entries, after)
             renew = page.renew
         } while (page.more)
@@ -89,35 +88,37 @@ class Sync(
      */
     private suspend fun sendQueued(): Boolean {
         val heldBack = mutableSetOf<String>()
-        for (message in messages.queued()) {
+        val missing = phone.fileDao().all().map { it.messageId }.toSet()
+        // The backend knows an id for 30 days: after that it could send a text twice that another phone has sent, too.
+        val tooOld = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(30)
+        for (message in phone.outboxDao().all()) {
             if (message.conversationId in heldBack) continue
-            val files = message.attachments.mapIndexed { position, it ->
-                MessageFile(context.messageFile(message.id, position), it.contentType, it.fileName)
-            }
-            if (message.attachments.any { it.place == Place.AT_SERVER }) {
+            if (message.messageId in missing) {
                 // A message of another phone, whose files are not here yet.
                 heldBack += message.conversationId
-            } else if (files.any { !it.file.isFile }) {
-                messages.settle(message.id, message.attempt, MessageStatus.FAILED)
-            } else {
-                val to = Conversation.parse(message.conversationId)
-                val request = SendMessageRequest(to.lineId, to.participants, message.text, message.attempt)
-                try {
-                    accept(backend.sendMessage(message.id, request, files))
-                    messages.settle(message.id, message.attempt, MessageStatus.SENT)
-                } catch (e: BackendException) {
-                    if (e.isTransient) {
-                        heldBack += message.conversationId
-                    } else {
-                        messages.settle(message.id, message.attempt, MessageStatus.FAILED)
-                    }
-                }
+                continue
+            }
+            val stored = message.attachments.mapIndexed { position, it -> it to context.mediaFile(message.messageId, position) }
+            if (message.sentAt < tooOld || stored.any { (attachment, file) -> attachment.key == null || !file.isFile }) {
+                queue.finish(message, MessageStatus.FAILED)
+                continue
+            }
+            val files = stored.map { (attachment, file) -> MessageFile(file, attachment.key!!, attachment.contentType, attachment.fileName) }
+            val to = Conversation.parse(message.conversationId)
+            val request = SendMessageRequest(to.lineId, to.participants, message.text, message.attempt)
+            try {
+                accept(backend.sendMessage(message.messageId, request, files))
+                queue.finish(message, MessageStatus.SENT)
+            } catch (e: BackendException) {
+                if (e.isTransient) heldBack += message.conversationId else queue.finish(message, MessageStatus.FAILED)
             }
         }
         return heldBack.isEmpty()
     }
 
     private suspend fun reportRead() {
+        // Nothing is read while the phone is locked.
+        val messages = vault.open()?.messageDao() ?: return
         while (true) {
             val ids = messages.readHere(READ_BATCH).ifEmpty { return }
             accept(backend.markRead(ReadRequest(ids)))
@@ -131,47 +132,43 @@ class Sync(
 
     private suspend fun fetchFiles(): Boolean {
         var complete = true
-        for (message in messages.withFiles(Place.AT_SERVER.name)) {
-            message.attachments.forEachIndexed { position, attachment ->
-                if (attachment.place != Place.AT_SERVER) return@forEachIndexed
-                val number = checkNotNull(attachment.entry)
-                complete = attempt { messages.setPlace(message.id, position, fetch(number, message.id, position), from = Place.AT_SERVER) } && complete
-            }
-        }
+        for (file in phone.fileDao().all()) complete = attempt { fetch(file) } && complete
         return complete
     }
 
-    private suspend fun fetch(number: Long, messageId: String, position: Int): Place = try {
-        val file = backend.downloadFile(number, position)
-        val content = identity.key(file.keyId)?.open(file.bytes, Sealing.FILE, Sealing.fileContext(messageId, position))
-        if (content != null) {
-            context.messageFile(messageId, position).outputStream().use {
-                it.write(content)
+    /** It is stored as it comes. Its key is in the message, which may still be sealed. */
+    private suspend fun fetch(missing: MissingFile) {
+        val file = context.mediaFile(missing.messageId, missing.position)
+        try {
+            file.outputStream().use {
+                backend.downloadFile(missing.entry, missing.position, it)
                 // The backend deletes its copy next.
                 it.fd.sync()
             }
+        } catch (e: BackendException) {
+            if (e.httpStatus != 404) throw e
+            file.delete()
         }
-        if (content == null) Place.GONE else Place.HERE
-    } catch (e: GeneralSecurityException) {
-        Place.GONE
-    } catch (e: BackendException) {
-        if (e.httpStatus != 404) throw e
-        Place.GONE
+        phone.fileDao().delete(missing.messageId, missing.position, missing.entry)
     }
 
     private suspend fun confirm() {
         val known = state.get() ?: return
         if (known.historyExpected) return
         // The backend is to keep a file until it has been fetched.
-        val missing = messages.withFiles(Place.AT_SERVER.name).flatMap { it.attachments }.filter { it.place == Place.AT_SERVER }
-        val number = minOf(known.last, (missing.mapNotNull { it.entry }.minOrNull() ?: Long.MAX_VALUE) - 1)
+        val number = minOf(known.last, (phone.fileDao().all().minOfOrNull { it.entry } ?: Long.MAX_VALUE) - 1)
         if (number <= known.confirmed) return
-        val reply = backend.confirmQueue(ConfirmRequest(number, identity.publicKey))
+        val reply = backend.confirmQueue(ConfirmRequest(number, identity.publicKey, identity.contentKey))
         state.setConfirmed(number)
         if (!reply.rotate || number < known.last) return
-        // What waits there may still need the key that is dropped now.
-        if (backend.readQueue(QueueRequest(number, identity.publicKey, identity.installationId)).entries.isNotEmpty()) return
-        identity.rotateKeys()
+        // While the phone is locked, nothing can be stored with the messages. The backend asks again.
+        val db = vault.open() ?: return
+        // What waits here or there may still need the keys that are dropped now.
+        queue.settle()
+        if (phone.waitingDao().all().any { it.content != null }) return
+        val request = QueueRequest(number, identity.publicKey, identity.contentKey, identity.installationId)
+        if (backend.readQueue(request).entries.isNotEmpty()) return
+        identity.rotateKeys(contentKey = db.contentKeyDao().next(identity.contentKey))
         // That tells the backend: another phone looks the key up there.
         gap = true
     }

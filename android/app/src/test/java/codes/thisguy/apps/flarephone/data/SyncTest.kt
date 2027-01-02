@@ -3,20 +3,18 @@ package codes.thisguy.apps.flarephone.data
 import android.net.Uri
 import codes.thisguy.apps.flarephone.Notice
 import codes.thisguy.apps.flarephone.backend.BackendException
-import codes.thisguy.apps.flarephone.backend.MediaRef
 import codes.thisguy.apps.flarephone.backend.MessageDirection
 import codes.thisguy.apps.flarephone.backend.MessageStatus
 import codes.thisguy.apps.flarephone.backend.QueueItem
 import codes.thisguy.apps.flarephone.backend.Sealing
-import codes.thisguy.apps.flarephone.backend.SealingKey
 import codes.thisguy.apps.flarephone.backend.open
-import codes.thisguy.apps.flarephone.data.Attachment.Place
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -39,7 +37,7 @@ class SyncTest {
     private val sync = phone.sync
 
     @After
-    fun tearDown() = phone.db.close()
+    fun tearDown() = phone.close()
 
     private suspend fun statuses() = phone.thread().map { it.status }
 
@@ -69,7 +67,10 @@ class SyncTest {
     fun `the request carries the active key and where to push`() = runBlocking {
         phone.identity.installationId = "fid-1"
         sync.run()
-        assertEquals(phone.identity.publicKey to "fid-1", backend.reads.single().let { it.publicKey to it.installationId })
+        assertEquals(
+            listOf(phone.identity.publicKey, phone.identity.contentKey, "fid-1"),
+            backend.reads.single().let { listOf(it.publicKey, it.contentKey, it.installationId) },
+        )
     }
 
     @Test
@@ -202,7 +203,7 @@ class SyncTest {
             assertTrue(phone.sync.run())
             assertEquals(ids, phone.backend.sendCalls.map { it.first })
             assertEquals(listOf("one", "two"), phone.backend.sendCalls.map { it.second.text })
-            phone.db.close()
+            phone.close()
         }
     }
 
@@ -237,14 +238,15 @@ class SyncTest {
 
         phone.messages.retry(failed.id)
         assertTrue(sync.run())
-        assertEquals(failed.id to 2, backend.sendCalls.last().let { it.first to it.second.attempt })
+        // Nothing was sent, so it is still the first.
+        assertEquals(failed.id to 1, backend.sendCalls.last().let { it.first to it.second.attempt })
         assertEquals(listOf("1.jpg" to "first"), backend.sentFiles.last())
         assertEquals(listOf(MessageStatus.SENT, MessageStatus.SENT), statuses())
     }
 
     @Test
     fun `a failed message of another phone is sent again once its files are here`() = runBlocking {
-        val entry = backend.put(QueueItem.NewMessage(outbound("m1", MessageStatus.FAILED, media = arrayOf(MediaRef("image/png", "a.png")))))
+        val entry = backend.put(QueueItem.NewMessage(outbound("m1", MessageStatus.FAILED, files = 1)))
         phone.queue.accept(entry)
         phone.messages.retry("m1")
         backend.downloadError = FakeBackend.networkError()
@@ -252,10 +254,10 @@ class SyncTest {
         assertTrue(backend.sendCalls.isEmpty())
 
         backend.downloadError = null
-        backend.putFile(entry, 0, "m1/0", "picture")
+        backend.putFile(entry, 0, "picture")
         sync.run()
         assertTrue(sync.run())
-        assertEquals(listOf("a.png" to "picture"), backend.sentFiles.single())
+        assertEquals(listOf("0.png" to "picture"), backend.sentFiles.single())
         assertEquals(2, backend.sendCalls.single().second.attempt)
     }
 
@@ -266,11 +268,10 @@ class SyncTest {
         assertTrue(sync.run())
         assertEquals(names.map { it to "content of $it" }, backend.sentFiles.single())
         val sent = phone.thread().single()
-        assertEquals(List(3) { Place.HERE }, sent.attachments.map { it.place })
-        assertEquals("content of 2.jpg", phone.context.messageFile(sent.id, 1).readText())
+        assertEquals(names.map { "content of $it" }, List(3) { phone.picture(sent.id, it) })
 
         phone.messages.send(THREAD, "gone", listOf(picked("4.jpg", "")))
-        phone.context.messageFile(phone.thread().single { it.text == "gone" }.id, 0).delete()
+        phone.context.mediaFile(phone.thread().single { it.text == "gone" }.id, 0).delete()
         assertTrue(sync.run())
         assertEquals(MessageStatus.FAILED, phone.thread().single { it.text == "gone" }.status)
         assertEquals(1, backend.sendCalls.size)
@@ -310,27 +311,24 @@ class SyncTest {
 
     @Test
     fun `pictures are fetched, and one that will never come is marked`() = runBlocking {
-        val photo = MediaRef("image/png")
-        val entry = backend.put(QueueItem.NewMessage(inbound("m1", null, photo, photo, photo, photo)))
-        backend.putFile(entry, 0, "m1/0", "picture")
-        // Swapped, for an unknown key, and missing.
-        backend.putFile(entry, 1, "m1/0", "picture")
-        backend.putFile(entry, 2, "m1/2", "picture", SealingKey.generate().publicKey)
+        val entry = backend.put(QueueItem.NewMessage(inbound("m1", null, files = 2)))
+        backend.putFile(entry, 0, "picture")
         backend.downloadError = FakeBackend.networkError()
         assertFalse(sync.run())
-        assertEquals(List(4) { Place.AT_SERVER }, phone.thread().single().attachments.map { it.place })
+        assertEquals(2, phone.messages.missingFiles.first().size)
 
         backend.downloadError = null
         assertTrue(sync.run())
-        assertEquals(listOf(Place.HERE, Place.GONE, Place.GONE, Place.GONE), phone.thread().single().attachments.map { it.place })
-        assertEquals("picture", phone.context.messageFile("m1", 0).readText())
+        assertEquals(0, phone.messages.missingFiles.first().size)
+        assertEquals(listOf("picture", null), List(2) { phone.picture("m1", it) })
+        assertFalse(phone.context.mediaFile("m1", 1).exists())
         assertTrue(Notice.GAP !in phone.notifications.notices)
     }
 
     // ---- Confirming -------------------------------------------------------------------------------
 
-    private suspend fun receive(id: String, vararg media: MediaRef) =
-        backend.put(QueueItem.NewMessage(inbound(id, id, *media))).also { assertTrue(phone.queue.accept(it)) }
+    private suspend fun receive(id: String, files: Int = 0) =
+        backend.put(QueueItem.NewMessage(inbound(id, files = files))).also { assertTrue(phone.queue.accept(it)) }
 
     @Test
     fun `what is stored is confirmed by the same run, once`() = runBlocking {
@@ -346,17 +344,17 @@ class SyncTest {
     @Test
     fun `a text whose picture is not here is not confirmed, and none after it`() = runBlocking {
         receive("m1")
-        val second = receive("m2", MediaRef("image/png"))
+        val second = receive("m2", files = 1)
         receive("m3")
-        backend.putFile(second, 0, "m2/0", "picture")
+        backend.putFile(second, 0, "picture")
         backend.downloadError = FakeBackend.networkError()
         assertFalse(sync.run())
         assertEquals(second.number - 1, backend.confirmed.single().number)
-        assertEquals(listOf("m2", "m3"), backend.entries.map { (phone.identity.open<QueueItem>(it.keyId, it.payload, Sealing.ENTRY) as QueueItem.NewMessage).message.id })
+        assertEquals(listOf("m2", "m3"), backend.entries.map { (phone.identity.key(it.keyId)!!.open<QueueItem>(it.payload, Sealing.ENTRY) as QueueItem.NewMessage).message.id })
 
         backend.downloadError = null
         assertTrue(sync.run())
-        assertEquals("picture", phone.context.messageFile("m2", 0).readText())
+        assertEquals("picture", phone.picture("m2"))
         assertEquals(phone.last(), backend.confirmed.last().number)
     }
 
@@ -374,20 +372,23 @@ class SyncTest {
     @Test
     fun `a new key takes over when the backend asks for it, and the last one stays for what is on its way`() = runBlocking {
         val first = phone.identity.publicKey
+        val firstContent = phone.identity.contentKey
         receive("m1")
         backend.rotateDue = true
         assertTrue(sync.run())
         val second = phone.identity.publicKey
         assertNotEquals(first, second)
+        assertNotEquals(firstContent, phone.identity.contentKey)
         assertTrue(sync.run())
-        assertEquals(second, backend.reads.last().publicKey)
-        assertTrue(phone.queue.accept(backend.put(QueueItem.NewMessage(inbound("m2")), first)))
+        assertEquals(second to phone.identity.contentKey, backend.reads.last().run { publicKey to contentKey })
+        assertTrue(phone.queue.accept(backend.put(QueueItem.NewMessage(inbound("m2")), first, firstContent)))
 
         backend.rotateDue = true
         assertTrue(sync.run())
         assertNull(phone.identity.key(Sealing.keyId(first)))
         assertNotNull(phone.identity.key(Sealing.keyId(second)))
-        assertEquals(listOf("m1", "m2"), phone.thread().map { it.id })
+        assertEquals(listOf("m1", "m2"), phone.thread().map { it.text })
+        assertNull(phone.db.contentKeyDao().byId(Sealing.keyId(firstContent!!)))
     }
 
     @Test

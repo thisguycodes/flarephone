@@ -1,5 +1,9 @@
 package codes.thisguy.apps.flarephone.backend
 
+import codes.thisguy.apps.flarephone.KeystoreFile
+import codes.thisguy.apps.flarephone.KeystoreKey
+import codes.thisguy.apps.flarephone.TestEncryption
+import codes.thisguy.apps.flarephone.setLocked
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,8 +21,11 @@ class IdentityTest {
     @get:Rule
     val folder = TemporaryFolder()
 
+    private val file by lazy { File(folder.root, "identity") }
+    private val plain by lazy { File(folder.root, "identity.json") }
+
     /** As after a start of the app. */
-    private fun identity() = Identity(File(folder.root, "identity.json"))
+    private fun identity() = Identity(KeystoreFile(file, KeystoreKey.PUSH, TestEncryption), plain)
 
     @Test
     fun `everything survives a restart`() {
@@ -35,6 +42,34 @@ class IdentityTest {
         val key = second.key(Sealing.keyId(second.publicKey))!!
         assertEquals("text", key.open(Sealing.seal(first.publicKey, "text".toByteArray(), Sealing.ENTRY), Sealing.ENTRY).decodeToString())
         assertNull(second.key("0011223344556677"))
+    }
+
+    @Test
+    fun `it is stored encrypted, and what an earlier version has stored is taken over once`() {
+        val key = SealingKey.generate()
+        val stored = """{"deviceId":"d1","activeKeyId":"${key.id}","keys":[${BackendJson.encodeToString(key)}],"token":"person.1.first","ownerId":"1"}"""
+        plain.writeText(stored)
+        // Also while the phone is locked.
+        setLocked(true)
+        for (identity in listOf(identity(), identity())) {
+            assertEquals(listOf("d1", "person.1.first", key.publicKey), listOf(identity.deviceId, identity.token.value, identity.publicKey))
+            assertNull(identity.contentKey)
+            assertFalse(plain.exists())
+        }
+        for (text in listOf("d1", "person", key.publicKey)) assertFalse(file.readBytes().decodeToString().contains(text))
+    }
+
+    @Test
+    fun `both keys change together, and the content key belongs to the phone, not to the user`() {
+        val identity = identity()
+        identity.claim("1")
+        identity.contentKey = "one"
+        identity.claim("2")
+        assertEquals("one", identity.contentKey)
+        val before = identity.publicKey
+        identity.rotateKeys("two")
+        assertEquals("two", identity().contentKey)
+        assertNotEquals(before, identity().publicKey)
     }
 
     @Test

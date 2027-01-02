@@ -12,6 +12,10 @@ class PushTest {
         assertEquals(
             Push("d1", QueueEntry(7, 5, "k1", "c2VhbGVk")), Push.parse(numbers + mapOf("keyId" to "k1", "entry" to "c2VhbGVk")),
         )
+        assertEquals(
+            Push("d1", QueueEntry(7, 5, "k1", "c2VhbGVk", "k2", "dGV4dA==")),
+            Push.parse(numbers + mapOf("keyId" to "k1", "entry" to "c2VhbGVk", "contentKeyId" to "k2", "content" to "dGV4dA==")),
+        )
     }
 
     @Test

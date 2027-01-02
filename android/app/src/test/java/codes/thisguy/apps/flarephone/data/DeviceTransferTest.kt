@@ -3,12 +3,12 @@ package codes.thisguy.apps.flarephone.data
 import android.app.Application
 import android.content.Context
 import codes.thisguy.apps.flarephone.R
-import codes.thisguy.apps.flarephone.backend.Identity
-import codes.thisguy.apps.flarephone.backend.MediaRef
+import codes.thisguy.apps.flarephone.TestEncryption
 import codes.thisguy.apps.flarephone.backend.MessageStatus
 import codes.thisguy.apps.flarephone.backend.QueueItem
 import codes.thisguy.apps.flarephone.backend.TokenRenewal
-import codes.thisguy.apps.flarephone.data.Attachment.Place
+import codes.thisguy.apps.flarephone.giveCopy
+import codes.thisguy.apps.flarephone.setLocked
 import java.io.File
 import java.util.Base64
 import java.util.concurrent.TimeUnit
@@ -45,25 +45,31 @@ class DeviceTransferTest {
     private inner class Installation {
         private val job = SupervisorJob()
         private val scope = CoroutineScope(job + Dispatchers.Default)
-        val db = AppDatabase.create(app)
-        val identity = Identity(File(app.noBackupFilesDir, "identity.json"))
-        val backend = FakeBackend { identity.publicKey }
+        val identity = identity(app)
+        val phone = PhoneDatabase.open(app, TestEncryption)
+        private val plain = PlainData(app, phone, identity).also { runBlocking { it.takeState() } }
+        val vault: Vault = Vault(app, TestEncryption, identity, plain, scope) { queue.settle() }
+        val db get() = runBlocking { vault.db() }
+        val backend = FakeBackend({ identity.publicKey }, { identity.contentKey })
         val notifications = RecordingNotifications()
         val session = DefaultSessionRepository(
-            db, backend, identity, scope, integrityToken = { error("not asked for") }, forgetGoogleAccount = {}, eraseAppData = {},
+            phone, vault, backend, identity, scope, integrityToken = { error("not asked for") }, forgetGoogleAccount = {}, eraseAppData = {},
         )
-        val queue = QueueStore(db, identity, notifications, FakeContactNames())
-        val sync = Sync(app, db, backend, identity, TokenRenewal(identity, backend), queue, upToDate = {})
-        val messages = messages(System::currentTimeMillis)
+        val queue: QueueStore = QueueStore(app, phone, vault, identity, notifications, FakeContactNames())
+        val sync = Sync(app, phone, vault, backend, identity, TokenRenewal(identity, backend), queue, upToDate = {})
+        val messages = MessageRepository(app, vault, phone, notifications, scope, requestSync = {})
         val loggedIn get() = session.state.value as SessionState.LoggedIn
 
-        fun messages(clock: () -> Long) = MessageRepository(app, db, notifications, scope, requestSync = {}, clock)
-
         suspend fun message(id: String) = db.messageDao().byIds(listOf(id)).single()
+
+        suspend fun picture(id: String) = message(id).attachments.single().key?.let { key ->
+            app.mediaFile(id, 0).takeIf { it.isFile }?.decrypt(key)?.use { it.readBytes() }?.decodeToString()
+        }
 
         suspend fun stop() {
             job.cancelAndJoin()
             db.close()
+            phone.close()
         }
     }
 
@@ -101,59 +107,82 @@ class DeviceTransferTest {
         }
     }
 
-    /** What Android does when it sets up the new phone. */
-    private fun moveToNewPhone() {
-        val data = app.dataDir.canonicalFile
-        Rules(deviceTransfer).run {
-            assertEquals(emptySet<File>(), excluded)
-            // Robolectric has another folder for the same.
-            included.map { it.relativeTo(folder("ROOT_DIR")).path }.filter { File(data, it).exists() }
-                .forEach { File(data, it).copyRecursively(File(luggage.root, it)) }
+    private val data = app.dataDir.canonicalFile
+    private val copied get() = luggage.root.walk().filter { it.isFile }.map { it.relativeTo(luggage.root).path }.toSet()
+
+    /** What Android does with the old phone, in the running app. */
+    private fun copy() {
+        luggage.root.listFiles()!!.forEach { it.deleteRecursively() }
+        giveCopy(app, TestEncryption) {
+            Rules(deviceTransfer).run {
+                assertEquals(emptySet<File>(), excluded)
+                // Robolectric has another folder for the same.
+                included.map { it.relativeTo(folder("ROOT_DIR")).path }.filter { File(data, it).exists() }
+                    .forEach { File(data, it).copyRecursively(File(luggage.root, it)) }
+            }
         }
+        assertFalse(app.getDatabasePath(PlainData.COPY).exists())
+    }
+
+    /** And with the new one. */
+    private fun setUpNewPhone() {
         data.listFiles()!!.forEach { folder -> folder.listFiles().orEmpty().forEach { it.deleteRecursively() } }
+        TestEncryption.deleteKeys()
         luggage.root.copyRecursively(data)
-        val files = data.walk().filter { it.isFile }.map { it.relativeTo(data).path }.toSet()
-        assertEquals(setOf("databases/flarephone.db", "databases/flarephone.db-wal", "files/messages/picture.0"), files)
     }
 
     @Test
     fun `a new phone starts with the messages, asks for the sign-in and goes on with its own queue`() = runBlocking {
         val old = Installation()
         old.session.login(idToken)
-        suspend fun receive(id: String, vararg media: MediaRef) =
-            old.backend.put(QueueItem.NewMessage(inbound(id, id, *media))).also { assertTrue(old.queue.accept(it)) }
+        suspend fun receive(id: String, files: Int = 0) =
+            old.backend.put(QueueItem.NewMessage(inbound(id, files = files))).also { assertTrue(old.queue.accept(it)) }
         old.queue.accept(old.backend.put(QueueItem.Lines(FakeBackend.LINES)))
-        old.backend.putFile(receive("picture", MediaRef("image/png")), 0, "picture/0", "picture")
+        old.backend.putFile(receive("picture", files = 1), 0, "picture")
         assertTrue(old.sync.run())
-        receive("waiting", MediaRef("image/png"))
+        receive("waiting", files = 1)
         old.messages.markRead(THREAD)
         receive("unread")
         old.queue.accept(old.backend.put(started("c1")))
         old.queue.accept(old.backend.put(ended("c1")))
         old.messages.send(THREAD, "to be sent", emptyList())
-        old.messages.send(THREAD, "too old", emptyList())
+        old.messages.send(OTHER, "too old", emptyList())
         // A code was on its screen.
-        old.db.stateDao().expectHistory()
-        old.db.stateDao().selectLine("line2")
-        old.db.stateDao().setAlwaysFlarephone(true)
+        old.phone.stateDao().expectHistory()
+        old.phone.stateDao().selectLine("line2")
+        old.phone.stateDao().setAlwaysFlarephone(true)
+        // Half a copy is no copy.
+        setLocked(true)
+        receive("while locked")
+        copy()
+        assertEquals(emptySet<String>(), copied)
+        // The backend has deleted it already, and the app has not been opened since.
+        setLocked(false)
+        assertEquals(1, old.phone.waitingDao().all().count { it.item is QueueItem.NewMessage })
+        repeat(2) { copy() }
+        assertEquals(setOf("databases/copy.db", "files/media/picture.0"), copied)
+        // The app goes on with its notification.
+        old.queue.settle()
+        assertEquals(listOf("while locked"), old.notifications.filledIn)
         val before = old.db.messageDao().all()
-        // Copied as it is when Android ends the process: the newest changes are only in the -wal file.
-        moveToNewPhone()
+        val picture = old.picture("picture")
         old.stop()
+        setUpNewPhone()
 
         val new = Installation()
         assertNotEquals(old.identity.deviceId, new.identity.deviceId)
         assertTrue(new.loggedIn.signInAgain)
         assertEquals("line2" to false, new.loggedIn.line?.id to new.loggedIn.alwaysFlarephone)
         assertEquals(before.map { it.id to it.text }, new.db.messageDao().all().map { it.id to it.text })
-        assertEquals("picture", app.messageFile("picture", 0).readText())
-        assertEquals(listOf(Place.HERE, Place.GONE), listOf("picture", "waiting").map { new.message(it).attachments.single().place })
+        assertEquals("picture", picture)
+        assertEquals(listOf("picture", null), listOf("picture", "waiting").map { new.picture(it) })
+        assertFalse(app.getDatabasePath("flarephone.db").exists())
         assertEquals(listOf(ReadState.READ_HERE, ReadState.UNREAD), listOf("waiting", "unread").map { new.message(it).read })
         assertTrue(new.db.callDao().all().single().missed)
 
         // The sign-in comes a month after the first start.
-        new.message(before.single { it.text == "too old" }.id)
-            .let { new.db.messageDao().upsert(it.copy(sentAt = it.sentAt - TimeUnit.DAYS.toMillis(31))) }
+        new.phone.outboxDao().all().single { it.text == "too old" }
+            .let { new.phone.outboxDao().put(it.copy(sentAt = it.sentAt - TimeUnit.DAYS.toMillis(31))) }
 
         // The other phone is signed in, but its history is already here.
         new.backend.otherDevices = true
@@ -178,10 +207,26 @@ class DeviceTransferTest {
         assertTrue(new.sync.run())
         new.stop()
 
-        // Only the first start forgets anything.
+        // Only the first start forgets anything. A copy that this phone began to give away is none that it has got.
+        app.getDatabasePath(PlainData.COPY).writeText("left")
         val last = Installation()
         withTimeout(5_000) { last.session.state.first { it is SessionState.LoggedIn && !it.signInAgain } }
-        last.db.stateDao().get()!!.let { assertTrue(it.last > 0 && it.last == it.confirmed) }
+        last.phone.stateDao().get()!!.let { assertTrue(it.last > 0 && it.last == it.confirmed) }
+        assertFalse(app.getDatabasePath(PlainData.COPY).exists())
         last.stop()
+    }
+    /** The app was updated, but not opened since; or the old phone has an earlier version. */
+    @Test
+    fun `what is not encrypted yet goes as it is, and nothing is made where nobody has signed in`() {
+        copy()
+        assertEquals(emptySet<String>(), copied)
+        assertEquals(emptyList<File>(), app.noBackupFilesDir.listFiles()!!.toList())
+
+        app.getDatabasePath("flarephone.db").apply { parentFile!!.mkdirs() }.writeText("plain")
+        File(app.filesDir, "messages").mkdirs()
+        File(app.filesDir, "messages/m1.0").writeText("picture")
+        setLocked(true)
+        copy()
+        assertEquals(setOf("databases/flarephone.db", "files/messages/m1.0"), copied)
     }
 }

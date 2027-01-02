@@ -22,7 +22,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = PhoneApplication::class)
+@Config(application = TestApplication::class)
 class SignInTest {
     @get:Rule
     val compose = createEmptyComposeRule()

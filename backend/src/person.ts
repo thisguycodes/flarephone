@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import {
-  answer, Failure, ID, invalid, notSupported, readJson, text, texts, unauthorized, whole,
+  answer, Failure, ID, invalid, notSupported, optional, readJson, text, texts, unauthorized, whole,
   type ConfirmReply, type HangupReason, type QueueEntry, type QueueItem, type QueuePage, type Receipt,
 } from './api'
 import { Calls } from './calls'
@@ -8,7 +8,7 @@ import { Demo, lines } from './demo'
 import { Messages } from './messages'
 import type { Phone } from './phone'
 import { pushData, send, urgency } from './push'
-import { sealEntry, type Sealed } from './seal'
+import { seal, sealFor, type SealedItem } from './seal'
 import * as tokens from './tokens'
 import { DAY } from './tokens'
 
@@ -20,6 +20,7 @@ const PAGE_BYTES = 1_000_000
 type Device = {
   id: string
   public_key: string
+  content_key: string | null
   key_since: number
   token_end: number
   fid: string | null
@@ -33,6 +34,8 @@ type Entry = {
   message: string | null
   sealed: ArrayBuffer
   arrival: number
+  content_key_id: string | null
+  content: ArrayBuffer | null
 }
 
 /** One person: the devices, and what waits for each of them. Content is stored only sealed. */
@@ -62,24 +65,33 @@ export class Person extends DurableObject<Env> {
         id TEXT PRIMARY KEY, attempt INTEGER NOT NULL, status TEXT NOT NULL, handed INTEGER NOT NULL, time INTEGER NOT NULL
       ) STRICT;
     `)
+    // Once: a Durable Object has no user_version.
+    if (!ctx.storage.kv.get('has content')) ctx.storage.transactionSync(() => {
+      this.sql.exec(`
+        ALTER TABLE device ADD COLUMN content_key TEXT;
+        ALTER TABLE entry ADD COLUMN content_key_id TEXT;
+        ALTER TABLE entry ADD COLUMN content BLOB;
+      `)
+      ctx.storage.kv.put('has content', true)
+    })
     this.calls.resume()
   }
 
   /** For a user whom Google vouches for. */
-  signIn(deviceId: string, publicKey: string): Promise<Response> {
+  signIn(deviceId: string, publicKey: string, contentKey: string | null): Promise<Response> {
     return answer(() => this.exclusive(async () => {
       const token = tokens.newToken(this.ctx.id.toString())
       const parsed = (await tokens.parse(token))!
       const known = this.device(deviceId)
-      if (publicKey !== known?.public_key) await checkKey(publicKey)
-      const first = known ? null : await sealEntry(publicKey, { type: 'lines', lines } satisfies QueueItem)
+      await checkKeys(known, publicKey, contentKey)
+      const first = known ? null : await sealLines(publicKey)
       const now = Date.now()
       this.ctx.storage.transactionSync(() => {
         if (first) {
           this.sql.exec('INSERT INTO device (id, public_key, key_since, contact) VALUES (?, ?, ?, ?)', deviceId, publicKey, now, now)
           this.append(deviceId, 'lines', null, first, now)
         }
-        this.saveKey(deviceId, publicKey)
+        this.saveKeys(deviceId, publicKey, contentKey)
         tokens.start(this.sql, deviceId, parsed, now)
       })
       await this.schedule()
@@ -113,7 +125,7 @@ export class Person extends DurableObject<Env> {
           return new Response(null, { status: 204 })
         case 'GET /v1/keys': {
           const keys = this.sql.exec<{ public_key: string }>(
-            'SELECT public_key FROM device WHERE id <> ? AND token_end > ?', caller.id, Date.now())
+            'SELECT coalesce(content_key, public_key) AS public_key FROM device WHERE id <> ? AND token_end > ?', caller.id, Date.now())
           return Response.json({ publicKeys: Array.from(keys, key => key.public_key) })
         }
         case 'POST /v1/queue': return Response.json(await this.readQueue(caller, await readJson(request)))
@@ -188,7 +200,7 @@ export class Person extends DurableObject<Env> {
    */
   async change(items: [...QueueItem[], QueueItem], author?: string, write?: () => void): Promise<Receipt> {
     const devices = this.sql.exec<Device>('SELECT * FROM device').toArray()
-    const sealed = await Promise.all(devices.map(device => Promise.all(items.map(item => sealEntry(device.public_key, item)))))
+    const sealed = await Promise.all(devices.map(device => Promise.all(items.map(item => sealFor(device, item)))))
     const now = Date.now()
     const entries = this.ctx.storage.transactionSync(() => {
       write?.()
@@ -215,31 +227,34 @@ export class Person extends DurableObject<Env> {
     return this.sql.exec<Device>('SELECT * FROM device WHERE id = ?', id).toArray()[0]
   }
 
-  private append(deviceId: string, kind: QueueItem['type'], message: string | null, { keyId, bytes }: Sealed, arrival: number): QueueEntry {
+  private append(deviceId: string, kind: QueueItem['type'], message: string | null, { payload, content }: SealedItem, arrival: number): QueueEntry {
     const { last } = this.sql.exec<{ last: number }>('SELECT last FROM device WHERE id = ?', deviceId).one()
     const number = Math.max(Date.now(), last + 1)
     this.sql.exec('UPDATE device SET last = ? WHERE id = ?', number, deviceId)
-    this.sql.exec('INSERT INTO entry VALUES (?, ?, ?, ?, ?, ?, ?, ?)', deviceId, number, last, keyId, kind, message, bytes, arrival)
-    return { number, previous: last, keyId, payload: bytes.toBase64() }
+    return wire(this.sql.exec<Entry>(`
+      INSERT INTO entry (device, number, previous, key_id, kind, message, sealed, arrival, content_key_id, content)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+      deviceId, number, last, payload.keyId, kind, message, payload.bytes, arrival, content?.keyId ?? null, content?.bytes ?? null).one())
   }
 
-  /** A changed key starts its 7 days. */
-  private saveKey(deviceId: string, publicKey: string) {
+  /** A changed [publicKey] starts the 7 days of both. */
+  private saveKeys(deviceId: string, publicKey: string, contentKey: string | null) {
     this.sql.exec('UPDATE device SET public_key = ?1, key_since = ?2 WHERE id = ?3 AND public_key <> ?1', publicKey, Date.now(), deviceId)
+    if (contentKey) this.sql.exec('UPDATE device SET content_key = ?1 WHERE id = ?2 AND content_key IS NOT ?1', contentKey, deviceId)
   }
 
   private async readQueue(caller: { id: string; renew: boolean }, body: Record<string, unknown>): Promise<QueuePage> {
     const after = whole(body, 'after', 0)
     const publicKey = text(body, 'publicKey')
-    const fid = body.installationId === undefined ? null : text(body, 'installationId')
+    const contentKey = optional(body, 'contentKey')
+    const fid = optional(body, 'installationId')
     await this.exclusive(async () => {
-      const device = this.device(caller.id)!
-      if (publicKey !== device.public_key) await checkKey(publicKey)
+      await checkKeys(this.device(caller.id), publicKey, contentKey)
       const withoutLines = after === 0 &&
         this.sql.exec("SELECT 1 FROM entry WHERE device = ? AND kind = 'lines' LIMIT 1", caller.id).toArray().length === 0
-      const added = withoutLines ? await sealEntry(publicKey, { type: 'lines', lines } satisfies QueueItem) : null
+      const added = withoutLines ? await sealLines(publicKey) : null
       this.ctx.storage.transactionSync(() => {
-        this.saveKey(caller.id, publicKey)
+        this.saveKeys(caller.id, publicKey, contentKey)
         if (fid) {
           this.sql.exec('UPDATE device SET fid = NULL WHERE fid = ? AND id <> ?', fid, caller.id)
           this.sql.exec('UPDATE device SET fid = ? WHERE id = ?', fid, caller.id)
@@ -253,7 +268,7 @@ export class Person extends DurableObject<Env> {
       if (entries.length === PAGE || bytes > PAGE_BYTES) return { entries, more: true, renew: caller.renew }
       const entry = wire(row)
       entries.push(entry)
-      bytes += entry.payload.length
+      bytes += entry.payload.length + (entry.content?.length ?? 0)
     }
     return { entries, more: false, renew: caller.renew }
   }
@@ -261,9 +276,10 @@ export class Person extends DurableObject<Env> {
   private async confirm(deviceId: string, body: Record<string, unknown>): Promise<ConfirmReply> {
     const number = whole(body, 'number', 0)
     const publicKey = text(body, 'publicKey')
+    const contentKey = optional(body, 'contentKey')
     return this.exclusive(async () => {
-      if (publicKey !== this.device(deviceId)!.public_key) await checkKey(publicKey)
-      this.saveKey(deviceId, publicKey)
+      await checkKeys(this.device(deviceId), publicKey, contentKey)
+      this.saveKeys(deviceId, publicKey, contentKey)
       this.sql.exec('DELETE FROM entry WHERE device = ? AND number <= ?', deviceId, number)
       return { rotate: Date.now() - this.device(deviceId)!.key_since > KEY_AGE }
     })
@@ -285,14 +301,16 @@ export class Person extends DurableObject<Env> {
   }
 }
 
-const wire = ({ number, previous, key_id, sealed }: Entry): QueueEntry =>
-  ({ number, previous, keyId: key_id, payload: new Uint8Array(sealed).toBase64() })
+const wire = ({ number, previous, key_id, sealed, content_key_id, content }: Entry): QueueEntry => ({
+  number, previous, keyId: key_id, payload: new Uint8Array(sealed).toBase64(),
+  ...content_key_id && content && { contentKeyId: content_key_id, content: new Uint8Array(content).toBase64() },
+})
+
+const sealLines = async (publicKey: string): Promise<SealedItem> =>
+  ({ payload: await seal(publicKey, { type: 'lines', lines } satisfies QueueItem, 'entry') })
 
 /** Some keys only turn out to be damaged when something is sealed, and then no change would go through any more. */
-async function checkKey(publicKey: string) {
-  try {
-    await sealEntry(publicKey, {})
-  } catch {
-    throw invalid('publicKey')
-  }
+async function checkKeys(known: Device | undefined, publicKey: string, contentKey: string | null) {
+  if (publicKey !== known?.public_key) await seal(publicKey, {}, 'entry').catch(() => { throw invalid('publicKey') })
+  if (contentKey && contentKey !== known?.content_key) await seal(contentKey, {}, 'content').catch(() => { throw invalid('contentKey') })
 }

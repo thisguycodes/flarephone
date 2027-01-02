@@ -10,6 +10,7 @@ This is an early version: it is not connected to the phone network yet. Whatever
 • If you like, it offers itself when you dial in your phone's own Phone app
 • Names come from your contacts, if you allow it
 • Your messages stay on your phone. The server deletes them once your phone has them
+• They are encrypted there, and can only be read while your phone is unlocked. Calls still ring when it is locked
 • Use it on several phones with the same account. A new phone can get your messages from the old one, encrypted from phone to phone
 • Follows your phone's colors, in light and dark
 

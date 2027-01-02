@@ -16,12 +16,12 @@ import kotlinx.coroutines.withContext
  */
 
 /** Closes the app and deletes everything it has stored. Does not return. */
-suspend fun eraseAppData(context: Context) {
+suspend fun eraseAppData(context: Context, encryption: Encryption) {
     withContext(Dispatchers.IO) { eraseMarker(context).createNewFile() }
     WorkManager.getInstance(context).cancelAllWork().await()
     context.getSystemService(NotificationManager::class.java).cancelAll()
     context.getSystemService(ActivityManager::class.java).appTasks.forEach { it.finishAndRemoveTask() }
-    withContext(Dispatchers.IO) { deleteAppData(context) }
+    withContext(Dispatchers.IO) { deleteAppData(context, encryption) }
     Process.killProcess(Process.myPid())
 }
 
@@ -37,17 +37,19 @@ fun eraseMockData(context: Context) {
  * To be called before anything opens a file. Deletes once more: until the process of [eraseAppData] was
  * gone, something in it could still write, and it may have been stopped halfway.
  */
-fun finishErasing(context: Context) {
+fun finishErasing(context: Context, encryption: Encryption) {
     val marker = eraseMarker(context)
     if (!marker.exists()) return
-    deleteAppData(context)
+    deleteAppData(context, encryption)
     marker.delete()
 }
 
 private fun eraseMarker(context: Context) = File(context.dataDir, "erase")
 
 /** Leaves the top folders, which Android has made, and what it links to from there. */
-private fun deleteAppData(context: Context) {
+private fun deleteAppData(context: Context, encryption: Encryption) {
+    // What may linger on the flash cannot be read without them.
+    encryption.deleteKeys()
     for (file in context.dataDir.listFiles().orEmpty()) {
         when {
             file == eraseMarker(context) || Files.isSymbolicLink(file.toPath()) -> continue

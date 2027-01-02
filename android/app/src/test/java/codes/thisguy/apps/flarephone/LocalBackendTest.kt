@@ -1,14 +1,10 @@
 package codes.thisguy.apps.flarephone
 
-import android.content.Context
-import android.content.ContextWrapper
 import android.net.Uri
-import androidx.room.Room
 import codes.thisguy.apps.flarephone.backend.BackendException
 import codes.thisguy.apps.flarephone.backend.BackendJson
 import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.CallEndReason
-import codes.thisguy.apps.flarephone.backend.Identity
 import codes.thisguy.apps.flarephone.backend.Line
 import codes.thisguy.apps.flarephone.backend.MessageStatus
 import codes.thisguy.apps.flarephone.backend.QueueEntry
@@ -16,7 +12,11 @@ import codes.thisguy.apps.flarephone.backend.QueueRequest
 import codes.thisguy.apps.flarephone.backend.RetrofitBackendApi
 import codes.thisguy.apps.flarephone.backend.TokenRenewal
 import codes.thisguy.apps.flarephone.backend.backendClient
-import codes.thisguy.apps.flarephone.data.AppDatabase
+import codes.thisguy.apps.flarephone.data.PhoneDatabase
+import codes.thisguy.apps.flarephone.data.PlainData
+import codes.thisguy.apps.flarephone.data.Vault
+import codes.thisguy.apps.flarephone.data.identity
+import codes.thisguy.apps.flarephone.data.phoneContext
 import codes.thisguy.apps.flarephone.data.Conversation
 import codes.thisguy.apps.flarephone.data.DefaultSessionRepository
 import codes.thisguy.apps.flarephone.data.FakeContactNames
@@ -37,6 +37,7 @@ import codes.thisguy.apps.flarephone.telecom.CallPhase
 import codes.thisguy.apps.flarephone.telecom.FakeCallHost
 import codes.thisguy.apps.flarephone.telecom.FakeMedia
 import codes.thisguy.apps.flarephone.telecom.FakeTelecom
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -61,7 +62,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 
 private const val NUMBER = "+12025550123"
 private const val UNDELIVERABLE = "+12025550104"
@@ -97,32 +97,30 @@ class LocalBackendTest {
     /** An installation of the app. */
     private inner class Phone {
         private val name = UUID.randomUUID().toString()
-        private val context: Context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
-            override fun getFilesDir() = File(super.getFilesDir(), name).apply { mkdirs() }
-            override fun getCacheDir() = File(super.getCacheDir(), name).apply { mkdirs() }
-        }
+        val context = phoneContext(name)
         private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
         private val scope = CoroutineScope(SupervisorJob() + main)
-        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
-        val identityFile = File(context.filesDir, "identity.json")
-        val identity = Identity(identityFile).apply { installationId = name }
+        val phone = PhoneDatabase.open(context, TestEncryption)
+        val identity = identity(context).apply { installationId = name }
+        private val vault = Vault(context, TestEncryption, identity, PlainData(context, phone, identity), scope) {}
+        val db get() = runBlocking { vault.db() }
         val api: RetrofitBackendApi = RetrofitBackendApi.create("$server/v1/", backendClient(identity) { tokens.tokenAfter(it) })
         val tokens: TokenRenewal = TokenRenewal(identity, api)
         val notifications = RecordingNotifications()
         private val names = FakeContactNames(mapOf(NUMBER to "ThisGuy"))
         val session = DefaultSessionRepository(
-            db, api, identity, scope, integrityToken = { error("not asked for") }, forgetGoogleAccount = {}, eraseAppData = {},
+            phone, vault, api, identity, scope, integrityToken = { error("not asked for") }, forgetGoogleAccount = {}, eraseAppData = {},
         )
-        val queue = QueueStore(db, identity, notifications, names)
-        val sync = Sync(context, db, api, identity, tokens, queue, upToDate = {})
-        val history = History(context, db, api, identity, sync, queue, requestSync = {})
-        val messages = MessageRepository(context, db, notifications, scope, requestSync = {})
+        val queue = QueueStore(context, phone, vault, identity, notifications, names)
+        val sync = Sync(context, phone, vault, api, identity, tokens, queue, upToDate = {})
+        val history = History(context, phone, vault, api, identity, sync, queue, requestSync = {})
+        val messages = MessageRepository(context, vault, phone, notifications, scope, requestSync = {})
         val media = mutableListOf<FakeMedia>()
         private val calls = CallManager(
-            scope, api, { FakeMedia().also(media::add) }, db.callDao(), notifications, FakeCallHost(),
+            scope, api, { FakeMedia().also(media::add) }, queue::add, FakeCallHost(),
         )
         val handler = PushHandler(
-            session, identity, db, queue, names, ring = { call, name -> withContext(main) { calls.onIncomingCall(call, name) } },
+            session, identity, phone, queue, names, ring = { call, name -> withContext(main) { calls.onIncomingCall(call, name) } },
             upToDate = {}, requestSync = {},
         )
 
@@ -163,6 +161,7 @@ class LocalBackendTest {
         fun close() {
             scope.cancel()
             db.close()
+            phone.close()
             main.close()
         }
     }
@@ -220,7 +219,7 @@ class LocalBackendTest {
         val refused = phone.text(null, NUMBER, OutgoingAttachment(Uri.fromFile(picture), "image/jpeg", "picture.jpg"))
         // The backend refuses it without reading it all. If the connection ends first, the app does not see the answer and tries again.
         until("the refusal") { phone.sync.run() && phone.message(refused)!!.status == MessageStatus.FAILED }
-        expectRefusal(404, "not_found") { phone.api.downloadFile(1, 0) }
+        expectRefusal(404, "not_found") { phone.api.downloadFile(1, 0, ByteArrayOutputStream()) }
     }
 
     @Test
@@ -232,15 +231,33 @@ class LocalBackendTest {
         first.text("Hello")
         until("the reply") { first.reply("You said: \"Hello\"") != null }
         assertTrue(first.sync.run())
-        val state = first.db.stateDao().get()!!
+        val state = first.phone.stateDao().get()!!
         assertEquals(state.last, state.confirmed)
-        assertEquals(emptyList<QueueEntry>(), first.api.readQueue(QueueRequest(state.last, first.identity.publicKey)).entries)
+        assertEquals(emptyList<QueueEntry>(), first.api.readQueue(QueueRequest(state.last, first.identity.publicKey, null)).entries)
 
         val second = Phone()
         assertTrue(second.signIn(user))
         first.api.logout()
         second.api.logout()
         assertFalse(Phone().signIn(user))
+    }
+
+    @Test
+    fun `a locked phone gets everything but the texts, and those once it is unlocked`() = runBlocking {
+        val user = UUID.randomUUID().toString()
+        val phone = signedIn(user)
+        val id = phone.text("Hello")
+        setLocked(true)
+        until("the reply") { phone.notifications.shown.isNotEmpty() }
+        assertEquals("ThisGuy" to null, phone.notifications.shown.single().let { it.name to it.text })
+        assertEquals(listOf(id), phone.all().map { it.id })
+        assertTrue(phone.sync.run())
+        val state = phone.phone.stateDao().get()!!
+        assertEquals(state.last, state.confirmed)
+        setLocked(false)
+        phone.queue.settle()
+        assertEquals(MessageStatus.DELIVERED, phone.message(id)!!.status)
+        assertEquals(ReadState.UNREAD, phone.reply("You said: \"Hello\"")!!.read)
     }
 
     @Test
@@ -274,17 +291,17 @@ class LocalBackendTest {
         assertNotEquals(null, phone.identity.token.value)
 
         // Signing in again ends the token that is in use elsewhere. The renewal after the 401 is refused as well.
-        val copy = Identity(phone.identityFile)
+        val copy = identity(phone.context)
         val tokens = arrayOfNulls<TokenRenewal>(1)
         val api = RetrofitBackendApi.create("$server/v1/", backendClient(copy) { tokens[0]!!.tokenAfter(it) })
         tokens[0] = TokenRenewal(copy, api)
         phone.signIn()
-        expectRefusal(401, BackendException.UNAUTHORIZED) { api.readQueue(QueueRequest(0, copy.publicKey)) }
+        expectRefusal(401, BackendException.UNAUTHORIZED) { api.readQueue(QueueRequest(0, copy.publicKey, null)) }
         assertNull(copy.token.value)
 
         assertTrue(phone.sync.run())
         phone.api.logout()
-        expectRefusal(401, BackendException.UNAUTHORIZED) { phone.api.readQueue(QueueRequest(0, phone.identity.publicKey)) }
+        expectRefusal(401, BackendException.UNAUTHORIZED) { phone.api.readQueue(QueueRequest(0, phone.identity.publicKey, null)) }
         withTimeout(5_000) { phone.session.state.first { it is SessionState.LoggedIn && it.signInAgain } }
         Unit
     }
@@ -306,7 +323,7 @@ class LocalBackendTest {
         until("the refusal of the tone") { !phone.call!!.dtmfSupported }
         assertEquals(CallPhase.ACTIVE, phone.call!!.phase)
         phone.onCall { active!!.hangup() }
-        until("the end") { phones.all { it.db.callDao().hasEnded(id) } }
+        until("the end") { phones.all { it.db.callDao().byId(id)?.endReason != null } }
         for (each in phones) each.db.callDao().byId(id)!!.run {
             assertEquals(CallDirection.OUTBOUND to NUMBER, direction to remoteNumber)
             assertEquals(CallEndReason.LOCAL_HANGUP, endReason)

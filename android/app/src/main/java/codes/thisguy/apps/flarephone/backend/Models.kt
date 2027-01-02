@@ -1,6 +1,10 @@
 package codes.thisguy.apps.flarephone.backend
 
+import codes.thisguy.apps.flarephone.data.Attachment
+import codes.thisguy.apps.flarephone.data.decrypt
+import codes.thisguy.apps.flarephone.data.decryptedLength
 import java.io.File
+import java.io.InputStream
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -17,6 +21,7 @@ data class LoginRequest(
     val idToken: String,
     val deviceId: String,
     val publicKey: String,
+    val contentKey: String?,
     /** The answer to [ApiError.challenge]. */
     val integrityToken: String? = null,
 )
@@ -121,7 +126,7 @@ sealed interface CallEvent {
 
 /** Asks for the entries after number [after]; 0 starts from the beginning. */
 @Serializable
-data class QueueRequest(val after: Long, val publicKey: String, val installationId: String? = null)
+data class QueueRequest(val after: Long, val publicKey: String, val contentKey: String?, val installationId: String? = null)
 
 /** [more] entries are waiting; it is time to [renew] the token. */
 @Serializable
@@ -129,7 +134,8 @@ data class QueuePage(val entries: List<QueueEntry>, val more: Boolean, val renew
 
 /**
  * One change, sealed for this device ([SealingKey]). [previous] is the number of the entry before
- * it, 0 for the first. [payload] is a [QueueItem], sealed and base64.
+ * it, 0 for the first. [payload] is a [QueueItem], sealed and base64, and [content] the [MessageContent] of a message, sealed
+ * for the other key.
  */
 @Serializable
 data class QueueEntry(
@@ -138,6 +144,8 @@ data class QueueEntry(
     // Both empty only in a push that has no room for them.
     val keyId: String = "",
     val payload: String = "",
+    val contentKeyId: String? = null,
+    val content: String? = null,
 )
 
 @Serializable
@@ -168,6 +176,8 @@ sealed interface QueueItem {
         val endReason: CallEndReason = CallEndReason.UNKNOWN,
         val answeredAt: Long? = null,
         val endedAt: Long,
+        /** See [codes.thisguy.apps.flarephone.data.CallStart]. Never on the wire. */
+        val telecomId: String? = null,
     ) : QueueItem
 
     @Serializable
@@ -181,14 +191,11 @@ sealed interface QueueItem {
 
 /** Everything up to [number] is stored here and may be deleted. */
 @Serializable
-data class ConfirmRequest(val number: Long, val publicKey: String)
+data class ConfirmRequest(val number: Long, val publicKey: String, val contentKey: String?)
 
-/** It is time for a new key pair: [rotate]. */
+/** It is time for new key pairs: [rotate]. */
 @Serializable
 data class ConfirmReply(val rotate: Boolean)
-
-/** [bytes] are sealed for the key [keyId]. */
-class SealedFile(val keyId: String, val bytes: ByteArray)
 
 @Serializable
 data class ReadRequest(val messageIds: List<String>)
@@ -223,17 +230,19 @@ data class Message(
     val from: String,
     /** The remote parties: one for SMS, several for group MMS. */
     val participants: List<String>,
+    /** Only from a backend that did not have a content key of this phone yet, see [MessageContent]. */
     val text: String? = null,
-    val media: List<MediaRef> = emptyList(),
+    /** How many. */
+    val files: Int = 0,
     val status: MessageStatus,
     val sentAt: Long,
     /** Counts how often the user had it sent, from 1. */
     val attempt: Int,
 )
 
-/** A file of a message is addressed by its position in [Message.media]. */
+/** The part of a [Message] that only an unlocked phone can read. */
 @Serializable
-data class MediaRef(val contentType: String, val fileName: String? = null)
+data class MessageContent(val text: String? = null, val files: List<Attachment> = emptyList())
 
 @Serializable
 data class SendMessageRequest(
@@ -243,8 +252,11 @@ data class SendMessageRequest(
     val attempt: Int,
 )
 
-/** A file sent along with a [SendMessageRequest]. */
-class MessageFile(val file: File, val contentType: String, val fileName: String?)
+/** A file sent along with a [SendMessageRequest]; here it is encrypted with [key]. */
+class MessageFile(private val file: File, private val key: String, val contentType: String, val fileName: String?) {
+    val length: Long get() = decryptedLength(file.length())
+    fun open(): InputStream = file.decrypt(key)
+}
 
 // ---- Errors -----------------------------------------------------------------------------------
 

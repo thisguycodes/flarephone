@@ -30,6 +30,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import codes.thisguy.apps.flarephone.AppIntents
 import codes.thisguy.apps.flarephone.PhoneApplication
+import codes.thisguy.apps.flarephone.TestApplication
 import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.GoogleAccount
 import codes.thisguy.apps.flarephone.backend.QueueItem
@@ -79,7 +80,7 @@ class AnswerShadow : ShadowService() {
 
 /** Calls dialled in the phone's own Phone app, in the whole app against the mock backend. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = PhoneApplication::class, shadows = [AnswerShadow::class])
+@Config(application = TestApplication::class, shadows = [AnswerShadow::class])
 class CallRedirectionTest {
     @get:Rule
     val compose = createEmptyComposeRule()

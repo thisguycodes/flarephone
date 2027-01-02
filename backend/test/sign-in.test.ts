@@ -6,7 +6,7 @@ import { call, Device, ok, personOf, refused } from './device'
 import { idToken, outside } from './fakes'
 
 const phone = new Device()
-await phone.newKey()
+await phone.newKeys()
 const login = (token: string, change = {}) =>
   call('POST', '/auth/google', { idToken: token, deviceId: phone.id, publicKey: phone.publicKey, ...change })
 
@@ -50,6 +50,7 @@ it('refuses what the contract does not allow', async () => {
   await refused(await login(token, { deviceId: 'phone' }), 400, 'invalid_request')
   await refused(await login(token, { publicKey: undefined }), 400, 'invalid_request')
   await refused(await login(token, { publicKey: btoa('short') }), 400, 'invalid_request')
+  await refused(await login(token, { contentKey: btoa('short') }), 400, 'invalid_request')
   await refused(await login(token, { publicKey: new Uint8Array(1216).fill(255).toBase64() }), 400, 'invalid_request')
   await refused(await call('POST', '/auth/google', '{"idToken": secret'), 400, 'invalid_request')
   await refused(await call('POST', '/auth/google', '[]'), 400, 'invalid_request')
@@ -95,13 +96,18 @@ it('tells whether another device is signed in', async () => {
 it('tells the keys of the other signed-in devices of the same person', async () => {
   const [one, two, somebody] = [await Device.signIn('with-keys'), await Device.signIn('with-keys'), await Device.signIn('with-one-phone')]
   const keys = async (device: Device) => (await ok<{ publicKeys: string[] }>(await device.request('GET', '/keys'))).publicKeys
-  expect(await keys(one)).toEqual([two.publicKey])
+  expect(await keys(one)).toEqual([two.contentKey])
   expect(await keys(somebody)).toEqual([])
 
-  await two.newKey()
+  await two.newKeys()
   await two.read()
+  expect(await keys(one)).toEqual([two.contentKey])
+  expect(await keys(two)).toEqual([one.contentKey])
+  // One with the app as it was before.
+  await runInDurableObject(personOf('with-keys'), (_, { storage: { sql } }) => {
+    sql.exec('UPDATE device SET content_key = NULL WHERE id = ?', two.id)
+  })
   expect(await keys(one)).toEqual([two.publicKey])
-  expect(await keys(two)).toEqual([one.publicKey])
   await refused(await call('GET', '/keys'), 401, 'unauthorized')
 
   await two.request('POST', '/auth/logout')

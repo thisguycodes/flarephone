@@ -3,12 +3,12 @@ package codes.thisguy.apps.flarephone.backend
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import retrofit2.Call
-import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
+import retrofit2.http.Streaming
 
 /** Retrofit mapping of docs/backend-api.yaml. Paths are relative to the `/v1/` base URL. */
 internal interface BackendService {
@@ -45,8 +45,9 @@ internal interface BackendService {
     @POST("queue/confirm")
     suspend fun confirmQueue(@Body request: ConfirmRequest): ConfirmReply
 
+    @Streaming
     @GET("queue/{number}/files/{position}")
-    suspend fun downloadFile(@Path("number") number: Long, @Path("position") position: Int): Response<ResponseBody>
+    suspend fun downloadFile(@Path("number") number: Long, @Path("position") position: Int): ResponseBody
 
     @PUT("messages/{messageId}")
     suspend fun sendMessage(@Path("messageId") messageId: String, @Body message: RequestBody): Receipt

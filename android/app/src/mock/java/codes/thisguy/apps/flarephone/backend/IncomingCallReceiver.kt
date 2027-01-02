@@ -16,12 +16,16 @@ import codes.thisguy.apps.flarephone.appContainer
  *
  *     adb shell cmd deviceidle tempwhitelist -d 10000 codes.thisguy.apps.flarephone.mock
  *
+ * With `--es text Hello` it is a text from that number instead.
+ *
  * Needs the one-time setup in the app: sign in and allow the microphone and notifications.
  * Without it the call goes the way of every refused call; while signed out it is ignored.
  */
 class IncomingCallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val number = intent.getStringExtra("number") ?: return
-        (context.appContainer.backend as FakeBackendApi).simulateIncomingCall(number)
+        val backend = context.appContainer.backend as FakeBackendApi
+        val text = intent.getStringExtra("text") ?: return backend.simulateIncomingCall(number).let {}
+        backend.simulateIncomingMessage(FakeBackendApi.LINES.first().id, listOf(number), text)
     }
 }

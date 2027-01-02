@@ -8,12 +8,11 @@ import androidx.room.withTransaction
 import codes.thisguy.apps.flarephone.backend.BackendApi
 import codes.thisguy.apps.flarephone.backend.BackendJson
 import codes.thisguy.apps.flarephone.backend.Identity
-import codes.thisguy.apps.flarephone.backend.MediaRef
 import codes.thisguy.apps.flarephone.backend.Message
+import codes.thisguy.apps.flarephone.backend.MessageContent
 import codes.thisguy.apps.flarephone.backend.MessageStatus
 import codes.thisguy.apps.flarephone.backend.QueueItem
 import codes.thisguy.apps.flarephone.backend.Sealing
-import codes.thisguy.apps.flarephone.data.Attachment.Place
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -45,7 +44,8 @@ enum class Received {
  */
 class History(
     private val context: Context,
-    private val db: AppDatabase,
+    private val phone: PhoneDatabase,
+    private val vault: Vault,
     private val backend: BackendApi,
     private val identity: Identity,
     private val sync: Sync,
@@ -53,22 +53,12 @@ class History(
     /** Runs [Sync]. */
     private val requestSync: () -> Unit,
 ) {
-    /** [messages]: how many, roughly, to show how far it is. */
-    @Serializable
-    private class Header(val ownerId: String, val messages: Int)
-
-    /** Its files follow, each after its length, or -1 for one that is missing. */
-    @Serializable
-    private class Entry(val message: Message, val read: Boolean)
-
     /** [files] as they have come, before they get their place. */
     private class Incoming(val entry: Entry, val files: List<File?>)
 
-    private val messages = db.messageDao()
-    private val calls = db.callDao()
     private val folder = File(context.cacheDir, FOLDER)
 
-    fun isOwn(code: PairingCode) = code.isFor(identity.publicKey)
+    fun isOwn(code: PairingCode) = identity.contentKey?.let(code::isFor) == true
 
     // ---- The phone that has the messages ---------------------------------------------------------
 
@@ -79,49 +69,17 @@ class History(
     suspend fun write(code: PairingCode, progress: (Float) -> Unit): File? = withContext(Dispatchers.IO) {
         // What waits for this phone alone must come along.
         if (!sync.run()) throw IOException("The sync is not complete")
+        val db = vault.db()
+        queue.settle()
+        val ownerId = checkNotNull(phone.stateDao().get()).ownerId
         val publicKey = backend.publicKeys().firstOrNull(code::isFor) ?: return@withContext null
         val file = File(newFolder(), FILE_NAME)
         try {
-            file.outputStream().buffered().use { write(it, publicKey, code, progress) }
+            file.outputStream().buffered().use { context.writeHistory(db, ownerId, it, publicKey, code, progress) }
             file
         } catch (e: Throwable) {
             file.delete()
             throw e
-        }
-    }
-
-    suspend fun write(out: OutputStream, publicKey: String, code: PairingCode, progress: (Float) -> Unit) {
-        val key = ByteArray(KEY_BYTES).also(SecureRandom()::nextBytes)
-        out.write(Sealing.seal(publicKey, key, code.purpose))
-        val encrypted = EncryptingStream(out, key)
-        val data = DataOutputStream(encrypted)
-        val total = messages.count()
-        data.writeJson(Header(checkNotNull(db.stateDao().get()).ownerId, total))
-        var done = 0
-        var last = ""
-        while (true) {
-            val page = messages.page(after = last, PAGE).ifEmpty { break }
-            // One that is still to be sent reaches the other phone when it is.
-            page.filter { it.status != MessageStatus.QUEUED }.forEach { data.writeMessage(it) }
-            last = page.last().id
-            done += page.size
-            progress(done / total.toFloat())
-        }
-        data.writeInt(0)
-        data.writeJson(calls.all().flatMap { it.toItems() })
-        encrypted.finish()
-    }
-
-    private fun DataOutputStream.writeMessage(record: MessageRecord) {
-        writeJson(Entry(record.toMessage(), read = record.read != ReadState.UNREAD))
-        record.attachments.forEachIndexed { position, attachment ->
-            val file = context.messageFile(record.id, position)
-            if (attachment.place != Place.HERE || !file.isFile) {
-                writeLong(-1)
-            } else {
-                writeLong(file.length())
-                file.inputStream().use { it.copyTo(this) }
-            }
         }
     }
 
@@ -132,8 +90,9 @@ class History(
      * one was read to its end or [stopExpecting].
      */
     suspend fun newCode(): PairingCode? = withContext(Dispatchers.IO) {
-        db.stateDao().expectHistory()
-        if (sync.run()) PairingCode(identity.publicKey) else null
+        vault.db()
+        phone.stateDao().expectHistory()
+        if (sync.run()) PairingCode(checkNotNull(identity.contentKey)) else null
     }
 
     /** Once the code is gone, no file can be read any more. */
@@ -166,28 +125,31 @@ class History(
 
     private suspend fun read(input: InputStream, code: PairingCode, progress: (Float) -> Unit): Received {
         val sealed = input.readNBytes(Sealing.ENCAPSULATED_BYTES + KEY_BYTES + Sealing.TAG_BYTES)
+        val db = vault.db()
         val key = try {
-            identity.key(code.keyId)?.open(sealed, code.purpose)
+            db.contentKeyDao().byId(code.keyId)?.key?.open(sealed, code.purpose)
         } catch (_: GeneralSecurityException) {
             null
         } ?: return Received.WRONG_FILE
         val data = DataInputStream(DecryptingStream(input, key))
         val header = data.readJson<Header>()
-        if (header?.ownerId != db.stateDao().get()?.ownerId) return Received.WRONG_FILE
+        if (header?.ownerId != phone.stateDao().get()?.ownerId) return Received.WRONG_FILE
 
         val incoming = newFolder()
         try {
             var done = 0
             generateSequence { data.readMessage(incoming) }.chunked(PAGE).forEach { page ->
-                db.withTransaction { page.forEach { merge(it) } }
+                val arrived = db.withTransaction { page.flatMap { merge(db.messageDao(), it) } }
+                // Only now: a file without its key would be useless. If it stops before, the next try brings the files.
+                arrived.forEach { (file, place) -> file.renameTo(place) }
                 done += page.size
                 progress(done / header!!.messages.toFloat())
             }
             val items = data.readJson<List<QueueItem>>().orEmpty()
             db.withTransaction {
                 for (item in items) {
-                    if (item is QueueItem.CallStarted) calls.insertStart(item.toStart(telecomId = null))
-                    if (item is QueueItem.CallEnded) calls.insertEnd(item.toEnd())
+                    if (item is QueueItem.CallStarted) db.callDao().insertStart(item.toStart(telecomId = null))
+                    if (item is QueueItem.CallEnded) db.callDao().insertEnd(item.toEnd())
                 }
             }
         } finally {
@@ -200,7 +162,7 @@ class History(
     /** Null at the end of the messages. */
     private fun DataInputStream.readMessage(folder: File): Incoming? {
         val entry = readJson<Entry>() ?: return null
-        val files = List(entry.message.media.size) {
+        val files = List(entry.message.files) {
             val length = readLong()
             if (length == -1L) null else File.createTempFile("file", null, folder).also { copy(length, it) }
         }
@@ -220,21 +182,27 @@ class History(
         out.fd.sync()
     }
 
-    private suspend fun merge(incoming: Incoming) {
-        val message = incoming.entry.message
-        val read = if (incoming.entry.read) ReadState.READ else ReadState.UNREAD
+    /** Returns the files that are to be moved, with their places. */
+    private suspend fun merge(messages: MessageDao, incoming: Incoming): List<Pair<File, File>> {
+        val (message, content, isRead) = incoming.entry.run { Triple(message, content, read) }
+        val read = if (isRead) ReadState.READ else ReadState.UNREAD
         val known = messages.byIds(listOf(message.id)).firstOrNull()
-        val attachments = message.media.mapIndexed { position, media ->
+        val missing = phone.fileDao().of(message.id).map { it.position }
+        val arrived = mutableListOf<Pair<File, File>>()
+        val attachments = content.files.mapIndexed { position, attachment ->
+            val place = context.mediaFile(message.id, position)
+            val file = incoming.files[position]
             // Here already, or about to be fetched.
-            known?.attachments?.getOrNull(position)?.takeIf { it.place != Place.GONE }?.let { return@mapIndexed it }
-            val arrived = incoming.files[position]?.renameTo(context.messageFile(message.id, position)) == true
-            Attachment(media.contentType, media.fileName, if (arrived) Place.HERE else Place.GONE)
+            val keep = file == null || position in missing || known != null && place.isFile
+            if (!keep) arrived += file to place
+            known?.attachments?.getOrNull(position)?.takeIf { keep } ?: attachment
         }
         messages.upsert(
             known?.advancedTo(message.attempt, message.status, message.sentAt)
                 ?.copy(attachments = attachments, read = if (known.read == ReadState.UNREAD) read else known.read)
-                ?: message.toRecord(attachments, read),
+                ?: message.toRecord(content, read),
         )
+        return arrived
     }
 
     // ---- Files ---------------------------------------------------------------------------------------
@@ -256,9 +224,53 @@ class History(
 
         /** What the user looks for on the other phone. */
         const val FILE_NAME = "Flarephone messages"
-        private const val KEY_BYTES = 32
-        private const val PAGE = 100
     }
+}
+
+private const val KEY_BYTES = 32
+private const val PAGE = 100
+
+/** [messages]: how many, roughly, to show how far it is. */
+@Serializable
+private class Header(val ownerId: String, val messages: Int)
+
+/** Its files follow, encrypted as they are stored, each after its length, or -1 for one that is missing. */
+@Serializable
+private class Entry(val message: Message, val content: MessageContent, val read: Boolean)
+
+/** Writes the history in [db], of the user [ownerId], for the phone that has [code] and [publicKey]. */
+suspend fun Context.writeHistory(
+    db: AppDatabase, ownerId: String, out: OutputStream, publicKey: String, code: PairingCode, progress: (Float) -> Unit,
+) {
+    val messages = db.messageDao()
+    val key = ByteArray(KEY_BYTES).also(SecureRandom()::nextBytes)
+    out.write(Sealing.seal(publicKey, key, code.purpose))
+    val encrypted = EncryptingStream(out, key)
+    val data = DataOutputStream(encrypted)
+    val total = messages.count()
+    data.writeJson(Header(ownerId, total))
+    var done = 0
+    var last = ""
+    while (true) {
+        val page = messages.page(after = last, PAGE).ifEmpty { break }
+        // One that is still to be sent reaches the other phone when it is.
+        page.filter { it.status != MessageStatus.QUEUED }.forEach { record ->
+            data.writeJson(Entry(record.toMessage(), MessageContent(record.text, record.attachments), read = record.read != ReadState.UNREAD))
+            record.attachments.indices.forEach { data.writeFile(mediaFile(record.id, it)) }
+        }
+        last = page.last().id
+        done += page.size
+        progress(done / total.toFloat())
+    }
+    data.writeInt(0)
+    data.writeJson(db.callDao().all().flatMap { it.toItems() })
+    encrypted.finish()
+}
+
+private fun DataOutputStream.writeFile(file: File) {
+    if (!file.isFile) return writeLong(-1)
+    writeLong(file.length())
+    file.inputStream().use { it.copyTo(this) }
 }
 
 private inline fun <reified T> DataOutputStream.writeJson(value: T) {
@@ -277,8 +289,8 @@ private inline fun <reified T> DataInputStream.readJson(): T? {
 private fun MessageRecord.toMessage(): Message {
     val conversation = Conversation.parse(conversationId)
     return Message(
-        id, conversation.lineId, direction, from.orEmpty(), conversation.participants, text,
-        attachments.map { MediaRef(it.contentType, it.fileName) }, status, sentAt, attempt,
+        id, conversation.lineId, direction, from.orEmpty(), conversation.participants, files = attachments.size, status = status, sentAt = sentAt,
+        attempt = attempt,
     )
 }
 

@@ -100,13 +100,18 @@ the user, until that phone has stored it, for 30 days at most.
 - **When Android sets up a new phone from the old one**, it copies the messages, too, if the user has it copy the apps. The
   app then opens with them and asks for the sign-in; until then they can only be read. The new phone is a device of its own:
   the token and the private keys are never copied. Texts that were still to be sent are sent from both phones, which the
-  backend notices, so each goes out once. Those older than 30 days at the sign-in are marked "Not sent" instead. A picture
+  backend notices, so each goes out once. Those older than 30 days by then are marked "Not sent" instead. A picture
   that the old phone had not loaded yet is missing on the new one. Only the same account can sign in.
+- **The old phone has to be unlocked while Android copies the app**, or nothing of it is copied; then use the code. The keys
+  cannot leave the phone, so the texts and the list of calls go to the new phone unencrypted by this app, and lie on both in
+  that form for a moment: on the old one while Android copies, on the new one until the app is first opened there.
 - **What comes between Android's copy and the sign-in on the new phone is only on the old one**, and the app does not say so.
   [Get it from there](#messages-from-another-phone) before you reset the old phone.
 - Android has no such copy for a **work profile**. It is not there either for a phone that is already set up. There, use
   the code.
 - Nothing goes into Android's cloud backup.
+- A text typed without a network goes out as soon as there is one, also while the phone is locked. After 30 days without
+  one it is marked "Not sent".
 - Signing out deletes the messages from the phone and closes the app. So does clearing its storage.
 - Up to version 0.1.31 there was a backup in Google Drive, which the app no longer reads. To delete it: Google Drive on the
   web > Settings > Manage apps > Flarephone > Delete hidden app data.
@@ -114,6 +119,52 @@ the user, until that phone has stored it, for 30 days at most.
 Not tried on a phone yet: Android's copy. Other things to know about a work profile: while it is paused, the app does not
 ring; after a restart it rings only once the work lock has been entered; do not install the app in both profiles, or both
 ring.
+
+### While the phone is locked
+
+Messages and the history of calls are encrypted with a key that Android gives out only while the phone is unlocked. The app has no
+lock of its own.
+
+| Locked | |
+|---|---|
+| Calls | Ring and are answered as always, with the name of the caller |
+| A new text | Is announced with its sender and "New message". After unlocking, its words take the place of that, at the latest when the app is opened |
+| Everything else | Goes on: texts and pictures are received, those that waited for the network are sent, and the backend deletes what has arrived |
+
+How: there are two keys in Android's Keystore, which cannot be read out. The *main key* works only while the phone is unlocked, and
+protects `messages.db` and, through it, the pictures. The *push key* always works, and protects `phone.db`: whose phone this
+is, its lines, its token, and what is on its way. The backend encrypts the words of a message and the keys of its pictures apart from
+the rest, for a key pair whose private half is in `messages.db`. A locked phone stores them as they came. The databases are
+[SQLCipher](https://www.zetetic.net/sqlcipher/) (BSD-style license, © ZETETIC LLC).
+
+This is for a phone that somebody else has in their hands, locked. **It does not protect**
+
+- a phone without a screen lock, or from anybody who can unlock it. With Smart Lock or the like, unlocked is what Android calls
+  unlocked.
+- against an attack on the running system of the locked phone. Until Android ends the app's process, the key of the database
+  and texts shown last are still in its memory. What the push key protects is safe from copying the storage, but not from somebody
+  who can run code as this app.
+- notifications. One that came while the phone was unlocked shows its text on the lock screen, if Android's settings allow that.
+  Android's notification history keeps them, if it is on.
+- **Android's own call log**, which has the app's calls with number and time. Apps with the permission for the call log read it.
+- who has written since the phone was locked, the calls of about the last day, texts that are still to be sent, the
+  user's address and lines: all of that is under the push key.
+
+Other things to know:
+
+- Changing or removing the screen lock keeps the messages; they are protected again from the next locking on.
+- If Android's Keystore loses the keys, which should not happen, the app stops when it is opened, and does not ring. Clear its storage,
+  sign in, and get the messages from another phone.
+- The recent apps show an empty card, because Android would store the picture of the app outside of this encryption.
+  Screenshots are possible.
+- The first start after the update from an unencrypted version takes the old data over, once the phone is unlocked. Calls and texts
+  come in meanwhile. Until it is done the lists show that they are loading, and the old files stay as they were.
+- In a **new work profile** Android refuses the key until the phone has been locked and unlocked once, or restarted. The
+  sign-in waits for that and says so.
+- In a work profile with its own lock, the lock of the profile counts. Android locks it after a time of its own, so for
+  that long a text is still announced with its words although the phone is locked.
+
+Not tried on a phone yet.
 
 ### Messages from another phone
 
@@ -130,6 +181,7 @@ yet; later it is in Settings > Get messages from another phone.
 - The file adds texts, pictures and calls. Nothing on the new phone is replaced by something older, and doing it again
   changes nothing. If it stops halfway, what has come so far stays; choose the file again.
 - Texts that are still to be sent are not in it. They arrive when the other phone has sent them.
+- Both phones need the current version of the app. Otherwise the new one says that the file is incomplete.
 - **How it is protected.** The code has the hash of the new phone's public key and a secret. The other phone gets that key
   from the backend, which gives out only those of the user's own signed-in phones, and checks it against the hash. It
   encrypts for the key and the secret together. So neither the backend, nor Quick Share, nor a picture of the code is
@@ -187,6 +239,8 @@ high-priority push; the call is then declined. This grants the same allowance fo
 adb shell cmd deviceidle tempwhitelist -d 10000 codes.thisguy.apps.flarephone.mock
 ```
 
+With `--es text Hello` in the first command, it is a text from that number instead.
+
 ### Prod
 
 ```sh
@@ -223,6 +277,9 @@ messages only come in when the app is opened, when a message is sent, or one hou
 ./gradlew :app:testMockDebugUnitTest :app:testProdDebugUnitTest :app:lintMockDebug :app:lintProdDebug
 npx @redocly/cli lint ../docs/backend-api.yaml
 ```
+
+The unit tests have neither Android's Keystore nor SQLCipher, but a stand-in for both (`TestEncryption`). The real ones run on
+the emulator, see [Publishing](#publishing).
 
 The app's own network code against the backend on this computer (`npm run dev` in `../backend`), with an invented Google and
 media server: sign-in, texts, the history for another phone, tokens and calls, without the sound:
@@ -272,7 +329,7 @@ sign-in, Firebase, the Android OAuth clients and the website's `assetlinks.json`
 The store listing is in [`store/`](store), one folder per language: name, descriptions, icon and banner. The
 screenshots are taken in each run, on an emulator, of the mock flavor of the same commit: nobody can sign in
 with Google there. [`store/screenshots.py`](store/screenshots.py) names the screens. It then goes
-through the history for and from another phone. After that the bundle that
+through the history for and from another phone, and a locked phone, with a look into the app's files. After that the bundle that
 is published is installed over the mock: it has to start and show the sign-in, which proves the shrunk build
 only up to there. The listing is published together with the app, and overwrites changes made in the Play
 Console. Category, tags and contact details can only be set there.

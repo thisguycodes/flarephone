@@ -13,7 +13,8 @@ data class Push(val deviceId: String, val entry: QueueEntry) {
             val deviceId = data["deviceId"] ?: return null
             val number = data["number"]?.toLongOrNull() ?: return null
             val previous = data["previous"]?.toLongOrNull() ?: return null
-            return Push(deviceId, QueueEntry(number, previous, data["keyId"].orEmpty(), data["entry"].orEmpty()))
+            val entry = QueueEntry(number, previous, data["keyId"].orEmpty(), data["entry"].orEmpty(), data["contentKeyId"], data["content"])
+            return Push(deviceId, entry)
         }
     }
 }

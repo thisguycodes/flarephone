@@ -26,8 +26,11 @@ export interface CallEvents {
   ended(callId: string, reason: CallEndReason): Promise<void>
 }
 
+/** [text] is empty if there is none. */
+export type Received = Pick<Message, 'lineId' | 'from' | 'participants'> & { text: string }
+
 /** What it reports about messages. */
 export interface MessageEvents {
-  received(message: Pick<Message, 'lineId' | 'from' | 'participants' | 'text'>): Promise<void>
+  received(message: Received): Promise<void>
   status(messageId: string, attempt: number, status: MessageStatus): Promise<void>
 }

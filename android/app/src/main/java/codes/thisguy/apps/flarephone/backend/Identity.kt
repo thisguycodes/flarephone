@@ -1,9 +1,7 @@
 package codes.thisguy.apps.flarephone.backend
 
-import android.util.AtomicFile
-import android.util.Log
+import codes.thisguy.apps.flarephone.KeystoreFile
 import java.io.File
-import java.security.GeneralSecurityException
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
@@ -12,8 +10,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 
-/** What this installation is to the backend: its id, its keys and its token. Never log any of it. */
-class Identity(file: File) {
+/**
+ * What this installation is to the backend: its id, its keys and its token. Never log any of it. [plain] is where earlier
+ * versions have kept it.
+ */
+class Identity(private val file: KeystoreFile, plain: File) {
     @Serializable
     private data class Stored(
         val deviceId: String,
@@ -25,13 +26,17 @@ class Identity(file: File) {
         val installationId: String? = null,
         /** The user's id at Google. */
         val ownerId: String? = null,
+        val contentKey: String? = null,
     )
 
-    private val file = AtomicFile(file)
-    private var stored: Stored = if (file.exists()) {
-        BackendJson.decodeFromString(this.file.readFully().decodeToString())
-    } else {
-        create(ownerId = null).also(::write)
+    private var stored: Stored = when {
+        plain.exists() -> BackendJson.decodeFromString<Stored>(plain.readText()).also(::write)
+        file.exists -> BackendJson.decodeFromString(file.read().decodeToString())
+        else -> create(ownerId = null).also(::write)
+    }
+
+    init {
+        plain.delete()
     }
 
     private val _token = MutableStateFlow(stored.token)
@@ -42,9 +47,17 @@ class Identity(file: File) {
     val deviceId: String
         @Synchronized get() = stored.deviceId
 
-    /** Of the only key that the backend is ever told. */
+    /** Of the key for everything that has to be read on a locked phone, too. */
     val publicKey: String
         @Synchronized get() = checkNotNull(key(stored.activeKeyId)).publicKey
+
+    /**
+     * Of the key for the content of messages, which is a [codes.thisguy.apps.flarephone.data.ContentKey]. Null until the phone
+     * is first unlocked with a version of the app that has one.
+     */
+    var contentKey: String?
+        @Synchronized get() = stored.contentKey
+        @Synchronized set(value) = save(stored.copy(contentKey = value))
 
     /** Where FCM delivers to; null without Firebase. */
     var installationId: String?
@@ -54,11 +67,14 @@ class Identity(file: File) {
     @Synchronized
     fun key(id: String): SealingKey? = stored.keys.firstOrNull { it.id == id }
 
-    /** A new pair takes over. The one before stays, for what the backend seals until it knows the new one; older ones go. */
+    /**
+     * A new pair takes over, and [contentKey]. The one before stays, for what the backend seals until it knows the new one;
+     * older ones go.
+     */
     @Synchronized
-    fun rotateKeys() {
+    fun rotateKeys(contentKey: String) {
         val new = SealingKey.generate()
-        save(stored.copy(activeKeyId = new.id, keys = listOf(checkNotNull(key(stored.activeKeyId)), new)))
+        save(stored.copy(activeKeyId = new.id, keys = listOf(checkNotNull(key(stored.activeKeyId)), new), contentKey = contentKey))
     }
 
     /**
@@ -67,7 +83,7 @@ class Identity(file: File) {
      */
     @Synchronized
     fun claim(ownerId: String) = save(
-        if (stored.ownerId == null || stored.ownerId == ownerId) stored.copy(ownerId = ownerId) else create(ownerId),
+        if (stored.ownerId == null || stored.ownerId == ownerId) stored.copy(ownerId = ownerId) else create(ownerId, stored.contentKey),
     )
 
     @Synchronized
@@ -92,9 +108,9 @@ class Identity(file: File) {
         if (stored.token == token) save(stored.copy(token = next, nextToken = null))
     }
 
-    private fun create(ownerId: String?): Stored {
+    private fun create(ownerId: String?, contentKey: String? = null): Stored {
         val key = SealingKey.generate()
-        return Stored(UUID.randomUUID().toString(), key.id, listOf(key), ownerId = ownerId)
+        return Stored(UUID.randomUUID().toString(), key.id, listOf(key), ownerId = ownerId, contentKey = contentKey)
     }
 
     private fun save(new: Stored) {
@@ -103,25 +119,5 @@ class Identity(file: File) {
         _token.value = new.token
     }
 
-    private fun write(new: Stored) {
-        val stream = file.startWrite()
-        stream.write(BackendJson.encodeToString(new).toByteArray())
-        file.finishWrite(stream)
-    }
-}
-
-/** The content of [sealed], or null if it was made for an unknown key, is damaged, or is not a [T] this version knows. */
-inline fun <reified T> Identity.open(keyId: String, sealed: String, purpose: String): T? = try {
-    key(keyId)?.open(Base64.getDecoder().decode(sealed), purpose)?.let { BackendJson.decodeFromString<T>(it.decodeToString()) }
-} catch (e: GeneralSecurityException) {
-    notReadable(purpose, e)
-} catch (e: IllegalArgumentException) { // Not base64, or not the expected JSON.
-    notReadable(purpose, e)
-}
-
-@PublishedApi
-internal fun notReadable(purpose: String, e: Exception): Nothing? {
-    // The message of the exception can quote the content.
-    Log.w("Identity", "$purpose not readable: ${e.javaClass.simpleName}")
-    return null
+    private fun write(new: Stored) = file.write(BackendJson.encodeToString(new).toByteArray())
 }

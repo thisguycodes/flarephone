@@ -11,10 +11,9 @@ import codes.thisguy.apps.flarephone.data.FakeSession
 import codes.thisguy.apps.flarephone.telecom.CallManager
 import codes.thisguy.apps.flarephone.telecom.CallingSetup
 import codes.thisguy.apps.flarephone.telecom.FakeBackend
-import codes.thisguy.apps.flarephone.telecom.FakeCallDao
+import codes.thisguy.apps.flarephone.telecom.FakeCallLog
 import codes.thisguy.apps.flarephone.telecom.FakeCallHost
 import codes.thisguy.apps.flarephone.telecom.FakeMedia
-import codes.thisguy.apps.flarephone.telecom.FakeNotifications
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,7 +42,7 @@ class MainViewModelTest {
 
     private val host = FakeCallHost()
     private val calls = CallManager(
-        CoroutineScope(Dispatchers.Unconfined), FakeBackend(), { FakeMedia() }, FakeCallDao(), FakeNotifications(), host,
+        CoroutineScope(Dispatchers.Unconfined), FakeBackend(), { FakeMedia() }, FakeCallLog()::add, host,
     )
     private val placed get() = calls.current.value?.state?.value
 

@@ -25,6 +25,7 @@
 
     <!-- Status. A notice takes the time as %1$s if it names it. -->
     <string name="sign_in_again">Sign in again to call and to receive texts.</string>
+    <string name="notification_new_message">New message</string>
     <string name="notice_sign_in">Sign in again.</string>
     <string name="notice_sign_in_text">Until then calls can\'t be answered and texts may be missing. Your messages are still here.</string>
     <string name="notice_unreadable_entry">Something from %1$s could not be read.</string>
@@ -46,6 +47,7 @@
     <string name="login_error_other_account">This phone holds the messages of %1$s. Sign in with that account, or erase them.</string>
     <string name="login_error_integrity_failed">This phone or this copy of the app was not accepted. Install Flarephone from Google Play.</string>
     <string name="login_error_google_unavailable">Google could not be reached. Try again later.</string>
+    <string name="login_key_refused">Android has not released the key for your messages yet. Lock your phone and unlock it again. If it has no screen lock, restart it.</string>
     <string name="login_erase">Erase</string>
 
     <!-- Keypad -->

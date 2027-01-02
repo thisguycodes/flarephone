@@ -2,6 +2,7 @@ package codes.thisguy.apps.flarephone.backend
 
 import codes.thisguy.apps.flarephone.media.LoopbackRemotePeer
 import java.io.File
+import java.io.OutputStream
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -74,7 +75,7 @@ class FakeBackendApi(
     override suspend fun login(request: LoginRequest): LoginResponse {
         delay(LATENCY_MS)
         onSignIn()
-        return LoginResponse(queues.signIn(request.deviceId, request.publicKey), otherDevices)
+        return LoginResponse(queues.signIn(request.deviceId, request.publicKey, request.contentKey), otherDevices)
     }
 
     override suspend fun renewToken(request: RenewRequest) {
@@ -296,9 +297,9 @@ class FakeBackendApi(
         return queues.confirm(request)
     }
 
-    override suspend fun downloadFile(number: Long, position: Int): SealedFile {
+    override suspend fun downloadFile(number: Long, position: Int, to: OutputStream) {
         delay(LATENCY_MS)
-        return queues.file(number, position)
+        to.write(queues.file(number, position))
     }
 
     override suspend fun markRead(request: ReadRequest): Receipt {
@@ -311,49 +312,47 @@ class FakeBackendApi(
         return synchronized(lock) {
             val known = messages[messageId]
             if (known != null && request.attempt <= known.attempt) return@synchronized queues.receiptFor(messageId)
-            val contents = files.map { it.file.readBytes() }
+            val contents = files.map { file -> file.open().use { it.readBytes() } }
             val message = Message(
                 id = messageId,
                 lineId = lineOrThrow(request.lineId).id,
                 direction = MessageDirection.OUTBOUND,
                 from = lineOrThrow(request.lineId).number,
                 participants = request.to,
-                text = request.text,
-                media = files.map { MediaRef(it.contentType, it.fileName) },
+                files = files.size,
                 status = MessageStatus.SENT,
                 sentAt = System.currentTimeMillis(),
                 attempt = request.attempt,
             )
             messages[messageId] = message
-            scope.launch { deliver(message) }
-            queues.put(QueueItem.NewMessage(message), contents, asReply = true)
+            scope.launch { deliver(message, request.text) }
+            queues.put(QueueItem.NewMessage(message), request.text, files.zip(contents), asReply = true)
         }
     }
 
     /** An inbound message arrives and is pushed. */
-    private fun simulateIncomingMessage(lineId: String, participants: List<String>, text: String) {
+    fun simulateIncomingMessage(lineId: String, participants: List<String>, text: String) {
         val message = Message(
             id = newId(),
             lineId = lineId,
             direction = MessageDirection.INBOUND,
             from = participants.first(),
             participants = participants,
-            text = text,
             status = MessageStatus.RECEIVED,
             sentAt = System.currentTimeMillis(),
             attempt = 1,
         )
-        queues.put(QueueItem.NewMessage(message))
+        queues.put(QueueItem.NewMessage(message), text)
     }
 
-    private suspend fun deliver(message: Message) {
+    private suspend fun deliver(message: Message, text: String?) {
         delay(DELIVERY_MS)
         val failed = NUMBER_UNDELIVERABLE in message.participants
         val status = if (failed) MessageStatus.FAILED else MessageStatus.DELIVERED
         queues.put(QueueItem.NewStatus(message.id, message.attempt, status))
         if (failed) return
         delay(AUTO_REPLY_MS)
-        val reply = message.text?.takeIf { it.isNotEmpty() }?.let { "You said: \"$it\"" } ?: "Got your attachment!"
+        val reply = text?.takeIf { it.isNotEmpty() }?.let { "You said: \"$it\"" } ?: "Got your attachment!"
         simulateIncomingMessage(message.lineId, message.participants, reply)
     }
 

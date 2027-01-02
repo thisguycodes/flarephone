@@ -44,6 +44,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,10 +73,12 @@ import codes.thisguy.apps.flarephone.data.Attachment
 import codes.thisguy.apps.flarephone.data.MessageRecord
 import codes.thisguy.apps.flarephone.data.OutgoingAttachment
 import codes.thisguy.apps.flarephone.data.PhoneNumbers
-import codes.thisguy.apps.flarephone.data.messageFile
+import codes.thisguy.apps.flarephone.data.decrypt
+import codes.thisguy.apps.flarephone.data.mediaFile
 import codes.thisguy.apps.flarephone.ui.common.Formatters
 import coil3.compose.AsyncImage
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -108,6 +111,7 @@ fun ThreadScreen(
         },
     )
     val messages by viewModel.messages.collectAsStateWithLifecycle()
+    val missingFiles by viewModel.missingFiles.collectAsStateWithLifecycle()
     val names by viewModel.names.collectAsStateWithLifecycle()
     val composer by viewModel.composer.collectAsStateWithLifecycle()
     val obstacle by viewModel.obstacle.collectAsStateWithLifecycle()
@@ -175,6 +179,7 @@ fun ThreadScreen(
                 items(list.asReversed(), key = { it.id }) { message ->
                     MessageBubble(
                         message = message,
+                        isMissing = { position -> message.id to position in missingFiles },
                         sender = message.from?.takeIf { participants.size > 1 }?.let { names[it] ?: PhoneNumbers.format(it) },
                         onRetry = { viewModel.retry(message.id) },
                     )
@@ -197,6 +202,8 @@ private suspend fun describeAttachment(context: Context, uri: Uri): OutgoingAtta
 @Composable
 private fun MessageBubble(
     message: MessageRecord,
+    /** Whether the file at this position is still to be fetched. */
+    isMissing: (position: Int) -> Boolean,
     /** Shown above an inbound message; null where it is clear. */
     sender: String?,
     onRetry: () -> Unit,
@@ -232,7 +239,7 @@ private fun MessageBubble(
                     Text(sender, style = MaterialTheme.typography.labelMedium)
                 }
                 message.attachments.forEachIndexed { position, attachment ->
-                    AttachmentView(attachment, context.messageFile(message.id, position))
+                    AttachmentView(attachment, context.mediaFile(message.id, position), isMissing(position))
                 }
                 message.text?.takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
             }
@@ -266,14 +273,27 @@ private fun MessageBubble(
 }
 
 @Composable
-private fun AttachmentView(attachment: Attachment, file: File) {
+private fun AttachmentView(attachment: Attachment, file: File, missing: Boolean) {
     val image = attachment.contentType.startsWith("image/", ignoreCase = true)
-    if (image && attachment.place == Attachment.Place.HERE) {
+    val key = attachment.key
+    val here = !missing && key != null && file.isFile
+    if (image && here) {
+        // Only in memory. Empty, which shows the error, if it is damaged.
+        val content by produceState<ByteArray?>(null, file) {
+            value = withContext(Dispatchers.IO) {
+                try {
+                    file.decrypt(key).use { it.readBytes() }
+                } catch (e: IOException) {
+                    ByteArray(0)
+                }
+            }
+        }
         AsyncImage(
-            model = file,
+            model = content,
             contentDescription = attachment.fileName ?: stringResource(R.string.thread_image),
             placeholder = painterResource(R.drawable.ic_insert_drive_file),
             error = painterResource(R.drawable.ic_error_outline),
+            fallback = painterResource(R.drawable.ic_insert_drive_file),
             contentScale = ContentScale.Fit,
             modifier = Modifier.widthIn(max = 280.dp).heightIn(max = 320.dp).clip(RoundedCornerShape(12.dp)),
         )
@@ -282,7 +302,7 @@ private fun AttachmentView(attachment: Attachment, file: File) {
             Icon(painterResource(R.drawable.ic_insert_drive_file), contentDescription = null)
             Spacer(Modifier.width(8.dp))
             val label = when {
-                image && attachment.place == Attachment.Place.GONE -> stringResource(R.string.thread_image_gone)
+                image && !missing -> stringResource(R.string.thread_image_gone)
                 image -> attachment.fileName ?: stringResource(R.string.thread_image)
                 else -> attachment.fileName ?: attachment.contentType
             }

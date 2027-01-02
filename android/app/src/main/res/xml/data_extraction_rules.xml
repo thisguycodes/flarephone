@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Messages go straight from one phone to the next, when Android sets it up, and never into a cloud. What is this phone's
-     own (identity.json) is in the no-backup folder, which Android never copies. -->
+<!-- Messages go straight from one phone to the next, when Android sets it up, and never into a cloud. The encrypted databases
+     are of no use there. What is this phone's own (identity, the keys) is in the no-backup folder, which Android never copies. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />
@@ -14,7 +14,10 @@
         <exclude domain="device_sharedpref" path="." />
     </cloud-backup>
     <device-transfer>
-        <!-- Android adds the -wal file by itself. -->
+        <!-- Made by CopyAgent, with the keys of the pictures, which are copied encrypted. -->
+        <include domain="database" path="copy.db" />
+        <include domain="file" path="media" />
+        <!-- From earlier versions, or until the app has encrypted them. Android adds the -wal file by itself. -->
         <include domain="database" path="flarephone.db" />
         <include domain="file" path="messages" />
     </device-transfer>

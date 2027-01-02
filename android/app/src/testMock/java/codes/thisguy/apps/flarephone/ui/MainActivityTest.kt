@@ -3,10 +3,17 @@ package codes.thisguy.apps.flarephone.ui
 import android.Manifest
 import android.os.Looper
 import codes.thisguy.apps.flarephone.PhoneApplication
+import codes.thisguy.apps.flarephone.TestApplication
+import codes.thisguy.apps.flarephone.TestEncryption
 import codes.thisguy.apps.flarephone.backend.GoogleAccount
 import codes.thisguy.apps.flarephone.push.installInertWorkManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,7 +24,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = PhoneApplication::class)
+@Config(application = TestApplication::class)
 class MainActivityTest {
     @Test
     fun `opening the app sends and reads what is waiting`() {
@@ -52,5 +59,27 @@ class MainActivityTest {
         activity.recreate()
         shadowOf(Looper.getMainLooper()).idle()
         assertNull(shadowOf(activity.get()).lastRequestedPermission)
+    }
+
+    /** As in a new work profile. */
+    @Test
+    fun `a sign-in waits while Android refuses the key, says so, and goes on after unlocking`() = runBlocking {
+        val app = RuntimeEnvironment.getApplication() as PhoneApplication
+        installInertWorkManager(app)
+        TestEncryption.keystoreLocked = true
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val login = launch(Dispatchers.Default) { app.container.session.login(GoogleAccount.idToken(app)) }
+            withTimeout(5_000) { app.container.vault.keyRefused.first { it } }
+            assertFalse(login.isCompleted)
+
+            activity.pause().stop()
+            TestEncryption.keystoreLocked = false
+            activity.start().resume()
+            withTimeout(5_000) { login.join() }
+            assertFalse(app.container.vault.keyRefused.value)
+        } finally {
+            TestEncryption.keystoreLocked = false
+        }
     }
 }

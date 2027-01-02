@@ -23,7 +23,7 @@ class PushHandlingTest {
     private val backend = phone.backend
 
     @After
-    fun tearDown() = phone.db.close()
+    fun tearDown() = phone.close()
 
     private fun message(id: String) = backend.put(QueueItem.NewMessage(inbound(id)))
 
@@ -120,6 +120,30 @@ class PushHandlingTest {
         phone.sync.run()
         assertTrue(phone.rung.isEmpty())
         assertEquals(listOf("c1" to "ThisGuy"), phone.notifications.missed)
+    }
+
+    /** Nothing of it is needed to ring, and it may take long to open. */
+    @Test
+    fun `a call rings on a locked phone without the messages, also if the process is new, and not once it is over`() = runBlocking {
+        phone.close()
+        phone.lock()
+        val new = TestPhone(name = phone.name)
+        try {
+            val entry = new.backend.put(started("c1"))
+            new.push(entry)
+            assertEquals(listOf(started("c1") to "ThisGuy"), new.rung)
+            new.push(new.backend.put(ended("c1")))
+            new.push(entry)
+            assertEquals(1, new.rung.size)
+            assertEquals(listOf("c1" to "ThisGuy"), new.notifications.missed)
+            new.unlock()
+            new.push(entry)
+            assertEquals(1, new.rung.size)
+            assertEquals(1, new.notifications.missed.size)
+            assertTrue(new.db.callDao().all().single().missed)
+        } finally {
+            new.close()
+        }
     }
 
     @Test

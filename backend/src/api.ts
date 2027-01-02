@@ -1,6 +1,6 @@
 // The types of docs/backend-api.yaml, named like its schemas, and the checks of what comes in.
 
-export interface QueueEntry { number: number; previous: number; keyId: string; payload: string }
+export interface QueueEntry { number: number; previous: number; keyId: string; payload: string; contentKeyId?: string; content?: string }
 export interface QueuePage { entries: QueueEntry[]; more: boolean; renew: boolean }
 export interface ConfirmReply { rotate: boolean }
 export interface Receipt { entry?: QueueEntry }
@@ -8,19 +8,21 @@ export interface Receipt { entry?: QueueEntry }
 export interface Line { id: string; number: string; countryIso: string; label: string }
 
 export type MessageStatus = 'sent' | 'delivered' | 'failed' | 'received'
-export interface MediaRef { contentType: string; fileName?: string }
 export interface Message {
   id: string
   lineId: string
   direction: 'inbound' | 'outbound'
   from: string
   participants: string[]
+  /** In the payload only for a device without a content key; otherwise in `MessageContent`. */
   text?: string
-  media: MediaRef[]
+  files: number
   status: MessageStatus
   attempt: number
   sentAt: number
 }
+
+export interface MessageContent { text?: string; files: { contentType: string; fileName?: string; key: string }[] }
 
 export type CallEndReason = 'local_hangup' | 'remote_hangup' | 'caller_cancelled' | 'timeout' | 'declined' | 'busy' | 'failed' | 'unknown'
 
@@ -94,6 +96,9 @@ export function text(body: Fields, name: string, pattern = /^[^]+$/): string {
   if (typeof value !== 'string' || !pattern.test(value)) throw invalid(name)
   return value
 }
+
+/** Null if it was left out. */
+export const optional = (body: Fields, name: string) => body[name] === undefined ? null : text(body, name)
 
 export function whole(body: Fields, name: string, min: number): number {
   const value = body[name]

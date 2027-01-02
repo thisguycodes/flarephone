@@ -1,5 +1,7 @@
 package codes.thisguy.apps.flarephone.backend
 
+import codes.thisguy.apps.flarephone.data.decrypt
+import codes.thisguy.apps.flarephone.data.encryptTo
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +29,7 @@ class FakeBackendApiTest {
     val folder = TemporaryFolder()
 
     private val key = SealingKey.generate()
+    private val contentKey = SealingKey.generate()
     private var now = 1_000_000L
 
     private fun backend(scope: CoroutineScope) = FakeBackendApi(scope, { error("no media") }, folder.root) { now }
@@ -36,13 +39,13 @@ class FakeBackendApiTest {
 
     /** With the lines read and confirmed. */
     private suspend fun FakeBackendApi.signIn(deviceId: String = "d1"): String {
-        val token = login(LoginRequest("id-token", deviceId, key.publicKey)).token
+        val token = login(LoginRequest("id-token", deviceId, key.publicKey, contentKey.publicKey)).token
         last = read().entries.last().number
-        confirmQueue(ConfirmRequest(last, key.publicKey))
+        confirmQueue(ConfirmRequest(last, key.publicKey, contentKey.publicKey))
         return token
     }
 
-    private suspend fun FakeBackendApi.read(after: Long = 0) = readQueue(QueueRequest(after, key.publicKey))
+    private suspend fun FakeBackendApi.read(after: Long = 0) = readQueue(QueueRequest(after, key.publicKey, contentKey.publicKey))
 
     private suspend fun FakeBackendApi.send(id: String, attempt: Int, to: String = "+12025550123", vararg files: MessageFile) =
         sendMessage(id, SendMessageRequest("line-1", listOf(to), "hi", attempt), files.toList())
@@ -52,7 +55,10 @@ class FakeBackendApiTest {
         return BackendJson.decodeFromString(key.open(Base64.getDecoder().decode(payload), Sealing.ENTRY).decodeToString())
     }
 
-    private fun picture() = MessageFile(folder.newFile().apply { writeText("picture") }, "image/png", "a.png")
+    private fun QueueEntry.content(): MessageContent =
+        contentKey.open<MessageContent>(content!!, Sealing.CONTENT, aad = (open() as QueueItem.NewMessage).message.id)!!
+
+    private fun picture() = folder.newFile().let { MessageFile(it, key = "picture".byteInputStream().encryptTo(it), "image/png", "a.png") }
 
     /** Everything pushed from now on. */
     private fun TestScope.pushesOf(backend: FakeBackendApi) = mutableListOf<Push>().also { pushes ->
@@ -87,7 +93,7 @@ class FakeBackendApiTest {
 
         assertEquals(listOf(lines), backend.read().entries)
         assertEquals(emptyList<QueueEntry>(), backend.read(lines.number).entries)
-        backend.confirmQueue(ConfirmRequest(lines.number, key.publicKey))
+        backend.confirmQueue(ConfirmRequest(lines.number, key.publicKey, contentKey.publicKey))
         // For whoever starts at 0 again.
         val again = backend.read().entries.single()
         assertEquals(lines.number, again.previous)
@@ -97,7 +103,7 @@ class FakeBackendApiTest {
     @Test
     fun `a device the backend has forgotten finds the lines, also when it asks with its old number`() = runTest {
         val backend = backend(backgroundScope)
-        backend.login(LoginRequest("id-token", "d1", key.publicKey))
+        backend.login(LoginRequest("id-token", "d1", key.publicKey, contentKey.publicKey))
         val first = backend.read(after = now - 1).entries.single()
         assertEquals(0L, first.previous)
         assertTrue(first.open() is QueueItem.Lines)
@@ -119,6 +125,7 @@ class FakeBackendApiTest {
         assertEquals(pushed.first().number, pushed.last().previous)
         val reply = (pushed.last().open() as QueueItem.NewMessage).message
         assertEquals(MessageDirection.INBOUND, reply.direction)
+        assertEquals("You said: \"hi\"" to null, pushed.last().content().text to reply.text)
         assertEquals(2, pushed.size)
         // The queue has the very same sealed entries.
         assertEquals(listOf(receipt) + pushed, backend.read().entries.dropLast(1))
@@ -141,21 +148,23 @@ class FakeBackendApiTest {
             listOf(QueueItem.NewStatus("m1", 1, MessageStatus.FAILED), QueueItem.NewStatus("m1", 2, MessageStatus.DELIVERED)), statuses,
         )
 
-        backend.confirmQueue(ConfirmRequest(Long.MAX_VALUE, key.publicKey))
+        backend.confirmQueue(ConfirmRequest(Long.MAX_VALUE, key.publicKey, contentKey.publicKey))
         assertNull(backend.send("m1", 2).entry)
     }
 
     @Test
-    fun `files are sealed for their place and end with the entry`() = runTest {
+    fun `files are encrypted with the key in the content and end with the entry`() = runTest {
         val backend = backend(backgroundScope)
         backend.signIn()
-        val number = backend.send("m1", 1, files = arrayOf(picture())).entry!!.number
-        val file = backend.downloadFile(number, 0)
-        assertEquals(key.id, file.keyId)
-        assertEquals("picture", key.open(file.bytes, Sealing.FILE, Sealing.fileContext("m1", 0)).decodeToString())
-        expectError(404) { backend.downloadFile(number, 1) }
-        backend.confirmQueue(ConfirmRequest(number, key.publicKey))
-        expectError(404) { backend.downloadFile(number, 0) }
+        val entry = backend.send("m1", 1, files = arrayOf(picture())).entry!!
+        val number = entry.number
+        val file = folder.newFile()
+        file.outputStream().use { backend.downloadFile(number, 0, it) }
+        val (name, fileKey) = entry.content().files.single().let { it.fileName to it.key!! }
+        assertEquals("a.png" to "picture", name to file.decrypt(fileKey).use { it.readBytes() }.decodeToString())
+        expectError(404) { backend.downloadFile(number, 1, file.outputStream()) }
+        backend.confirmQueue(ConfirmRequest(number, key.publicKey, contentKey.publicKey))
+        expectError(404) { backend.downloadFile(number, 0, file.outputStream()) }
     }
 
     @Test
@@ -223,7 +232,7 @@ class FakeBackendApiTest {
         backend.logout()
         expectError(401) { backend.read() }
         now += 1_000
-        backend.login(LoginRequest("id-token", "d1", key.publicKey))
+        backend.login(LoginRequest("id-token", "d1", key.publicKey, contentKey.publicKey))
         val first = backend.read().entries.single()
         assertEquals(0L, first.previous)
         assertTrue(first.number > waiting.number)
@@ -252,10 +261,10 @@ class FakeBackendApiTest {
         repeat(2) { backend.renewToken(RenewRequest(token.replaceFirst(".1.", ".2."))) }
         assertFalse(backend.read().renew)
 
-        assertFalse(backend.confirmQueue(ConfirmRequest(0, key.publicKey)).rotate)
+        assertFalse(backend.confirmQueue(ConfirmRequest(0, key.publicKey, contentKey.publicKey)).rotate)
         now += TimeUnit.DAYS.toMillis(7)
-        assertTrue(backend.confirmQueue(ConfirmRequest(0, key.publicKey)).rotate)
-        assertFalse(backend.confirmQueue(ConfirmRequest(0, SealingKey.generate().publicKey)).rotate)
+        assertTrue(backend.confirmQueue(ConfirmRequest(0, key.publicKey, contentKey.publicKey)).rotate)
+        assertFalse(backend.confirmQueue(ConfirmRequest(0, SealingKey.generate().publicKey, null)).rotate)
     }
 
     @Test

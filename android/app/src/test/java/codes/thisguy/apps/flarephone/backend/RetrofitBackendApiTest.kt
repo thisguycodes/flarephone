@@ -1,5 +1,10 @@
 package codes.thisguy.apps.flarephone.backend
 
+import codes.thisguy.apps.flarephone.KeystoreFile
+import codes.thisguy.apps.flarephone.KeystoreKey
+import codes.thisguy.apps.flarephone.TestEncryption
+import codes.thisguy.apps.flarephone.data.encryptTo
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -41,7 +46,7 @@ class RetrofitBackendApiTest {
     @Before
     fun setUp() {
         server.start()
-        identity = Identity(File(folder.root, "identity.json"))
+        identity = Identity(KeystoreFile(File(folder.root, "identity"), KeystoreKey.PUSH, TestEncryption), File(folder.root, "identity.json"))
         identity.signedIn("token.1.first")
         api = RetrofitBackendApi.create(server.url("/v1").toString(), backendClient(identity) { tokens.tokenAfter(it) })
         tokens = TokenRenewal(identity, api)
@@ -77,7 +82,7 @@ class RetrofitBackendApiTest {
     fun `login sends the ID token without a bearer token`() = runBlocking {
         server.enqueue(json("""{"token":"token-2","otherDevices":true}"""))
 
-        val login = LoginRequest("id-token", "device-1", "public")
+        val login = LoginRequest("id-token", "device-1", "public", "content")
         assertEquals(LoginResponse("token-2", otherDevices = true), api.login(login))
 
         val request = take()
@@ -137,14 +142,14 @@ class RetrofitBackendApiTest {
     fun `sign-in answers a challenge`() = runBlocking {
         server.enqueue(json("""{"code":"integrity_required","challenge":"hash"}""", code = 403))
         server.enqueue(json("""{"token":"token-2","otherDevices":true}"""))
-        val login = LoginRequest("id-token", "device-1", "public")
+        val login = LoginRequest("id-token", "device-1", "public", "content")
 
         assertEquals("hash", expectError(403, BackendException.INTEGRITY_REQUIRED) { api.login(login) }.challenge)
         assertEquals("token-2", api.login(login.copy(integrityToken = "verdict")).token)
 
-        assertEquals("""{"idToken":"id-token","deviceId":"device-1","publicKey":"public"}""", take().text())
+        assertEquals("""{"idToken":"id-token","deviceId":"device-1","publicKey":"public","contentKey":"content"}""", take().text())
         assertEquals(
-            """{"idToken":"id-token","deviceId":"device-1","publicKey":"public","integrityToken":"verdict"}""", take().text(),
+            """{"idToken":"id-token","deviceId":"device-1","publicKey":"public","contentKey":"content","integrityToken":"verdict"}""", take().text(),
         )
     }
 
@@ -160,23 +165,23 @@ class RetrofitBackendApiTest {
 
     @Test
     fun `the queue is read and confirmed`() = runBlocking {
-        server.enqueue(json("""{"entries":[{"number":7,"previous":5,"keyId":"k1","payload":"c2VhbGVk"}],"more":true,"renew":false}"""))
+        server.enqueue(json("""{"entries":[{"number":7,"previous":5,"keyId":"k1","payload":"c2VhbGVk","contentKeyId":"k2","content":"dGV4dA=="}],"more":true,"renew":false}"""))
         server.enqueue(json("""{"entries":[],"more":false,"renew":true}"""))
         server.enqueue(json("""{"rotate":true}"""))
         server.enqueue(json("{}"))
 
-        val page = api.readQueue(QueueRequest(5, "public", "fid-1"))
-        assertEquals(QueuePage(listOf(QueueEntry(7, 5, "k1", "c2VhbGVk")), more = true, renew = false), page)
-        assertTrue(api.readQueue(QueueRequest(7, "public")).renew)
-        assertTrue(api.confirmQueue(ConfirmRequest(7, "public")).rotate)
+        val page = api.readQueue(QueueRequest(5, "public", "content", "fid-1"))
+        assertEquals(QueuePage(listOf(QueueEntry(7, 5, "k1", "c2VhbGVk", "k2", "dGV4dA==")), more = true, renew = false), page)
+        assertTrue(api.readQueue(QueueRequest(7, "public", null)).renew)
+        assertTrue(api.confirmQueue(ConfirmRequest(7, "public", "content")).rotate)
         assertNull(api.markRead(ReadRequest(listOf("m1", "m2"))).entry)
 
         val sent = List(4) { take().let { "${it.method} ${it.url.encodedPath} ${it.text()}" } }
         assertEquals(
             listOf(
-                """POST /v1/queue {"after":5,"publicKey":"public","installationId":"fid-1"}""",
+                """POST /v1/queue {"after":5,"publicKey":"public","contentKey":"content","installationId":"fid-1"}""",
                 """POST /v1/queue {"after":7,"publicKey":"public"}""",
-                """POST /v1/queue/confirm {"number":7,"publicKey":"public"}""",
+                """POST /v1/queue/confirm {"number":7,"publicKey":"public","contentKey":"content"}""",
                 """POST /v1/messages/read {"messageIds":["m1","m2"]}""",
             ),
             sent,
@@ -184,16 +189,16 @@ class RetrofitBackendApiTest {
     }
 
     @Test
-    fun `a file comes as bytes with the id of its key`() = runBlocking<Unit> {
+    fun `a file is written as it comes`() = runBlocking<Unit> {
         val body = okio.Buffer().write(byteArrayOf(0, -1, 7))
-        server.enqueue(MockResponse.Builder().addHeader("X-Key-Id", "k1").body(body).build())
+        server.enqueue(MockResponse.Builder().body(body).build())
         server.enqueue(json("""{"code":"not_found"}""", code = 404))
 
-        val file = api.downloadFile(7, 0)
-        assertEquals("k1", file.keyId)
-        assertEquals(listOf<Byte>(0, -1, 7), file.bytes.toList())
+        val file = ByteArrayOutputStream()
+        api.downloadFile(7, 0, file)
+        assertEquals(listOf<Byte>(0, -1, 7), file.toByteArray().toList())
         assertEquals("/v1/queue/7/files/0", take().url.encodedPath)
-        expectError(404, "not_found") { api.downloadFile(7, 1) }
+        expectError(404, "not_found") { api.downloadFile(7, 1, file) }
     }
 
     @Test
@@ -244,11 +249,12 @@ class RetrofitBackendApiTest {
     @Test
     fun `a refused request, upload or event stream is repeated with a new token`() = runBlocking {
         val bytes = ByteArray(100_000) { (it % 251).toByte() }
-        val file = folder.newFile().apply { writeBytes(bytes) }
+        val file = folder.newFile()
+        val key = bytes.inputStream().encryptTo(file)
         val message = SendMessageRequest("line-1", listOf("+12025550123"), attempt = 1)
         val uses = listOf<suspend () -> Unit>(
             { api.hangupCall("c1", HangupRequest()) },
-            { api.sendMessage("m1", message, listOf(MessageFile(file, "image/png", null))) },
+            { api.sendMessage("m1", message, listOf(MessageFile(file, key, "image/png", null))) },
             { withTimeout(10_000) { api.callEvents("c1").toList() } },
         )
         for (use in uses) {
@@ -320,7 +326,7 @@ class RetrofitBackendApiTest {
     @Test
     fun `wrong credentials and other errors renew nothing`() = runBlocking<Unit> {
         server.enqueue(json("""{"code":"unauthorized"}""", code = 401))
-        expectError(401, BackendException.UNAUTHORIZED) { api.login(LoginRequest("expired", "device-1", "public")) }
+        expectError(401, BackendException.UNAUTHORIZED) { api.login(LoginRequest("expired", "device-1", "public", null)) }
         for (status in listOf(400, 403, 404, 429, 500)) {
             server.enqueue(MockResponse.Builder().code(status).build())
             expectError(status, "http_$status") { api.hangupCall("c1", HangupRequest()) }
@@ -332,11 +338,13 @@ class RetrofitBackendApiTest {
     @Test
     fun `files travel with the message`() = runBlocking {
         val bytes = ByteArray(300) { (it % 251).toByte() }
-        val file = File.createTempFile("cat", null).apply { writeBytes(bytes) }
+        // Encrypted here, but not for the backend.
+        val file = File.createTempFile("cat", null)
+        val key = bytes.inputStream().encryptTo(file)
         server.enqueue(json("""{"entry":{"number":7,"previous":5,"keyId":"k1","payload":"c2VhbGVk"}}"""))
 
         val message = SendMessageRequest("line-1", listOf("+12025550123"), attempt = 2)
-        val receipt = api.sendMessage("msg-1", message, listOf(MessageFile(file, "image/png", "cat.png")))
+        val receipt = api.sendMessage("msg-1", message, listOf(MessageFile(file, key, "image/png", "cat.png")))
         file.delete()
         assertEquals(QueueEntry(7, 5, "k1", "c2VhbGVk"), receipt.entry)
 

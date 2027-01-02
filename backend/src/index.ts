@@ -1,5 +1,5 @@
 import { createRemoteJWKSet, errors, jwtVerify, type JWTVerifyGetKey } from 'jose'
-import { answer, Failure, readJson, text, unauthorized, UUID } from './api'
+import { answer, Failure, optional, readJson, text, unauthorized, UUID } from './api'
 
 export { Person } from './person'
 
@@ -27,10 +27,11 @@ async function login(request: Request, env: Env): Promise<Response> {
   const idToken = text(body, 'idToken')
   const deviceId = text(body, 'deviceId', UUID)
   const publicKey = text(body, 'publicKey')
+  const contentKey = optional(body, 'contentKey')
   const { sub, hd } = await userOf(idToken, env.GOOGLE_CLIENT_ID)
   // `hd` is there only if the organization that owns the domain manages the account. An address proves nothing.
   if (!hd || !env.ALLOWED_DOMAINS.split(/\s+/).includes(hd)) throw new Failure(403, 'not_allowed', 'This Google account may not use the service.')
-  return env.PEOPLE.getByName(sub).signIn(deviceId, publicKey)
+  return env.PEOPLE.getByName(sub).signIn(deviceId, publicKey, contentKey)
 }
 
 const certificates = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'))

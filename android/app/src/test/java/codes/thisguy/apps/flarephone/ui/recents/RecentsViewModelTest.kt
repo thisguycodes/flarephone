@@ -43,7 +43,7 @@ class RecentsViewModelTest {
     @Test
     fun `a call without an end shows only while this phone has it`() = runBlocking<Unit> {
         val current = MutableStateFlow<CallUiState?>(null)
-        val viewModel = RecentsViewModel(db.callDao(), current, FakeContactNames())
+        val viewModel = RecentsViewModel(db.callDao().observeAll(), current, FakeContactNames())
         suspend fun await(vararg ids: String) =
             withTimeout(5_000) { viewModel.calls.first { calls -> calls?.map { it.record.callId } == ids.toList() } }
 

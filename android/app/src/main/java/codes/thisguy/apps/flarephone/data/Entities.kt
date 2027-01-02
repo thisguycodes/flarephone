@@ -6,14 +6,16 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.TypeConverter
+import codes.thisguy.apps.flarephone.backend.BackendJson
 import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.CallEndReason
 import codes.thisguy.apps.flarephone.backend.Line
 import codes.thisguy.apps.flarephone.backend.MessageDirection
 import codes.thisguy.apps.flarephone.backend.MessageStatus
+import codes.thisguy.apps.flarephone.backend.QueueItem
+import codes.thisguy.apps.flarephone.backend.SealingKey
 import java.io.File
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 
 /** That a call began. It may still be going on. */
 @Entity(tableName = "calls", indices = [Index("telecomId"), Index("startedAt")])
@@ -123,33 +125,42 @@ enum class ReadState {
     READ,
 }
 
-/** The file itself is [messageFile], once it is [Place.HERE]. */
+/** Its file is [mediaFile], encrypted with [key], base64. Without a key the file has never been here. */
 @Serializable
-data class Attachment(
-    val contentType: String,
-    val fileName: String?,
-    val place: Place,
-    /** With [Place.AT_SERVER]: the number of its queue entry. */
-    val entry: Long? = null,
-) {
-    enum class Place { HERE, AT_SERVER, GONE }
-}
+data class Attachment(val contentType: String, val fileName: String?, val key: String? = null)
 
-fun Context.messageFile(messageId: String, position: Int): File =
-    File(File(filesDir, "messages").apply { mkdirs() }, "$messageId.$position")
+fun Context.mediaFile(messageId: String, position: Int): File =
+    File(File(filesDir, "media").apply { mkdirs() }, "$messageId.$position")
 
+/** A key pair for the content of messages. The newest public half is [codes.thisguy.apps.flarephone.backend.Identity.contentKey]. */
+@Entity(tableName = "content_key")
+class ContentKey(@PrimaryKey val id: String, val key: SealingKey)
+
+/** Earlier versions stored more about an [Attachment]; that is ignored. */
 class JsonConverters {
     @TypeConverter
-    fun attachmentsToJson(attachments: List<Attachment>): String = Json.encodeToString(attachments)
+    fun attachmentsToJson(attachments: List<Attachment>): String = BackendJson.encodeToString(attachments)
 
     @TypeConverter
-    fun attachmentsFromJson(json: String): List<Attachment> = Json.decodeFromString(json)
+    fun attachmentsFromJson(json: String): List<Attachment> = BackendJson.decodeFromString(json)
 
     @TypeConverter
-    fun linesToJson(lines: List<Line>): String = Json.encodeToString(lines)
+    fun linesToJson(lines: List<Line>): String = BackendJson.encodeToString(lines)
 
     @TypeConverter
-    fun linesFromJson(json: String): List<Line> = Json.decodeFromString(json)
+    fun linesFromJson(json: String): List<Line> = BackendJson.decodeFromString(json)
+
+    @TypeConverter
+    fun itemToJson(item: QueueItem): String = BackendJson.encodeToString(item)
+
+    @TypeConverter
+    fun itemFromJson(json: String): QueueItem = BackendJson.decodeFromString(json)
+
+    @TypeConverter
+    fun keyToJson(key: SealingKey): String = BackendJson.encodeToString(key)
+
+    @TypeConverter
+    fun keyFromJson(json: String): SealingKey = BackendJson.decodeFromString(json)
 }
 
 /** Whose data this is and how far it goes. One row; none while nobody is signed in. */
@@ -165,7 +176,7 @@ data class AppState(
     val last: Long = 0,
     /** Up to here the backend knows that everything is stored here. */
     val confirmed: Long = 0,
-    /** The installation that [last] and [confirmed] belong to. See [AppDatabase.settle]. */
+    /** The installation that [last] and [confirmed] belong to. See [PlainData.takeState]. */
     val deviceId: String?,
     /** Calls dialled in the phone's own Phone app start with Flarephone, without a question. */
     @ColumnInfo(defaultValue = "0") val alwaysFlarephone: Boolean = false,

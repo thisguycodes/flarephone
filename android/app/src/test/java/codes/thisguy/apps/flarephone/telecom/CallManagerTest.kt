@@ -4,7 +4,6 @@ import codes.thisguy.apps.flarephone.backend.BackendException
 import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.CallEndReason
 import codes.thisguy.apps.flarephone.backend.QueueItem
-import codes.thisguy.apps.flarephone.data.CallEnd
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -14,7 +13,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,13 +21,12 @@ import org.junit.Test
 class CallManagerTest {
     private val backend = FakeBackend()
     private val media = FakeMedia()
-    private val log = FakeCallDao()
-    private val notifications = FakeNotifications()
+    private val log = FakeCallLog()
     private val host = FakeCallHost()
     private var ids = 0
 
     private fun TestScope.manager() = CallManager(
-        backgroundScope, backend, { media }, log, notifications, host, { currentTime }, { "id${++ids}" },
+        backgroundScope, backend, { media }, log::add, host, { currentTime }, { "id${++ids}" },
     )
 
     private fun push(callId: String = "c1", from: String = "+12025550101") =
@@ -85,7 +82,7 @@ class CallManagerTest {
         manager.answer("c1")
         advanceTimeBy(CallSession.MICROPHONE_LIMIT_MS + 1)
         assertEquals(CallEndReason.FAILED, log.records.single().endReason)
-        assertTrue(notifications.missed.isEmpty())
+        assertTrue(log.missed.isEmpty())
         assertEquals(1, backend.count("hangupCall"))
     }
 
@@ -97,7 +94,7 @@ class CallManagerTest {
         runCurrent()
         assertEquals(1, host.serviceStarts)
         assertEquals(1, backend.count("callEvents"))
-        assertTrue(notifications.missed.isEmpty())
+        assertTrue(log.missed.isEmpty())
     }
 
     @Test
@@ -109,7 +106,7 @@ class CallManagerTest {
         backend.emit(ended(CallEndReason.CALLER_CANCELLED))
         runCurrent()
         assertEquals(CallPhase.ENDED, manager.state.phase)
-        assertEquals(listOf("c1"), notifications.missed)
+        assertEquals(listOf("c1"), log.missed)
         assertEquals(CallEndReason.CALLER_CANCELLED, log.records.single().endReason)
     }
 
@@ -135,7 +132,7 @@ class CallManagerTest {
         manager.answer("c1")
         runCurrent()
         assertEquals(CallEndReason.FAILED, log.records.single().endReason)
-        assertTrue(notifications.missed.isEmpty())
+        assertTrue(log.missed.isEmpty())
     }
 
     @Test
@@ -173,7 +170,7 @@ class CallManagerTest {
         runCurrent()
 
         assertTrue("hangupCall:c2/BUSY" in backend.log)
-        assertEquals(listOf("c2"), notifications.missed)
+        assertEquals(listOf("c2"), log.missed)
         val record = log.records.single()
         assertEquals("c2", record.callId)
         assertEquals("+12025550109", record.remoteNumber)
@@ -217,7 +214,7 @@ class CallManagerTest {
         runCurrent()
 
         assertEquals(CallPhase.ENDED, manager.state.phase)
-        assertEquals(listOf("c1"), notifications.missed)
+        assertEquals(listOf("c1"), log.missed)
         val record = log.records.single()
         assertEquals("telecom-uuid", record.telecomId)
         assertEquals(7L, record.startedAt)
@@ -235,11 +232,12 @@ class CallManagerTest {
         manager.onIncomingCall(push(), "Ada")
         manager.attach()
         runCurrent()
-        assertNotNull(log.end(CallEnd("c1", null, 9, CallEndReason.CALLER_CANCELLED), fromBackend = true))
+        log.tell(QueueItem.CallEnded("c1", CallEndReason.CALLER_CANCELLED, endedAt = 9))
+        assertEquals(listOf("c1"), log.missed)
         backend.emit(ended(CallEndReason.CALLER_CANCELLED))
         runCurrent()
         assertEquals(CallPhase.ENDED, manager.state.phase)
-        assertTrue(notifications.missed.isEmpty())
+        assertEquals(listOf("c1"), log.missed)
     }
 
     @Test
@@ -250,15 +248,16 @@ class CallManagerTest {
         runCurrent()
         backend.emit(ended(CallEndReason.CALLER_CANCELLED))
         runCurrent()
-        assertEquals(listOf("c1"), notifications.missed)
-        assertNull(log.end(CallEnd("c1", null, 9, CallEndReason.CALLER_CANCELLED), fromBackend = true))
+        assertEquals(listOf("c1"), log.missed)
+        log.tell(QueueItem.CallEnded("c1", CallEndReason.CALLER_CANCELLED, endedAt = 9))
+        assertEquals(listOf("c1"), log.missed)
 
         // The own limit, without a word from the backend.
         backend.streamsBroken = true
         manager.onIncomingCall(push("c2"), "Ada")
         advanceTimeBy(CallSession.RING_LIMIT_MS + 1)
-        assertEquals(listOf("c1", "c2"), notifications.missed)
-        assertNull(log.end(CallEnd("c2", null, 9, CallEndReason.TIMEOUT), fromBackend = true))
+        log.tell(QueueItem.CallEnded("c2", CallEndReason.TIMEOUT, endedAt = 9))
+        assertEquals(listOf("c1", "c2"), log.missed)
     }
 
     @Test
@@ -278,12 +277,12 @@ class CallManagerTest {
         manager.attach()
         runCurrent()
         // Answered on another phone, and over.
-        assertNull(log.end(CallEnd("c1", 3, 13, CallEndReason.REMOTE_HANGUP), fromBackend = true))
+        log.tell(QueueItem.CallEnded("c1", CallEndReason.REMOTE_HANGUP, answeredAt = 3, endedAt = 13))
         val final = log.records.single()
         advanceTimeBy(CallSession.RING_LIMIT_MS + 1)
         assertEquals(CallEndReason.TIMEOUT, manager.state.endReason)
         assertEquals(listOf(final.copy(telecomId = "telecom-uuid")), log.records)
-        assertTrue(notifications.missed.isEmpty())
+        assertTrue(log.missed.isEmpty())
     }
 
     @Test
@@ -297,7 +296,7 @@ class CallManagerTest {
         manager.active!!.hangup()
         runCurrent()
 
-        assertTrue(notifications.missed.isEmpty())
+        assertTrue(log.missed.isEmpty())
         assertEquals(listOf("c1", "c2"), log.records.map { it.callId })
         assertEquals(CallEndReason.DECLINED, log.records.last().endReason)
     }
@@ -320,7 +319,7 @@ class CallManagerTest {
         assertEquals(1_000L, record.answeredAt)
         assertEquals(6_000L, record.endedAt)
         assertEquals(CallEndReason.LOCAL_HANGUP, record.endReason)
-        assertTrue(notifications.missed.isEmpty())
+        assertTrue(log.missed.isEmpty())
     }
 
     @Test
@@ -331,7 +330,7 @@ class CallManagerTest {
         manager.onIncomingCall(push(), "Ada")
         runCurrent()
         assertEquals(CallPhase.ENDED, manager.state.phase)
-        assertEquals(listOf("c1"), notifications.missed)
+        assertEquals(listOf("c1"), log.missed)
         assertEquals("hangupCall:c1/FAILED", backend.log.last())
         assertEquals(1, backend.count("hangupCall"))
         assertTrue(log.records.single().missed)
@@ -345,7 +344,7 @@ class CallManagerTest {
         runCurrent()
         assertEquals(CallEndReason.FAILED, manager.state.endReason)
         assertEquals(0, backend.count("placeCall"))
-        assertTrue(notifications.missed.isEmpty())
+        assertTrue(log.missed.isEmpty())
     }
 
     @Test
@@ -357,9 +356,9 @@ class CallManagerTest {
         assertNull(manager.current.value)
         assertEquals(0, host.serviceStarts)
         assertEquals(listOf("hangupCall:c1/FAILED"), backend.log)
-        assertEquals(listOf("c1"), notifications.missed)
         assertTrue(log.records.single().missed)
-        assertNull(log.end(CallEnd("c1", null, 9, CallEndReason.FAILED), fromBackend = true))
+        log.tell(QueueItem.CallEnded("c1", CallEndReason.FAILED, endedAt = 9))
+        assertEquals(listOf("c1"), log.missed)
     }
 
     @Test
@@ -387,7 +386,7 @@ class CallManagerTest {
         val record = log.records.single()
         assertEquals("id1", record.callId)
         assertEquals(CallDirection.OUTBOUND, record.direction)
-        assertTrue(notifications.missed.isEmpty())
+        assertTrue(log.missed.isEmpty())
     }
 
 }

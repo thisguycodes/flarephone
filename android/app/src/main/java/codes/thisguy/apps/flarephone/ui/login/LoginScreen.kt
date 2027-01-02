@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -35,6 +36,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import codes.thisguy.apps.flarephone.R
+import codes.thisguy.apps.flarephone.appContainer
 import codes.thisguy.apps.flarephone.backend.GoogleAccount
 import codes.thisguy.apps.flarephone.backend.PlayIntegrity
 import codes.thisguy.apps.flarephone.ui.common.SignOutDialog
@@ -47,6 +49,7 @@ fun loginViewModel() = appViewModel { LoginViewModel(it.session, GoogleAccount::
 @Composable
 fun LoginScreen(viewModel: LoginViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val keyRefused by LocalContext.current.appContainer.vault.keyRefused.collectAsStateWithLifecycle()
     val signOut = signOutViewModel()
     val activity = checkNotNull(LocalActivity.current)
     LaunchedEffect(Unit) { viewModel.onOpen(activity) }
@@ -66,6 +69,13 @@ fun LoginScreen(viewModel: LoginViewModel) {
             )
             if (state.loading) {
                 CircularProgressIndicator(Modifier.size(48.dp))
+                if (keyRefused) {
+                    Text(
+                        stringResource(R.string.login_key_refused),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
             } else {
                 // Google's own picture of the button, light and dark; its branding rules allow no other look.
                 Image(

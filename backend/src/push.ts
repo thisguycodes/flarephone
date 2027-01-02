@@ -5,9 +5,9 @@ const MAX_DATA = 4096
 const RETRIES = 2
 
 /** `x-fcm-messages` in docs/backend-api.yaml: the whole entry if it fits, otherwise only its numbers. */
-export function pushData(deviceId: string, { number, previous, keyId, payload }: QueueEntry): Record<string, string> {
+export function pushData(deviceId: string, { number, previous, keyId, payload, contentKeyId, content }: QueueEntry): Record<string, string> {
   const numbers = { deviceId, number: `${number}`, previous: `${previous}` }
-  const whole = { ...numbers, keyId, entry: payload }
+  const whole = { ...numbers, keyId, entry: payload, ...contentKeyId && content && { contentKeyId, content } }
   return Object.entries(whole).flat().join('').length <= MAX_DATA ? whole : numbers
 }
 

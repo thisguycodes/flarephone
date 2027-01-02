@@ -1,6 +1,6 @@
 package codes.thisguy.apps.flarephone.telecom
 
-import codes.thisguy.apps.flarephone.AppNotifications
+import android.util.Log
 import codes.thisguy.apps.flarephone.backend.BackendApi
 import codes.thisguy.apps.flarephone.backend.BackendException
 import codes.thisguy.apps.flarephone.backend.CallDirection
@@ -8,10 +8,6 @@ import codes.thisguy.apps.flarephone.backend.CallEndReason
 import codes.thisguy.apps.flarephone.backend.HangupReason
 import codes.thisguy.apps.flarephone.backend.HangupRequest
 import codes.thisguy.apps.flarephone.backend.QueueItem
-import codes.thisguy.apps.flarephone.data.CallDao
-import codes.thisguy.apps.flarephone.data.CallEnd
-import codes.thisguy.apps.flarephone.data.CallStart
-import codes.thisguy.apps.flarephone.data.toStart
 import codes.thisguy.apps.flarephone.media.MediaEngine
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -28,7 +24,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Creates the [CallSession] for a push or a dialled number, at most one at a time, refuses calls it
- * cannot take, writes calls to the call log and raises missed-call notifications. What
+ * cannot take, and reports calls for the history. What
  * happens within a call is up to its session.
  *
  * Same threading rule as [CallSession]: [scope] is confined to one thread (the main thread) and all
@@ -38,8 +34,8 @@ class CallManager(
     private val scope: CoroutineScope,
     private val backend: BackendApi,
     private val createMedia: () -> MediaEngine,
-    private val calls: CallDao,
-    private val notifications: AppNotifications,
+    /** See [codes.thisguy.apps.flarephone.data.QueueStore.add], which also announces missed calls. */
+    private val store: suspend (List<QueueItem>, quiet: Boolean) -> Unit,
     private val host: CallHost,
     private val clock: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString() },
@@ -60,24 +56,23 @@ class CallManager(
     /** Does nothing while another call exists or [CallingSetup] is not ready. */
     fun placeCall(lineId: String, number: String, displayName: String?) {
         if (active != null || !host.isReady()) return
-        start(CallStart(newId(), telecomId = null, lineId, CallDirection.OUTBOUND, number, clock()), displayName)
+        start(QueueItem.CallStarted(newId(), lineId, CallDirection.OUTBOUND, number, clock()), displayName)
     }
 
     suspend fun onIncomingCall(started: QueueItem.CallStarted, displayName: String?) {
         // FCM may redeliver; a push for the current (even just-ended) call is not a new call.
         if (current.value?.state?.value?.callId == started.callId) return
-        val call = started.toStart(telecomId = null)
         when {
-            active != null -> refuse(call, displayName, HangupReason.BUSY, CallEndReason.BUSY)
-            !host.isReady() -> refuse(call, displayName, HangupReason.FAILED, CallEndReason.FAILED)
-            else -> start(call, displayName)
+            active != null -> refuse(started, HangupReason.BUSY, CallEndReason.BUSY)
+            !host.isReady() -> refuse(started, HangupReason.FAILED, CallEndReason.FAILED)
+            else -> start(started, displayName)
         }
     }
 
     /** False, without any effect, unless [callId] is the call that is ringing: an answer can be stale. */
     fun answer(callId: String): Boolean = active?.takeIf { it.state.value.callId == callId }?.answer() == true
 
-    private fun start(call: CallStart, displayName: String?) {
+    private fun start(call: QueueItem.CallStarted, displayName: String?) {
         val phase = if (call.direction == CallDirection.INBOUND) CallPhase.RINGING else CallPhase.DIALING
         val initial = CallUiState(call.callId, call.direction, call.lineId, call.remoteNumber, displayName, phase)
         val session = CallSession(initial, backend, createMedia, host, scope, clock)
@@ -88,19 +83,19 @@ class CallManager(
         if (!host.startCallService()) session.fail()
     }
 
-    private suspend fun log(call: CallStart, session: CallSession) {
+    private suspend fun log(call: QueueItem.CallStarted, session: CallSession) {
         // At once: if the app is stopped during the call, the end comes from the queue.
-        storing { calls.insertStart(call) }
+        storing(call)
         val state = session.state.first { it.phase == CallPhase.ENDED }
-        session.telecomId?.let { storing { calls.setTelecomId(call.callId, it) } }
-        val end = CallEnd(call.callId, state.connectedAt, checkNotNull(session.endedAt), checkNotNull(state.endReason))
-        val missed = storing { calls.end(end, fromBackend = false) }
+        val end = QueueItem.CallEnded(
+            call.callId, checkNotNull(state.endReason), state.connectedAt, checkNotNull(session.endedAt), session.telecomId,
+        )
         // A call the user answered here and that then failed was seen, not missed.
-        if (missed != null && !session.answered) notifications.showMissedCall(missed, state.displayName)
+        storing(end, quiet = session.answered)
     }
 
     /** An incoming call that does not even get to ring: rejected and announced as missed. */
-    private suspend fun refuse(call: CallStart, displayName: String?, reason: HangupReason, endReason: CallEndReason) {
+    private suspend fun refuse(call: QueueItem.CallStarted, reason: HangupReason, endReason: CallEndReason) {
         scope.launch {
             try {
                 backend.hangupCall(call.callId, HangupRequest(reason))
@@ -108,20 +103,16 @@ class CallManager(
                 // The call rings out on the backend's own timer.
             }
         }
-        val missed = storing {
-            calls.insertStart(call)
-            calls.end(CallEnd(call.callId, answeredAt = null, clock(), endReason), fromBackend = false)
-        }
-        missed?.let { notifications.showMissedCall(it, displayName) }
+        storing(call, QueueItem.CallEnded(call.callId, endReason, answeredAt = null, clock()))
     }
 
     /** A failed local write must not take the call flow down. The queue repairs it, and announces what was missed. */
-    private suspend fun <T> storing(write: suspend () -> T): T? =
+    private suspend fun storing(vararg items: QueueItem, quiet: Boolean = false) =
         try {
-            write()
+            store(items.toList(), quiet)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            null
+            Log.w(CALL_TAG, "A call is not stored: ${e.javaClass.simpleName}")
         }
 }

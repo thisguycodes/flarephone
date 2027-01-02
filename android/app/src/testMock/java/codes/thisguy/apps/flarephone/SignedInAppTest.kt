@@ -2,7 +2,9 @@ package codes.thisguy.apps.flarephone
 
 import android.Manifest
 import android.app.NotificationManager
+import android.content.Intent
 import android.os.Looper
+import android.telecom.TelecomManager
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
@@ -12,17 +14,21 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
+import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.CallEndReason
 import codes.thisguy.apps.flarephone.backend.FakeBackendApi
 import codes.thisguy.apps.flarephone.backend.GoogleAccount
 import codes.thisguy.apps.flarephone.backend.MessageStatus
+import codes.thisguy.apps.flarephone.backend.QueueItem
 import codes.thisguy.apps.flarephone.backend.QueueRequest
-import codes.thisguy.apps.flarephone.data.Attachment.Place
 import codes.thisguy.apps.flarephone.data.SessionState
-import codes.thisguy.apps.flarephone.data.messageFile
+import codes.thisguy.apps.flarephone.data.Waiting
+import codes.thisguy.apps.flarephone.data.decrypt
+import codes.thisguy.apps.flarephone.data.mediaFile
 import codes.thisguy.apps.flarephone.push.installInertWorkManager
 import codes.thisguy.apps.flarephone.telecom.CallPhase
 import codes.thisguy.apps.flarephone.ui.MainActivity
+import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -40,7 +46,7 @@ import org.robolectric.annotation.Config
 
 /** The whole app against the mock backend, with real encryption. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = PhoneApplication::class)
+@Config(application = TestApplication::class)
 class SignedInAppTest {
     @get:Rule
     val compose = createEmptyComposeRule()
@@ -60,12 +66,12 @@ class SignedInAppTest {
         val conversations = container.messages.conversations.first()
         assertEquals(3, conversations.size)
         assertEquals(0, conversations.sumOf { it.unreadCount })
-        assertEquals(5, container.calls.observeAll().first().size)
+        assertEquals(5, container.vault.db().callDao().all().size)
         assertEquals("line-1", (container.session.state.value as SessionState.LoggedIn).line?.id)
         val messages = conversations.flatMap { container.messages.messages(it.id).first() }
         val photo = messages.single { it.attachments.isNotEmpty() }
-        assertEquals(Place.HERE, photo.attachments.single().place)
-        assertTrue(app.messageFile(photo.id, 0).length() > 0)
+        val picture = app.mediaFile(photo.id, 0).decrypt(photo.attachments.single().key!!).use { it.readBytes() }
+        assertEquals("PNG", picture.copyOfRange(1, 4).decodeToString())
 
         val thread = "line-1:+12025550142"
         container.messages.send(thread, "hello", emptyList())
@@ -82,7 +88,7 @@ class SignedInAppTest {
 
         // Nothing is left at the backend once it is stored here.
         assertTrue(container.sync.run())
-        assertTrue(container.backend.readQueue(QueueRequest(0, container.identity.publicKey)).entries.size <= 1)
+        assertTrue(container.backend.readQueue(QueueRequest(0, container.identity.publicKey, container.identity.contentKey)).entries.size <= 1)
     }
 
     @Test
@@ -90,6 +96,7 @@ class SignedInAppTest {
         shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
         val backend = container.backend as FakeBackendApi
         val calls = container.callManager
+        val history = container.vault.db().callDao()
         suspend fun await(what: suspend () -> Boolean) = withTimeout(5_000) {
             while (!what()) {
                 shadowOf(Looper.getMainLooper()).idle()
@@ -98,7 +105,7 @@ class SignedInAppTest {
         }
         val first = backend.simulateIncomingCall("+12025550123")
         await { calls.active?.state?.value?.phase == CallPhase.RINGING }
-        await { container.calls.byId(first) != null }
+        await { history.byId(first) != null }
 
         val second = backend.simulateIncomingCall("+12025550142")
         assertTrue(container.sync.run())
@@ -107,9 +114,9 @@ class SignedInAppTest {
         await { manager.activeNotifications.any { it.tag == second } }
 
         calls.active!!.hangup()
-        await { container.calls.hasEnded(first) }
-        assertEquals(CallEndReason.DECLINED, container.calls.byId(first)?.endReason)
-        assertEquals("+12025550142" to true, container.calls.byId(second)!!.let { it.remoteNumber to it.missed })
+        await { history.byId(first)?.endReason != null }
+        assertEquals(CallEndReason.DECLINED, history.byId(first)?.endReason)
+        assertEquals("+12025550142" to true, history.byId(second)!!.let { it.remoteNumber to it.missed })
         assertTrue(manager.activeNotifications.none { it.tag == first })
     }
 
@@ -128,6 +135,24 @@ class SignedInAppTest {
             compose.waitUntilAtLeastOneExists(hasText("Keypad"), 5_000)
             compose.onNodeWithText("Sign in again to call and to receive texts.").assertDoesNotExist()
             assertEquals(false, (container.session.state.value as SessionState.LoggedIn).signInAgain)
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `calling back from Android's call log finds a call that came while the phone was locked`() {
+        val rows = List(200) {
+            val id = UUID.randomUUID().toString()
+            listOf(
+                QueueItem.CallStarted(id, "line-1", CallDirection.INBOUND, "+12025550123", startedAt = 100),
+                QueueItem.CallEnded(id, CallEndReason.REMOTE_HANGUP, answeredAt = 110, endedAt = 120, telecomId = "telecom-$it"),
+            )
+        }.flatten().map { Waiting(it, number = null, System.currentTimeMillis(), announced = true) }
+        runBlocking { container.phone.waitingDao().insert(rows) }
+        val intent = Intent(app, MainActivity::class.java).setAction(TelecomManager.ACTION_CALL_BACK)
+            .putExtra(TelecomManager.EXTRA_UUID, "telecom-199")
+        ActivityScenario.launch<MainActivity>(intent).use {
+            compose.waitUntilAtLeastOneExists(hasText("202-555-0123", substring = true), 10_000)
         }
     }
 

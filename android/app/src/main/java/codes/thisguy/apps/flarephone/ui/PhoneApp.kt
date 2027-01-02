@@ -184,7 +184,10 @@ private fun MainScaffold(
             is IntentDestination.Call -> mainViewModel.placeCall(destination.number)
             // An unknown call (e.g. app data cleared) still lands on the dial pad.
             is IntentDestination.CallBack -> {
-                dialled = dialled(context.appContainer.calls.byTelecomId(destination.telecomId)?.remoteNumber.orEmpty())
+                val calls = context.appContainer.vault.db().callDao()
+                // The call may have come while the phone was locked, and not be in there yet.
+                context.appContainer.settle().join()
+                dialled = dialled(calls.byTelecomId(destination.telecomId)?.remoteNumber.orEmpty())
                 navController.navigateToTab(Routes.KEYPAD)
             }
             is IntentDestination.Compose ->

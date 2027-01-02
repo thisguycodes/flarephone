@@ -27,6 +27,9 @@ Keypad tones and attachments are answered `501` for now.
 | `src/phone.ts`, `src/demo.ts` | What a phone provider has to do, and the demo |
 | `src/seal.ts`, `src/push.ts`, `src/api.ts` | HPKE, FCM, the types and checks of the contract |
 
+`sealFor` in `src/seal.ts` seals a message in two parts, but in one for a phone whose app is older than that. Both halves of this, there and in
+the app's `Message.toRecord`, can go 30 days after every phone has a newer version.
+
 The database holds sealed entries, public keys, hashes of tokens, ids and times. No number, text or name is stored or
 logged. Whoever adds a log line must keep it that way.
 

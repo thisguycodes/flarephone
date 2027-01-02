@@ -3,12 +3,12 @@ package codes.thisguy.apps.flarephone.backend
 import android.content.Context
 import codes.thisguy.apps.flarephone.data.AppDatabase
 import codes.thisguy.apps.flarephone.data.Attachment
-import codes.thisguy.apps.flarephone.data.Attachment.Place
 import codes.thisguy.apps.flarephone.data.CallEnd
 import codes.thisguy.apps.flarephone.data.CallStart
 import codes.thisguy.apps.flarephone.data.Conversation
 import codes.thisguy.apps.flarephone.data.MessageRecord
-import codes.thisguy.apps.flarephone.data.messageFile
+import codes.thisguy.apps.flarephone.data.encryptTo
+import codes.thisguy.apps.flarephone.data.mediaFile
 import java.util.Base64
 import java.util.UUID
 
@@ -28,8 +28,10 @@ object SeedHistory {
         if (db.messageDao().all().isNotEmpty()) return
         addCalls(db)
         for (message in messages()) {
-            if (message.attachments.isNotEmpty()) context.messageFile(message.id, 0).writeBytes(Base64.getDecoder().decode(PNG_BASE64))
-            db.messageDao().upsert(message)
+            val photos = message.attachments.mapIndexed { position, photo ->
+                photo.copy(key = Base64.getDecoder().decode(PNG_BASE64).inputStream().encryptTo(context.mediaFile(message.id, position)))
+            }
+            db.messageDao().upsert(message.copy(attachments = photos))
         }
     }
 
@@ -82,7 +84,7 @@ object SeedHistory {
             direction = if (it.inbound) MessageDirection.INBOUND else MessageDirection.OUTBOUND,
             from = if (it.inbound) remote else line.number,
             text = it.text,
-            attachments = if (it.photo) listOf(Attachment("image/png", "sunset.png", Place.HERE)) else emptyList(),
+            attachments = if (it.photo) listOf(Attachment("image/png", "sunset.png")) else emptyList(),
             status = if (it.inbound) MessageStatus.RECEIVED else MessageStatus.DELIVERED,
             sentAt = System.currentTimeMillis() - it.agoMs,
             attempt = 1,

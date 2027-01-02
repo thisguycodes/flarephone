@@ -57,6 +57,6 @@ class SyncWorkerTest {
         assertTrue(phone.sync.run())
         assertTrue(hourly().nextScheduleTimeMillis > second.nextScheduleTimeMillis)
         assertEquals(first.id, hourly().id)
-        phone.db.close()
+        phone.close()
     }
 }

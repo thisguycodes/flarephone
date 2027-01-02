@@ -1,6 +1,6 @@
 import { env, exports } from 'cloudflare:workers'
 import { expect } from 'vitest'
-import type { Message, QueueEntry, QueueItem, QueuePage, Receipt } from '../src/api'
+import type { Message, MessageContent, QueueEntry, QueueItem, QueuePage, Receipt } from '../src/api'
 import { suite } from '../src/seal'
 import { fcm, idToken } from './fakes'
 
@@ -11,24 +11,35 @@ export class Device {
   readonly id = crypto.randomUUID()
   token = ''
   publicKey = ''
+  /** Undefined: a version of the app before it. */
+  contentKey?: string
   private privateKeys: CryptoKey[] = []
 
   static async signIn(sub: string, fid?: string): Promise<Device> {
     const device = new Device()
-    await device.newKey()
+    await device.newKeys()
     await device.signIn(sub)
     if (fid) await device.read(0, fid)
     return device
   }
 
-  async newKey() {
+  async newKeys() {
+    this.publicKey = await this.newKey()
+    this.contentKey = await this.newKey()
+  }
+
+  private async newKey() {
     const pair = await suite.GenerateKeyPair(true)
-    this.publicKey = (await suite.SerializePublicKey(pair.publicKey)).toBase64()
     this.privateKeys.push(pair.privateKey as CryptoKey)
+    return (await suite.SerializePublicKey(pair.publicKey)).toBase64()
+  }
+
+  private get keys() {
+    return { publicKey: this.publicKey, contentKey: this.contentKey }
   }
 
   async signIn(sub: string) {
-    const response = await call('POST', '/auth/google', { idToken: await idToken(sub), deviceId: this.id, publicKey: this.publicKey })
+    const response = await call('POST', '/auth/google', { idToken: await idToken(sub), deviceId: this.id, ...this.keys })
     this.token = (await ok<{ token: string }>(response)).token
   }
 
@@ -37,7 +48,7 @@ export class Device {
   }
 
   async page(after = 0, installationId?: string): Promise<QueuePage> {
-    return ok(await this.request('POST', '/queue', { after, publicKey: this.publicKey, installationId }))
+    return ok(await this.request('POST', '/queue', { after, ...this.keys, installationId }))
   }
 
   async read(after = 0, installationId?: string): Promise<QueueEntry[]> {
@@ -49,7 +60,7 @@ export class Device {
   }
 
   async confirm(number: number): Promise<boolean> {
-    return (await ok<{ rotate: boolean }>(await this.request('POST', '/queue/confirm', { number, publicKey: this.publicKey }))).rotate
+    return (await ok<{ rotate: boolean }>(await this.request('POST', '/queue/confirm', { number, ...this.keys }))).rotate
   }
 
   async markRead(...messageIds: string[]): Promise<QueueEntry> {
@@ -60,12 +71,20 @@ export class Device {
     return ok(await this.request('PUT', `/messages/${id}`, { lineId: 'line-1', to, text, attempt }))
   }
 
-  async open({ payload }: { payload: string }): Promise<QueueItem> {
-    const sealed = Uint8Array.fromBase64(payload)
+  /** With the text back in its place. */
+  async open({ payload, content }: Pick<QueueEntry, 'payload' | 'content'>): Promise<QueueItem> {
+    const item = await this.unseal<QueueItem>(payload, 'entry')
+    if (item.type !== 'message' || !content) return item
+    const { text } = await this.unseal<MessageContent>(content, 'content', item.message.id)
+    return { ...item, message: { ...item.message, text } }
+  }
+
+  private async unseal<T>(base64: string, purpose: string, aad = ''): Promise<T> {
+    const sealed = Uint8Array.fromBase64(base64)
     for (const key of this.privateKeys) {
       try {
-        const info = new TextEncoder().encode('flarephone/entry/1')
-        return JSON.parse(new TextDecoder().decode(await suite.Open(key, sealed.slice(0, 1120), sealed.slice(1120), { info })))
+        const context = { info: new TextEncoder().encode(`flarephone/${purpose}/1`), aad: new TextEncoder().encode(aad) }
+        return JSON.parse(new TextDecoder().decode(await suite.Open(key, sealed.slice(0, 1120), sealed.slice(1120), context)))
       } catch {
         // Sealed for another key.
       }

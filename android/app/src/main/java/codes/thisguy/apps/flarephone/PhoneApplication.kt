@@ -4,7 +4,8 @@ import android.app.Application
 import android.content.Context
 import codes.thisguy.apps.flarephone.telecom.registerPhoneAccount
 
-class PhoneApplication : Application() {
+open class PhoneApplication : Application() {
+    protected open val encryption: Encryption get() = AndroidEncryption
     lateinit var container: AppContainer
         private set
 
@@ -12,12 +13,12 @@ class PhoneApplication : Application() {
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         if (BuildConfig.FLAVOR == "prod") eraseMockData(base)
-        finishErasing(base)
+        finishErasing(base, encryption)
     }
 
     override fun onCreate() {
         super.onCreate()
-        container = AppContainer(this)
+        container = AppContainer(this, encryption)
         container.notifications.ensureChannels()
         registerPhoneAccount(this)
     }

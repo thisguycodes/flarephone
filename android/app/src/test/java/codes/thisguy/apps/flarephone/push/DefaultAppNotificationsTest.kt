@@ -34,7 +34,7 @@ class DefaultAppNotificationsTest {
 
     private fun show(vararg texts: String, conversationId: String = "a", name: String? = "Ada") =
         notifications.showMessages(
-            conversationId, texts.map { MessageNotice("+12025550123", name, it, sentAt = 1) }, group = false,
+            conversationId, texts.map { MessageNotice(it, "+12025550123", name, it, sentAt = it.hashCode().toLong()) }, group = false,
         )
 
     private fun style(conversationId: String): MessagingStyle? =
@@ -55,6 +55,35 @@ class DefaultAppNotificationsTest {
         notifications.cancelMessage("a")
         show("four")
         assertEquals(listOf("four"), style("a")!!.messages.map { it.text.toString() })
+    }
+
+    private fun message(id: String, text: String?, announced: Boolean = false) =
+        notifications.showMessages("a", listOf(MessageNotice(id, "+12025550123", "Ada", text, sentAt = id.hashCode().toLong(), announced)), group = false)
+
+    @Test
+    fun `a text that came while the phone was locked is filled in silently, if the notification is still there`() {
+        message("m1", "one")
+        message("m2", null)
+        message("m3", null)
+        assertEquals(listOf("one", "New message", "New message"), style("a")!!.messages.map { it.text.toString() })
+        message("m2", "two", announced = true)
+        assertEquals(listOf("one", "two", "New message"), style("a")!!.messages.map { it.text.toString() })
+        assertEquals("silent", system.activeNotifications.single().notification.group)
+
+        notifications.cancelMessage("a")
+        message("m3", "three", announced = true)
+        assertNull(style("a"))
+    }
+
+    @Test
+    fun `it goes when its newest message was read on another phone`() {
+        message("m1", "one")
+        message("m2", null)
+        message("m2", "two", announced = true)
+        notifications.cancelRead(listOf("m1", "other"))
+        assertEquals(2, style("a")!!.messages.size)
+        notifications.cancelRead(listOf("m1", "m2"))
+        assertNull(style("a"))
     }
 
     @Test

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Flarephone app-facing backend API
-  version: 3.0.0
+  version: 3.1.0
   summary: Contract between the Android softphone and its backend.
   description: |
     Normative definition of the API the Android app (`codes.thisguy.apps.flarephone`) calls. The server
@@ -58,6 +58,10 @@ info:
     start and the end of every call, read marks, and the list of phone lines. There is no other way to
     learn of a change, and no change without an entry.
 
+    A device has two key pairs: one that it can use at any time, and one that it can use only while it is unlocked. The
+    content of a message, its text and the keys of its files, is sealed for the second one, and everything else for the
+    first. So a locked phone can store an entry, confirm it, say who has written and ring, but not show a text.
+
     The backend seals an entry once for each device (`x-sealing`) and keeps it until that device
     confirms that it has stored it (`confirmQueue`), 30 days at most from its arrival.
     It keeps no other history: a new device gets none from it, only whether there are others (`login`). Readable content exists at the backend only within a request, apart
@@ -109,7 +113,7 @@ paths:
 
         `deviceId` is a UUID the app has made before its first sign-in. Signing in with a known one ends
         its earlier tokens and keeps its queue. A new one starts a new queue, whose first entry is a
-        `lines` entry with `previous` 0. `publicKey` is stored as in `readQueue`. What was there before the
+        `lines` entry with `previous` 0. `publicKey` and `contentKey` are stored as in `readQueue`. What was there before the
         new device does not come: if `otherDevices` is true, the user can get it from one of them
         (`publicKeys`).
 
@@ -236,9 +240,11 @@ paths:
         how the app learns the user's lines; there can be none, one or several. Without a line it places
         no calls and sends no messages.
 
-        `publicKey` is the key everything for this device is sealed for from now on. It is stored before
-        the reply is made, so what comes back can be opened. A key other than the one before starts a new
-        period of 7 days (`ConfirmReply.rotate`). Entries that wait already keep their `keyId`.
+        `publicKey` is the key everything for this device is sealed for from now on, and `contentKey` the one for the
+        content of messages. They are stored before
+        the reply is made, so what comes back can be opened. A `publicKey` other than the one before starts a new
+        period of 7 days (`ConfirmReply.rotate`). Without `contentKey` the one before stays. Entries that wait already stay as
+        they are.
 
         `installationId` is the Firebase installation id that the app has registered with FCM; the backend
         addresses the device with it (field `fid` of the FCM HTTP v1 message). It is sent once it is known
@@ -272,6 +278,8 @@ paths:
                     previous: 1798699000456
                     keyId: 18666c004f5a4543
                     payload: TikWsxyS/MVK3ru2...
+                    contentKeyId: 9f2c4e6a8b0d1f35
+                    content: ihbh2PJTPVvriN3...
                 more: false
                 renew: false
         '401':
@@ -286,9 +294,9 @@ paths:
       summary: Everything up to a number is stored on the device.
       description: |
         Deletes this device's entries up to and including `number`, with their files. The queues of
-        other devices are not touched. The app sends it as soon as the entries are in its database and
-        their files are downloaded: an entry whose file is still missing holds back itself and all after
-        it. Repeating it is safe. `publicKey` is stored as in `readQueue`.
+        other devices are not touched. The app sends it as soon as the entries are stored and
+        their files are downloaded, also while the phone is locked: an entry whose file is still missing holds back itself and
+        all after it. Repeating it is safe. `publicKey` and `contentKey` are stored as in `readQueue`.
       requestBody:
         required: true
         content:
@@ -313,6 +321,8 @@ paths:
       operationId: publicKeys
       summary: The public keys of the user's other devices.
       description: |
+        The `contentKey` of each, or the `publicKey` if it has sent none.
+
         For the history that one phone of the user gives another, in a file that never reaches the backend. The
         new phone shows a code with the hash of its key and a secret, and the other one seals the file for
         the key that fits. So a wrong answer here only means that no file is made.
@@ -340,25 +350,20 @@ paths:
       - name: position
         in: path
         required: true
-        description: The position in `Message.media`, from 0.
+        description: The position in `MessageContent.files`, from 0.
         schema:
           type: integer
           minimum: 0
     get:
       tags: [queue]
       operationId: downloadFile
-      summary: One file of a message, sealed for this device.
+      summary: One file of a message, encrypted.
       description: |
-        Available from the moment the entry is in the queue until it is confirmed.
+        Available from the moment the entry is in the queue until it is confirmed. The app stores it as it comes, also while
+        the phone is locked.
       responses:
         '200':
-          description: The sealed bytes (`x-sealing`). The media type is in `Message.media`.
-          headers:
-            X-Key-Id:
-              required: true
-              description: The key it is sealed for, as `keyId`. It can differ from that of the entry.
-              schema:
-                $ref: '#/components/schemas/KeyId'
+          description: The file, encrypted with its `FileContent.key` (`x-files`).
           content:
             application/octet-stream:
               schema:
@@ -684,7 +689,7 @@ paths:
         The `Content-Type` of a file part is the attachment's media type and its `filename` the
         original file name.
 
-        The files are sealed for every device like received ones. Where the provider fetches files by
+        The files are encrypted for the devices like received ones. Where the provider fetches files by
         URL, they are readable in addition, under an address that cannot be guessed, until they have
         been fetched, 2 hours at most.
 
@@ -854,10 +859,17 @@ components:
       type: string
       contentEncoding: base64
       description: |
-        The raw public key (1,216 bytes, 1,624 characters) of the key pair the device uses now. The device
+        The raw public key (1,216 bytes, 1,624 characters) of a key pair the device uses now. The device
         makes its pairs itself; private keys never reach the backend.
       minLength: 1624
       maxLength: 1624
+    ContentKey:
+      description: |
+        A `PublicKey` for the content of messages. The app leaves it out only until the phone has been unlocked once since the
+        update that brought it. Remove that, and the one-part message (`QueueItemMessage`), 30 days after every phone has
+        the update.
+      allOf:
+        - $ref: '#/components/schemas/PublicKey'
     KeyId:
       type: string
       description: The first 8 bytes of SHA-256 of the raw public key, in lower-case hex.
@@ -880,6 +892,8 @@ components:
           format: uuid
         publicKey:
           $ref: '#/components/schemas/PublicKey'
+        contentKey:
+          $ref: '#/components/schemas/ContentKey'
         integrityToken:
           type: string
           description: The Play Integrity token for the `challenge` of the request before.
@@ -920,6 +934,8 @@ components:
           description: The last number the app has stored; 0 if it has none.
         publicKey:
           $ref: '#/components/schemas/PublicKey'
+        contentKey:
+          $ref: '#/components/schemas/ContentKey'
         installationId:
           type: string
           description: Firebase installation id of this app install. Omitted while it is not known.
@@ -965,7 +981,18 @@ components:
         payload:
           type: string
           contentEncoding: base64
-          description: The JSON text of a `QueueItem`, sealed (`x-sealing`).
+          description: The JSON text of a `QueueItem`, sealed for the `publicKey` (`x-sealing`).
+        contentKeyId:
+          description: Which `contentKey` the `content` is sealed for. Only together with it.
+          allOf:
+            - $ref: '#/components/schemas/KeyId'
+        content:
+          type: string
+          contentEncoding: base64
+          description: |
+            The JSON text of the `MessageContent`, sealed for the `contentKey` (`x-sealing`). Only and always in a `message`
+            entry that was sealed when the device had sent a `contentKey`. If the app cannot open it, or it is missing although
+            `Message.text` is, the app stores the message without it, and tells the user.
     QueueItem:
       description: |
         What an entry holds. Kotlin `QueueItem` (sealed). Applying one twice changes nothing. An entry the
@@ -989,7 +1016,8 @@ components:
     QueueItemMessage:
       type: object
       description: |
-        Kotlin `QueueItem.NewMessage`. A message was received, or an attempt to send one was accepted.
+        Kotlin `QueueItem.NewMessage`. A message was received, or an attempt to send one was accepted. Its text and files are
+        in `QueueEntry.content`. For a device that has sent no `contentKey` yet, the text is in `Message.text` instead.
 
         A received message with files is sealed at once, but gets its number and goes into the queue only
         when all files are copied from the provider, or after one hour without those that are missing.
@@ -1104,6 +1132,8 @@ components:
           format: int64
         publicKey:
           $ref: '#/components/schemas/PublicKey'
+        contentKey:
+          $ref: '#/components/schemas/ContentKey'
     ConfirmReply:
       type: object
       required: [rotate]
@@ -1111,10 +1141,10 @@ components:
         rotate:
           type: boolean
           description: |
-            The key of the device is over 7 days old, and no message for the device waits for its files:
-            it may be sealed for a key that the app drops now. Once nothing waits for it, the app makes a new
-            pair, and sends its public half with the next request that has a `publicKey`. It keeps the pair
-            before, for what is on its way.
+            The `publicKey` of the device is over 7 days old, and no message for the device waits for its files:
+            it may be sealed for a key that the app drops now. Once nothing waits for it and the phone is unlocked, the app
+            makes two new pairs, and sends their public halves with the next request that has a `publicKey`. It keeps the
+            pairs before, for what is on its way.
     Receipt:
       type: object
       description: |
@@ -1308,11 +1338,12 @@ components:
             $ref: '#/components/schemas/Participant'
         text:
           type: [string, 'null']
-        media:
-          type: array
-          default: []
-          items:
-            $ref: '#/components/schemas/MediaRef'
+          description: Only and always for a device without a `contentKey`, empty if there is none; otherwise it is in `MessageContent`.
+        files:
+          type: integer
+          minimum: 0
+          default: 0
+          description: How many files the message has. They are described in `MessageContent`.
         status:
           $ref: '#/components/schemas/MessageStatus'
         attempt:
@@ -1322,15 +1353,31 @@ components:
           format: int64
           description: |
             When the backend received the message, from the app (this attempt) or from the provider.
-    MediaRef:
+    MessageContent:
       type: object
-      description: A file of a message, without an id. `downloadFile` takes its position in `media`.
-      required: [contentType]
+      description: The part of a message that only an unlocked phone can read.
+      properties:
+        text:
+          type: [string, 'null']
+        files:
+          type: array
+          default: []
+          items:
+            $ref: '#/components/schemas/FileContent'
+    FileContent:
+      type: object
+      description: |
+        A file of a message, without an id. `downloadFile` takes its position in `files`. Kotlin `Attachment`.
+      required: [contentType, key]
       properties:
         contentType:
           type: string
         fileName:
           type: [string, 'null']
+        key:
+          type: string
+          contentEncoding: base64
+          description: 32 random bytes, used for this file of this entry only (`x-files`).
     SendMessageRequest:
       type: object
       required: [lineId, to, attempt]
@@ -1380,12 +1427,14 @@ components:
 x-sealing:
   description: |
     HPKE (RFC 9180), base mode, with KEM X-Wing (0x647A), KDF HKDF-SHA256 (0x0001) and AEAD AES-256-GCM
-    (0x0002). There is no second suite. Everything is sealed for the `publicKey` the device sent last:
+    (0x0002). There is no second suite. An entry is sealed for the `publicKey` the device sent last, and the content of a
+    message for the `contentKey`:
 
         sealed = enc (1,120 bytes) || ciphertext || tag (16 bytes)
 
-    `info` names the purpose, so that one kind cannot be passed off as another. `aad` is empty except for
-    files, where it ties the file to its place. `keyId` tells which key it was sealed for.
+    `info` names the purpose, so that one kind cannot be passed off as another. The `aad` of a content is the id of its
+    message, so that it cannot be put with another message; that of an entry is empty. `keyId` and `contentKeyId` tell which
+    key it was sealed for.
 
     Sealing for a public key does not prove who sent something. HTTPS and the sender login of FCM do. A
     public key is not a secret, but does not belong into logs.
@@ -1395,7 +1444,16 @@ x-sealing:
 
     The app seals one thing itself, with an `info` of its own: the history for another phone (`publicKeys`).
   entry: {info: flarephone/entry/1, aad: '', content: '#/components/schemas/QueueItem'}
-  file: {info: flarephone/file/1, aad: '<message id>/<position>', content: the bytes of the file}
+  content: {info: flarephone/content/1, aad: 'the `id` of the `Message`, in UTF-8', content: '#/components/schemas/MessageContent'}
+
+# The files of messages. They can be large, so they are not sealed themselves: their keys are.
+x-files:
+  description: |
+    AES-256-GCM in chunks of 65,536 bytes, each followed by its tag of 16 bytes. Only the last chunk may be shorter, also
+    empty, and there always is a last one. The nonce of a chunk is a 4-byte number, 1 for the last chunk and 0 for the others, and
+    the 8-byte count of the chunks before it, both big-endian. So no chunk can be changed, moved or left out. There is no
+    `aad`. Every file of every entry has a new key, because the nonces start from 0. This is the STREAM construction
+    (<https://eprint.iacr.org/2015/189>).
 
 # FCM messages sent by the backend to the devices of the user, addressed by `fid`. Data messages only
 # (no `notification` block). All values are strings. `fcm` below is the `android` block of the FCM HTTP v1
@@ -1416,7 +1474,9 @@ x-fcm-messages:
       number: As in `QueueEntry`, in decimal.
       previous: As in `QueueEntry`, in decimal.
       keyId: As in `QueueEntry`. Left out together with `entry`.
-      entry: The `payload` of the `QueueEntry`, unchanged. Left out if it does not fit.
+      entry: The `payload` of the `QueueEntry`, unchanged. Left out if it does not all fit.
+      contentKeyId: As in `QueueEntry`. Left out together with `entry`.
+      content: As in `QueueEntry`. Left out together with `entry`.
     fcm:
       received message: {priority: HIGH, ttl: 604800s}
       inbound call_started: {priority: HIGH, ttl: 0s}
@@ -1425,9 +1485,9 @@ x-fcm-messages:
       A new entry is in the queue of this device. Sent after the entry is stored, to every device of the
       user that has a push address, except the one that gets the entry as the reply to its own request.
 
-      FCM allows 4,096 bytes of data. `keyId` and `entry` are included if all keys and values together
-      stay within that, otherwise both are left out. The other keys and values take 110 bytes and the seal
-      1,136, so a `QueueItem` of up to 1,852 bytes of JSON fits.
+      FCM allows 4,096 bytes of data. All that the entry has is included if all keys and values together
+      stay within that, otherwise only the numbers. The other keys and values take 110 bytes and a seal
+      1,136, so a `QueueItem` of up to 1,852 bytes of JSON fits. A message has two seals: a text of about 430 letters fits.
 
       If `previous` is the last number the app has stored, it stores and announces the entry without
       contacting the backend. In every other case, and for a message with files, it reads the queue.
