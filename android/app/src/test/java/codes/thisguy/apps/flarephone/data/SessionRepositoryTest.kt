@@ -16,6 +16,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -170,11 +171,42 @@ class SessionRepositoryTest {
         first.await { it.line?.id == "line1" }
         first.selectLine("line2")
         first.await { it.line?.id == "line2" }
+        assertEquals(false, first.loggedIn.alwaysFlarephone)
+        first.setAlwaysFlarephone(true)
+        first.await { it.alwaysFlarephone }
 
         val second = repository()
         assertEquals("ThisGuy", second.loggedIn.account.name)
         assertEquals("line2", second.loggedIn.line?.id)
         assertEquals(false, second.loggedIn.signInAgain)
+        assertTrue(second.loggedIn.alwaysFlarephone)
+    }
+
+    @Test
+    fun `an update from version 4 of the database keeps who is signed in`() {
+        val schema = JSONObject(File("schemas/${AppDatabase::class.java.name}/4.json").readText()).getJSONObject("database")
+        val file = context.getDatabasePath("flarephone.db").apply { parentFile!!.mkdirs() }
+        SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+            val tables = schema.getJSONArray("entities")
+            for (i in 0 until tables.length()) {
+                val table = tables.getJSONObject(i)
+                db.execSQL(table.getString("createSql").replace("\${TABLE_NAME}", table.getString("tableName")))
+                val indices = table.optJSONArray("indices") ?: continue
+                for (j in 0 until indices.length()) {
+                    db.execSQL(indices.getJSONObject(j).getString("createSql").replace("\${TABLE_NAME}", table.getString("tableName")))
+                }
+            }
+            val setup = schema.getJSONArray("setupQueries")
+            for (i in 0 until setup.length()) db.execSQL(setup.getString(i))
+            db.execSQL(
+                "INSERT INTO state (ownerId, email, name, lines, last, confirmed, restored, lastBackup, id) " +
+                    "VALUES ('1', 'thisguy@example.com', 'ThisGuy', '[]', 7, 7, 1, 1000, 0)",
+            )
+            db.version = 4
+        }
+        val updated = repository().loggedIn
+        assertEquals("thisguy@example.com", updated.account.email)
+        assertEquals(false, updated.alwaysFlarephone)
     }
 
     @Test

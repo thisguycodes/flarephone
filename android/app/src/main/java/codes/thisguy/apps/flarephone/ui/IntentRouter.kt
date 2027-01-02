@@ -42,8 +42,14 @@ object IntentRouter {
     private val SMS_SCHEMES = setOf("sms", "smsto")
 
     fun parse(intent: Intent): IntentDestination? {
-        // Android puts the name here that the activity was started by, and has checked that it sent the intent itself.
-        if (intent.component?.className == AppIntents.PEOPLE_INTERACTION) return peopleInteraction(intent)
+        // Android puts the name here that the activity was started by, and has checked who may use that name.
+        val name = intent.component?.className
+        if (name == AppIntents.PEOPLE_INTERACTION || name == AppIntents.PLACE_CALL) {
+            // Opened again from the recent apps, the activity gets the same intent. That must not call again.
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+            if (name == AppIntents.PEOPLE_INTERACTION) return peopleInteraction(intent)
+            return intent.data?.schemeSpecificPart?.let(IntentDestination::Call)
+        }
         return parse(
             action = intent.action,
             data = intent.dataString,
@@ -56,8 +62,6 @@ object IntentRouter {
     /** From a contact card, with one query of one number. */
     @SuppressLint("InlinedApi")
     private fun peopleInteraction(intent: Intent): IntentDestination? {
-        // Opened again from the recent apps, the activity gets the same intent. That must not call again.
-        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
         val number = intent.getBundleExtra(PeopleContract.Intents.EXTRA_PEOPLE_QUERY_ARGS)?.numberQueries()?.firstOrNull()?.number
             ?: return null
         return when (intent.getStringExtra(PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE)) {

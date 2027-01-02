@@ -303,6 +303,7 @@ private fun MainScaffold(
                     SettingsScreen(
                         onReceiveKey = onReceiveKey,
                         onSendKey = { sendKey.scan(context) },
+                        onNotice = mainViewModel::notify,
                     )
                 }
                 screen(Routes.RECEIVE_KEY) {

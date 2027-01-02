@@ -18,7 +18,7 @@ against the backend. Google's sign-in, Drive, pushes and the sound of a call are
 ## What it is not
 
 - **Not a calling account in the stock Phone app**, and not the default Phone app. Numbers dialled there
-  go out over the SIM. Android gives `ACTION_DIAL` to the default Phone app; only a `tel:` link opened
+  go out over the SIM, unless the user has the app [offer itself](#calls-from-the-phone-app). Android gives `ACTION_DIAL` to the default Phone app; only a `tel:` link opened
   with `ACTION_VIEW` can offer this one.
 - **Not the default SMS app.** It requests no SMS permission and no `ROLE_SMS`, and never sees the SIM's
   messages. Only `sms:` and `smsto:` links opened with `ACTION_VIEW` can offer it.
@@ -61,6 +61,33 @@ call and text, and a contacts or phone app that supports this can then offer "Vo
   refresh whenever the number or country of the selected line changes, also by the first sync, a sign-in or a sign-out.
 
 Not tried on a phone yet. Not known: which contacts apps show it, and whether they do for an app in the work profile.
+
+### Calls from the Phone app
+
+Settings > Offer Flarephone: whenever a call is about to go out over the SIM, a question comes up over the Phone app, with
+"Flarephone", "SIM" and "Always use Flarephone". Going back places no call. It is off at first, and takes Android's role
+"Call redirecting app", which only one app can have. To turn it off, choose another one, or none, in Android's settings; an
+app cannot give the role back itself. "Always use Flarephone" can also be changed in the app's settings. Signing out forgets
+it, but not the role.
+
+- **Emergency calls are never affected**: Android does not ask the app about them.
+- It asks about every other call over the SIM, also one started in another app. The call stays with the SIM,
+  without a question, if Flarephone could not place it: nobody is signed in, there is no line, a permission is missing, a call
+  of the app is going on, or the number is a short or service code. The same while the phone is locked or its screen is off,
+  because the app gets the microphone only with its call screen in front.
+- A number without a country code is read in the country of the mobile network, as for the SIM, and not in that of the line.
+  Flarephone shows and calls it with that country code.
+- In the car (Android's car mode) Android allows no question. The call goes out with Flarephone if that is to be used always,
+  otherwise over the SIM.
+- Android waits only 5 seconds for an answer. So the app cancels the call, asks, and with "SIM" has Android place it again on
+  the same SIM. **Three things of the first call get lost, because Android does not tell the app about them: digits after a
+  pause (`,` or `;`), that it was a video call, and that it was to start on the loudspeaker.** To dial such a number over the
+  SIM, turn the offer off.
+- **It works only in the personal profile, not in the work profile or private space.** For a call from the personal
+  Phone app, Android takes the app chosen in the personal profile. For one from a Phone app in another profile it takes the
+  one chosen there, but then looks for it in the personal profile. Outside the personal profile the switch is disabled.
+
+Not tried on a phone yet: above all, whether the question stays in front of the Phone app's own call screen.
 
 ### Backup
 

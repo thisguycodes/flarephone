@@ -2,6 +2,7 @@ package codes.thisguy.apps.flarephone.telecom
 
 import android.Manifest
 import android.app.Application
+import android.app.role.RoleManager
 import android.telecom.TelecomManager
 import codes.thisguy.apps.flarephone.data.FakeSession
 import codes.thisguy.apps.flarephone.data.SessionState
@@ -50,6 +51,21 @@ class CallingSetupTest {
         assertFalse(CallingSetup(app, session).isReady())
         session.state.value = SessionState.LoggedOut
         assertFalse(CallingSetup(app, session).isReady())
+    }
+
+    @Test
+    fun `offered in the Phone app with the role and every permission`() {
+        val setup = CallingSetup(app, session)
+        assertFalse(setup.isOfferedInPhoneApp())
+        shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_CALL_REDIRECTION)
+        assertFalse(setup.isOfferedInPhoneApp())
+        shadowOf(app).grantPermissions(Manifest.permission.CALL_PHONE)
+        assertTrue(setup.isOfferedInPhoneApp())
+        for (permission in listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)) {
+            shadowOf(app).denyPermissions(permission)
+            assertFalse(setup.isOfferedInPhoneApp())
+            shadowOf(app).grantPermissions(permission)
+        }
     }
 
     @Test

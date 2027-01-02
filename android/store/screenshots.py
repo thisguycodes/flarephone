@@ -5,8 +5,8 @@
     screenshots.py <package> <output folder> --sign-in   prod, installed over it: only checks that it starts
 
 Only the screens named in main() are taken; the Settings tab with its developer tools is none of
-them. The run ends with a real call and with the backup key for another phone, so it also shows that the
-shrunk build works.
+them. The run goes on with a real call and with the backup key for another phone, so it also shows that the
+shrunk build works. Last, calls from the phone's own Phone app.
 """
 import pathlib
 import re
@@ -46,9 +46,13 @@ def wait_for(label, seconds=40):
         except subprocess.CalledProcessError:
             pass  # The screen was still moving.
         time.sleep(0.5)
+    fail(f"'{label}' did not appear")
+
+
+def fail(reason):
     adb_screen(OUT / "failed.png")
     print(shell("logcat -d -t 400"), file=sys.stderr)
-    sys.exit(f"'{label}' did not appear, see failed.png")
+    sys.exit(f"{reason}, see failed.png")
 
 
 def tap(label):
@@ -132,12 +136,48 @@ def main():
     shell("wm dismiss-keyguard")
     launch()
     tap("Settings")
+    wait_for("Account")
+    shell("input swipe 540 1400 540 400 500")
     tap("Set up another phone")
     tap("Send")
     wait_for(r"Key sent\..*")
     tap("OK")
     shell(f"am start -p {PACKAGE} -a android.intent.action.VIEW -d 'https://flarephone.app/pair#0'")
     wait_for(r"That is not a Flarephone code\.")
+
+    from_phone_app()
+
+
+def from_phone_app():
+    """Calls dialled in the phone's own Phone app. The user must never lose one."""
+    shell(f"cmd role add-role-holder android.app.role.CALL_REDIRECTION {PACKAGE}")
+
+    def dial():
+        shell("am start -a android.intent.action.CALL -d tel:2025550142")
+
+    dial()
+    tap("SIM")
+    # Android asks about this call again, and now it must go through.
+    end = time.monotonic() + 20
+    while "mCallState=2" not in shell("dumpsys telephony.registry"):
+        if time.monotonic() > end:
+            fail("The call with the SIM did not start")
+        time.sleep(0.5)
+    shell("input keyevent KEYCODE_ENDCALL")
+    time.sleep(3)
+
+    dial()
+    tap("Flarephone")
+    wait_for(r"00:\d\d")
+    tap("Hang up")
+    dial()
+    tap("Always use Flarephone")
+    wait_for(r"00:\d\d")
+    tap("Hang up")
+    time.sleep(3)
+    dial()
+    wait_for(r"00:\d\d")
+    tap("Hang up")
 
 
 OUT.mkdir(parents=True, exist_ok=True)

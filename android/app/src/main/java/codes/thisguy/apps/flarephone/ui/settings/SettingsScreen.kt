@@ -41,7 +41,7 @@ import codes.thisguy.apps.flarephone.ui.common.signOutViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onReceiveKey: () -> Unit, onSendKey: () -> Unit) {
+fun SettingsScreen(onReceiveKey: () -> Unit, onSendKey: () -> Unit, onNotice: (Int) -> Unit) {
     val container = LocalContext.current.appContainer
     val session by container.session.state.collectAsStateWithLifecycle()
     val call by container.callManager.call.collectAsStateWithLifecycle(null)
@@ -80,6 +80,9 @@ fun SettingsScreen(onReceiveKey: () -> Unit, onSendKey: () -> Unit) {
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
+
+            SectionHeader(R.string.settings_phone_app)
+            PhoneAppCalls(always = loggedIn?.alwaysFlarephone == true, onNotice)
 
             SectionHeader(R.string.settings_backup)
             ListItem(

@@ -102,6 +102,15 @@
     <string name="settings_lines">Lines</string>
     <string name="settings_no_lines">No lines on this account</string>
     <string name="settings_default_line_hint">The selected line is used for new calls and messages.</string>
+    <string name="settings_phone_app">Calls from the Phone app</string>
+    <string name="settings_offer">Offer Flarephone</string>
+    <string name="settings_offer_text">When you dial in the Phone app, you choose between Flarephone and the SIM.</string>
+    <string name="settings_offer_turn_off">To turn this off, change the “Call redirecting app” in Android\'s settings.</string>
+    <string name="settings_offer_other_profile">Only possible in the personal profile.</string>
+    <string name="settings_offer_no_permissions">This needs the microphone, notifications and phone permissions. Allow them in Android\'s settings.</string>
+    <string name="settings_offer_not_chosen">Flarephone was not chosen. You can change the “Call redirecting app” in Android\'s settings.</string>
+    <string name="settings_always_text">Calls at once, without a question.</string>
+    <string name="settings_phone_app_emergency">Emergency calls are never affected.</string>
     <string name="settings_backup">Backup</string>
     <string name="settings_receive_key">Shows a code for a phone that already has your messages. You can also use their passkey.</string>
     <string name="settings_send_key">Scans the code shown on your new phone.</string>
@@ -151,6 +160,11 @@
     <string name="send_key_no_scanner">The scanner did not open. Try again.</string>
     <string name="key_no_connection">That did not work. Check your connection.</string>
     <string name="key_no_drive">Allow Google Drive first.</string>
+
+    <!-- A call dialled in the phone's own Phone app -->
+    <string name="choice_title">Call %1$s</string>
+    <string name="choice_sim">SIM</string>
+    <string name="choice_always">Always use Flarephone</string>
 
     <!-- Call -->
     <string name="call_incoming">Incoming call</string>

@@ -168,6 +168,8 @@ data class AppState(
     val restored: Boolean,
     /** When the last backup was complete; at first the sign-in. */
     val lastBackup: Long,
+    /** Calls dialled in the phone's own Phone app start with Flarephone, without a question. */
+    @ColumnInfo(defaultValue = "0") val alwaysFlarephone: Boolean = false,
     @PrimaryKey val id: Int = 0,
 )
 

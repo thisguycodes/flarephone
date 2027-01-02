@@ -7,6 +7,7 @@ This is an early version: it is not connected to the phone network yet. Whatever
 • Incoming calls ring like any other call, also on the lock screen
 • Full call screen: mute, hold, speaker and Bluetooth
 • Two sample numbers side by side
+• If you like, it offers itself when you dial in your phone's own Phone app
 • Names come from your contacts, if you allow it
 • Your messages are backed up, encrypted, to your own Google Drive
 • Use it on several phones with the same account

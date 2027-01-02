@@ -191,6 +191,7 @@ class FakeSession(lines: List<Line> = FakeBackend.LINES) : SessionRepository {
     override suspend fun login(idToken: String, askForDrive: suspend (PendingIntent) -> Unit) = onLogin(askForDrive)
     override suspend fun logout() = Unit
     override fun selectLine(lineId: String) = Unit
+    override fun setAlwaysFlarephone(always: Boolean) = Unit
 }
 
 class FakeContactNames(private val names: Map<String, String> = emptyMap()) : ContactNames {

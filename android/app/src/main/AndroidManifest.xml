@@ -12,7 +12,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
-    <!-- Only to hand emergency numbers over to the phone's own dialer. -->
+    <!-- Only to hand emergency numbers over to the phone's own dialer, and calls back to the SIM. -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Deliberately no SMS permissions: texting is relayed by the backend over REST + FCM. -->
@@ -93,6 +93,12 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- A call that the user dialled in the phone's own Phone app. Not exported: the call is placed without a question. -->
+        <activity-alias
+            android:name=".ui.PlaceCall"
+            android:exported="false"
+            android:targetActivity=".ui.MainActivity" />
+
         <provider
             android:name=".PeopleDirectory"
             android:authorities="${applicationId}.people"
@@ -112,6 +118,14 @@
             android:taskAffinity="${applicationId}.call"
             android:turnScreenOn="true" />
 
+        <!-- Asks over the Phone app how to call. -->
+        <activity
+            android:name=".ui.call.CallChoiceActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="${applicationId}.choice"
+            android:theme="@style/Theme.Flarephone.Transparent" />
+
         <!-- Runs as phoneCall while ringing; microphone is added once the call screen is resumed. -->
         <service
             android:name=".telecom.CallService"
@@ -125,6 +139,16 @@
             android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">
             <intent-filter>
                 <action android:name="android.telecom.ConnectionService" />
+            </intent-filter>
+        </service>
+
+        <!-- Telecom binds it for a call dialled in the phone's own Phone app, if the user has chosen this app for that. -->
+        <service
+            android:name=".telecom.CallRedirection"
+            android:exported="true"
+            android:permission="android.permission.BIND_CALL_REDIRECTION_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.CallRedirectionService" />
             </intent-filter>
         </service>
 

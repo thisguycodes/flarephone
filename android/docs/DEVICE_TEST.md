@@ -284,6 +284,31 @@ shows up, leave the phone on the charger overnight. `adb logcat -s PeopleDirecto
 | 9.13 | Select the other line in Settings; sign in with an account that has no line, and give it one later | `adb logcat -s PeopleDirectory` has a new request for a refresh each time |
 | 9.12 | On a version before QPR2: sign in, call, text | All works; nothing on the contact card |
 
+### Calls from the Phone app
+
+With a SIM, in the personal profile. `adb logcat -s Telecom:I FlareCall` has what Android asked and was told.
+
+| # | Steps | Expected |
+|---|---|---|
+| 9.14 | Settings > Offer Flarephone | Android asks whether Flarephone may be the call redirecting app. Agreed: the switch is on, and "Always use Flarephone" can be used. Refused: off, with a message. Refused with "Don't ask again", then tapped again: the message at once |
+| 9.15 | 9.14 after refusing one of the phone, microphone and notifications permissions twice; take one away later | A message about the permissions; the switch stays off; it goes off. Allowed in Android's settings, it works |
+| 9.16 | **Dial a number in the Phone app** | The question is in front and stays there, with the contact's name if Flarephone may read contacts. Record what is seen of the Phone app's call screen, whether there is a tone, and whether its history has an entry |
+| 9.17 | **9.16 with Flarephone not running** (`adb shell am kill <application id>`) | The same. Record how long it takes; after 5 s Android cancels the call and says that the app did not respond |
+| 9.18 | **"SIM"** | The call goes out over the SIM, and the question does not come again. With two SIMs: over the one chosen in the Phone app |
+| 9.19 | "Flarephone" | As if dialled in the app; the call screen opens |
+| 9.20 | Back; a tap beside the question; Home, then dial another number | No call; no call; a question about the new number only |
+| 9.21 | **"Always use Flarephone", then dial again** | No question, the call screen of Flarephone opens. Turned off in the app's settings, it asks again |
+| 9.22 | Dial the voicemail (hold 1), a short code, `*#06#`, and a code such as `*100#` | As without Flarephone |
+| 9.23 | Dial during a call of Flarephone; during a SIM call; from a headset or watch with the phone locked, and with its screen off but not locked (screen lock "None") | Over the SIM; the question; over the SIM both times. Record what happens to the first call |
+| 9.24 | In the car, or with `adb shell cmd uimode car yes`, without and with "Always use Flarephone" | Over the SIM; with Flarephone |
+| 9.25 | Dial `<number>,123`; start a video call; "SIM" each time | Known limits: the digits are not sent; it is a call without video |
+| 9.26 | Choose another call redirecting app, or none, in Android's settings; come back to the app | The switch is off, and nothing is asked any more |
+| 9.27 | Sign out with the offer on, then dial; do the same with the sign-in refused (row 8.11) | Over the SIM, without a question |
+| 9.28 | Flarephone in the work profile; in private space | The switch is disabled and says why |
+| 9.29 | Abroad, or with a SIM of a country other than the line's: dial a local number without the country code | The question has the number with the country code of the network, and that one is called. "SIM" calls it as dialled |
+
+Do not test emergency numbers.
+
 ## 10. Messaging
 
 No SMS permission is requested and the system SMS app is not involved in any of these.

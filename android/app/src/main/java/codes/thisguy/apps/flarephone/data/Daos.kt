@@ -129,6 +129,9 @@ interface StateDao {
     @Query("UPDATE state SET selectedLineId = :lineId")
     suspend fun selectLine(lineId: String)
 
+    @Query("UPDATE state SET alwaysFlarephone = :always")
+    suspend fun setAlwaysFlarephone(always: Boolean)
+
     /** The name and the address of the same user can change. */
     @Query("UPDATE state SET email = :email, name = :name")
     suspend fun rename(email: String, name: String)

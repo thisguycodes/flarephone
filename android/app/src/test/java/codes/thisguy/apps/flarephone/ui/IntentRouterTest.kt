@@ -1,11 +1,13 @@
 package codes.thisguy.apps.flarephone.ui
 
+import android.content.Intent
 import codes.thisguy.apps.flarephone.AppIntents
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class)
 class IntentRouterTest {
@@ -88,6 +90,15 @@ class IntentRouterTest {
     fun `call back from the system call log`() {
         assertEquals(IntentDestination.CallBack("t1"), IntentRouter.parse(CALL_BACK, null, null, null, telecomId = "t1"))
         assertEquals(IntentDestination.Dial(""), parse(CALL_BACK))
+    }
+
+    @Test
+    fun `only under the name that other apps cannot use does a number get called, and once`() {
+        val app = RuntimeEnvironment.getApplication()
+        val call = AppIntents.placeCall(app, "+14155550123")
+        assertEquals(IntentDestination.Call("+14155550123"), IntentRouter.parse(call))
+        assertNull(IntentRouter.parse(Intent(call).setClassName(app, AppIntents.MAIN_ACTIVITY)))
+        assertNull(IntentRouter.parse(Intent(call).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)))
     }
 
     @Test

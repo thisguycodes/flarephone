@@ -2,6 +2,7 @@ package codes.thisguy.apps.flarephone.telecom
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.role.RoleManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -17,8 +18,14 @@ class CallingSetup(context: Context, private val session: SessionRepository) {
     private val context = context.applicationContext
 
     /** Signed in, and the user has allowed what a call needs. */
-    fun isReady(): Boolean = session.state.value.let { it is SessionState.LoggedIn && !it.signInAgain } &&
-        granted(Manifest.permission.RECORD_AUDIO) && granted(Manifest.permission.POST_NOTIFICATIONS)
+    fun isReady(): Boolean = session.state.value.let { it is SessionState.LoggedIn && !it.signInAgain } && mayCall()
+
+    /**
+     * The user has chosen Flarephone in Android's settings to be asked about calls dialled in the phone's own Phone app.
+     * It also needs what its own calls need, and the permission to give such a call back to the SIM.
+     */
+    fun isOfferedInPhoneApp(): Boolean = mayCall() && granted(Manifest.permission.CALL_PHONE) &&
+        context.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_CALL_REDIRECTION)
 
     /** Emergency numbers belong to the phone's own dialer; the backend cannot reach those services. */
     fun isEmergencyNumber(number: String): Boolean =
@@ -38,6 +45,8 @@ class CallingSetup(context: Context, private val session: SessionRepository) {
         if (allowed) context.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", number, null), Bundle())
         return allowed
     }
+
+    private fun mayCall() = granted(Manifest.permission.RECORD_AUDIO) && granted(Manifest.permission.POST_NOTIFICATIONS)
 
     private fun granted(permission: String) =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED

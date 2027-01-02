@@ -36,6 +36,8 @@ sealed interface SessionState {
         val selectedLineId: String?,
         /** The backend has refused the token. What is here can be read, but there are no calls and texts. */
         val signInAgain: Boolean,
+        /** Otherwise the user is asked about each call dialled in the phone's own Phone app. */
+        val alwaysFlarephone: Boolean = false,
     ) : SessionState {
         /** The line for new calls and messages. Null if the account has none. */
         val line: Line?
@@ -59,6 +61,7 @@ interface SessionRepository {
     /** Erases the app's data, which closes the app. The backup stays, and the passkey opens it. */
     suspend fun logout()
     fun selectLine(lineId: String)
+    fun setAlwaysFlarephone(always: Boolean)
 }
 
 class DefaultSessionRepository(
@@ -79,7 +82,9 @@ class DefaultSessionRepository(
         if (state == null) {
             SessionState.LoggedOut
         } else {
-            SessionState.LoggedIn(Account(state.email, state.name), state.lines, state.selectedLineId, signInAgain = token == null)
+            SessionState.LoggedIn(
+                Account(state.email, state.name), state.lines, state.selectedLineId, signInAgain = token == null, state.alwaysFlarephone,
+            )
         }
     }
 
@@ -146,6 +151,10 @@ class DefaultSessionRepository(
 
     override fun selectLine(lineId: String) {
         scope.launch { db.stateDao().selectLine(lineId) }
+    }
+
+    override fun setAlwaysFlarephone(always: Boolean) {
+        scope.launch { db.stateDao().setAlwaysFlarephone(always) }
     }
 
     private companion object {
