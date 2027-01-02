@@ -221,8 +221,8 @@ class LocalBackendTest {
         // Larger than what the backend reads of any request.
         val picture = File.createTempFile("picture", ".jpg").apply { writeBytes(ByteArray(3_000_000)) }
         val refused = phone.text(null, NUMBER, OutgoingAttachment(Uri.fromFile(picture), "image/jpeg", "picture.jpg"))
-        assertEquals(MessageStatus.FAILED, phone.message(refused)!!.status)
-        assertTrue(phone.sync.run())
+        // The backend refuses it without reading it all. If the connection ends first, the app does not see the answer and tries again.
+        until("the refusal") { phone.sync.run() && phone.message(refused)!!.status == MessageStatus.FAILED }
         expectRefusal(404, "not_found") { phone.api.downloadFile(1, 0) }
     }
 
