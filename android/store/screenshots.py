@@ -6,7 +6,7 @@
 
 Only the screens named in main() are taken; the Settings tab with its developer tools is none of
 them. The run goes on with a real call and with the backup key for another phone, so it also shows that the
-shrunk build works. Last, calls from the phone's own Phone app.
+shrunk build works. Last, calls from the phone's own Phone app, and the app in a work profile.
 """
 import pathlib
 import re
@@ -15,7 +15,8 @@ import sys
 import time
 
 PACKAGE, OUT = sys.argv[1], pathlib.Path(sys.argv[2])
-NAME, NUMBER = "ThisGuy", "+12025550123"
+NAME, NUMBER, NUMBER_SHOWN = "ThisGuy", "+12025550123", "+1 202-555-0123"
+PERMISSIONS = ("RECORD_AUDIO", "POST_NOTIFICATIONS", "CALL_PHONE", "READ_CONTACTS")
 
 
 def adb(*command, **options):
@@ -79,7 +80,7 @@ def prepare():
     for command in ("enter", "clock -e hhmm 0900", "battery -e level 100 -e plugged false",
                     "network -e wifi show -e level 4 -e fully true", "notifications -e visible false"):
         shell(f"am broadcast -a com.android.systemui.demo -e command {command}")
-    for permission in ("RECORD_AUDIO", "POST_NOTIFICATIONS", "CALL_PHONE", "READ_CONTACTS"):
+    for permission in PERMISSIONS:
         shell(f"pm grant {PACKAGE} android.permission.{permission}")
     shell(f"appops set {PACKAGE} USE_FULL_SCREEN_INTENT allow")
     contacts = "content insert --uri content://com.android.contacts"
@@ -146,6 +147,32 @@ def main():
     wait_for(r"That is not a Flarephone code\.")
 
     from_phone_app()
+    in_work_profile()
+
+
+def in_work_profile():
+    """A second installation, in a work profile of the same phone: sign-in, a call, and what is not possible there."""
+    user = re.search(r"id (\d+)", shell("pm create-user --profileOf 0 --managed Work"))[1]
+    shell(f"am start-user -w {user}")
+    shell(f"pm install-existing --user {user} {PACKAGE}")
+    for permission in PERMISSIONS:
+        shell(f"pm grant --user {user} {PACKAGE} android.permission.{permission}")
+    shell(f"appops set --user {user} {PACKAGE} USE_FULL_SCREEN_INTENT allow")
+
+    shell(f"am start --user {user} -n {PACKAGE}/codes.thisguy.apps.flarephone.ui.MainActivity")
+    tap("Sign in with Google")
+    tap("Recents")
+    wait_for(re.escape(NUMBER_SHOWN))  # Contacts of the personal profile are not visible here.
+    tap("Settings")
+    wait_for(r"Only possible in the personal profile\.")
+
+    shell("input keyevent KEYCODE_SLEEP")
+    time.sleep(2)
+    shell(f"cmd deviceidle tempwhitelist -u {user} -d 10000 {PACKAGE}")
+    shell(f"am broadcast --user {user} -n {PACKAGE}/codes.thisguy.apps.flarephone.backend.IncomingCallReceiver --es number {NUMBER}")
+    tap("Answer")
+    wait_for(r"00:\d\d")
+    tap("Hang up")
 
 
 def from_phone_app():
