@@ -21,8 +21,12 @@ data class LoginRequest(
     val integrityToken: String? = null,
 )
 
+/** [otherDevices]: the user is signed in on another one, too. */
 @Serializable
-data class LoginResponse(val token: String)
+data class LoginResponse(val token: String, val otherDevices: Boolean)
+
+@Serializable
+class PublicKeys(val publicKeys: List<String>)
 
 @Serializable
 data class RenewRequest(val nextToken: String)
@@ -175,16 +179,13 @@ sealed interface QueueItem {
     data class Lines(val lines: List<Line>) : QueueItem
 }
 
-/** Everything up to [number] is in the backup and may be deleted. */
+/** Everything up to [number] is stored here and may be deleted. */
 @Serializable
 data class ConfirmRequest(val number: Long, val publicKey: String)
 
 /** It is time for a new key pair: [rotate]. */
 @Serializable
 data class ConfirmReply(val rotate: Boolean)
-
-@Serializable
-data class AdoptRequest(val deviceIds: List<String>)
 
 /** [bytes] are sealed for the key [keyId]. */
 class SealedFile(val keyId: String, val bytes: ByteArray)

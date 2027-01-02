@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 
 /**
  * In-memory backend for the mock flavor: one account with two lines, scripted calls and message
- * delivery. The history comes from the [SeedBackup].
+ * delivery.
  *
  * Numbers with scripted behaviour when dialled: [NUMBER_CALLS_BACK], [NUMBER_BUSY],
  * [NUMBER_NO_ANSWER]; when texted: [NUMBER_UNDELIVERABLE].
@@ -30,6 +30,7 @@ class FakeBackendApi(
     /** The far side of a call's media: stands in for the SFU. */
     private val remotePeerFactory: () -> LoopbackRemotePeer,
     folder: File,
+    private val onSignIn: suspend () -> Unit = {},
     now: () -> Long = System::currentTimeMillis,
 ) : BackendApi, PushSource {
 
@@ -67,9 +68,13 @@ class FakeBackendApi(
 
     // ---- Auth / account -----------------------------------------------------------------------
 
+    /** For tests: the demo starts without a question. */
+    var otherDevices = false
+
     override suspend fun login(request: LoginRequest): LoginResponse {
         delay(LATENCY_MS)
-        return LoginResponse(queues.signIn(request.deviceId, request.publicKey))
+        onSignIn()
+        return LoginResponse(queues.signIn(request.deviceId, request.publicKey), otherDevices)
     }
 
     override suspend fun renewToken(request: RenewRequest) {
@@ -80,6 +85,14 @@ class FakeBackendApi(
     override suspend fun logout() {
         delay(LATENCY_MS)
         queues.signOut()
+    }
+
+    /** Of a new phone, whose code the scanner of the mock has always just read. */
+    val newPhone by lazy { SealingKey.generate() }
+
+    override suspend fun publicKeys(): List<String> {
+        delay(LATENCY_MS)
+        return listOf(newPhone.publicKey)
     }
 
     // ---- Calls --------------------------------------------------------------------------------
@@ -281,11 +294,6 @@ class FakeBackendApi(
     override suspend fun confirmQueue(request: ConfirmRequest): ConfirmReply {
         delay(LATENCY_MS)
         return queues.confirm(request)
-    }
-
-    override suspend fun adoptQueues(request: AdoptRequest) {
-        delay(LATENCY_MS)
-        queues.adopt(request.deviceIds)
     }
 
     override suspend fun downloadFile(number: Long, position: Int): SealedFile {

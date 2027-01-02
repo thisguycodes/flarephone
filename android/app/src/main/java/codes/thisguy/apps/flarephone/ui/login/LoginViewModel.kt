@@ -1,6 +1,5 @@
 package codes.thisguy.apps.flarephone.ui.login
 
-import android.app.PendingIntent
 import android.content.Context
 import android.util.Log
 import androidx.annotation.StringRes
@@ -8,13 +7,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import codes.thisguy.apps.flarephone.R
 import codes.thisguy.apps.flarephone.backend.BackendException
-import codes.thisguy.apps.flarephone.backend.DriveNotAllowedException
 import codes.thisguy.apps.flarephone.backend.IntegrityUnavailableException
 import codes.thisguy.apps.flarephone.backend.NotSignedInByGoogleException
 import codes.thisguy.apps.flarephone.data.OtherAccountException
 import codes.thisguy.apps.flarephone.data.SessionRepository
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,15 +19,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * [detail] is what the text of [error] names: an address, or Google's reason. [driveQuestion] is Google's question about
- * Drive, to be shown. After the sign-in, [signedIn] stays until the passkey has been asked for.
+ * [detail] is what the text of [error] names: an address, or Google's reason. [otherPhone]: the user has just signed in,
+ * and another phone may have the history that is missing here.
  */
 data class LoginUiState(
     val loading: Boolean = false,
     @StringRes val error: Int? = null,
     val detail: String = "",
-    val driveQuestion: PendingIntent? = null,
-    val signedIn: Boolean = false,
+    val otherPhone: Boolean = false,
 )
 
 class LoginViewModel(
@@ -40,7 +36,9 @@ class LoginViewModel(
 ) : ViewModel() {
     private val _state = MutableStateFlow(LoginUiState())
     val state: StateFlow<LoginUiState> = _state.asStateFlow()
-    private var driveAnswer = CompletableDeferred<Unit>()
+
+    /** The user has been offered that phone's messages. */
+    fun otherPhoneShown() = _state.update { it.copy(otherPhone = false) }
 
     fun onOpen(context: Context) = prepareIntegrity(context)
 
@@ -49,8 +47,7 @@ class LoginViewModel(
         _state.value = LoginUiState(loading = true)
         viewModelScope.launch {
             _state.value = try {
-                session.login(googleIdToken(activity), ::askForDrive)
-                LoginUiState(signedIn = true)
+                LoginUiState(otherPhone = session.login(googleIdToken(activity)))
             } catch (e: OtherAccountException) {
                 LoginUiState(error = R.string.login_error_other_account, detail = e.email)
             } catch (e: NotSignedInByGoogleException) {
@@ -64,23 +61,7 @@ class LoginViewModel(
         }
     }
 
-    fun onPasskeyAsked() = _state.update { it.copy(signedIn = false) }
-
-    /** The question is on screen; a new activity must not show it again. */
-    fun onDriveAsked() = _state.update { it.copy(driveQuestion = null) }
-
-    fun onDriveAnswered() {
-        driveAnswer.complete(Unit)
-    }
-
-    private suspend fun askForDrive(question: PendingIntent) {
-        driveAnswer = CompletableDeferred()
-        _state.update { it.copy(driveQuestion = question) }
-        driveAnswer.await()
-    }
-
     private fun messageFor(e: Exception): Int = when {
-        e is DriveNotAllowedException -> R.string.login_error_drive
         e is IntegrityUnavailableException -> R.string.login_error_google_unavailable
         e !is BackendException -> R.string.error_generic
         e.code == BackendException.NETWORK -> R.string.login_error_network

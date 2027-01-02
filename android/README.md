@@ -12,7 +12,7 @@ The API of the backend is defined by [`../docs/backend-api.yaml`](../docs/backen
 **Status:** the published app talks to the backend at api.flarephone.app, which has a demo in place of the phone
 network ([what it does](../backend/README.md)): no call or text reaches a real phone yet. Ringing, answering and the
 microphone were checked on one phone with an earlier build of the mock flavor. The app's own network code is tested
-against the backend. Google's sign-in, Drive, pushes and the sound of a call are still to be tried on a phone:
+against the backend. Google's sign-in, pushes and the sound of a call are still to be tried on a phone:
 [`docs/DEVICE_TEST.md`](docs/DEVICE_TEST.md).
 
 ## What it is not
@@ -89,59 +89,66 @@ it, but not the role.
 
 Not tried on a phone yet: above all, whether the question stays in front of the Phone app's own call screen.
 
-### Backup
+### Messages
 
-Texts, pictures and calls are kept on the phone and, encrypted, in a hidden folder of the user's Google Drive.
-The backend keeps what is new, encrypted for the phone, only until it is in there, for 30 days at most.
+Texts, pictures and calls are kept on the phone, and nowhere else. The backend has what is new, encrypted for each phone of
+the user, until that phone has stored it, for 30 days at most.
 
-- The backup runs while the phone is charging, typically at night. If something is in its way, a bar at the top
-  says so: no passkey, no permission for Drive, or four days without a backup.
-- The key is in the files of the app, and in Drive, encrypted with the secret that a **passkey** of the user yields
-  (WebAuthn's extension "prf"). The backend never has it. Right after the sign-in the app asks for the passkey, or
-  creates the first one. **Without a passkey there is no backup.** Calls and texts work all the same, and the bar at
-  the top tries again.
-- **On a new phone, sign in and use the passkey.** The password manager brings it along. Without it there are two
-  ways, both offered when it fails: get the key from a phone that has it (below), or start a new backup. In that case the
-  old one stays in Drive, locked.
-- **Two backups with two passkeys can be joined later**, also on one phone: Settings > Get messages from another phone >
-  Use a passkey instead. The name of a passkey has the time it was made, to tell it from others.
-- The passkey is only for the backup, not for the sign-in. **If it is deleted in the password manager, the app cannot
-  notice** until the sign-out: the backup goes on, but only a phone that is still signed in can hand on its key.
-- Not every password manager has the secret. The app finds out right after creating the passkey, and says so.
-- **To leave a phone, sign out in the app; do not clear its storage.** Signing out backs up, asks for the passkey to
-  see that it opens the backup, deletes the messages and the key from the phone and closes the app; after the next sign-in the
-  passkey brings them back. If the passkey does not open it, the app warns first. Clearing the
-  storage deletes them without a last backup.
-- "Disconnect from Drive" or "Delete hidden app data" in the settings of Google Drive deletes the backup.
+- **There is no backup. Whoever loses every phone loses the history.** Several phones with the same account each have what
+  has come since their sign-in, and what it got from another one.
+- **A new phone gets the history from one that is signed in**, at any time; see [below](#messages-from-another-phone).
+- **When Android sets up a new phone from the old one**, it copies the messages, too, if the user has it copy the apps. The
+  app then opens with them and asks for the sign-in; until then they can only be read. The new phone is a device of its own:
+  the token and the private keys are never copied. Texts that were still to be sent are sent from both phones, which the
+  backend notices, so each goes out once. Those older than 30 days at the sign-in are marked "Not sent" instead. A picture
+  that the old phone had not loaded yet is missing on the new one. Only the same account can sign in.
+- **What comes between Android's copy and the sign-in on the new phone is only on the old one**, and the app does not say so.
+  [Get it from there](#messages-from-another-phone) before you reset the old phone.
+- Android has no such copy for a **work profile**. It is not there either for a phone that is already set up. There, use
+  the code.
+- Nothing goes into Android's cloud backup.
+- Signing out deletes the messages from the phone and closes the app. So does clearing its storage.
+- Up to version 0.1.31 there was a backup in Google Drive, which the app no longer reads. To delete it: Google Drive on the
+  web > Settings > Manage apps > Flarephone > Delete hidden app data.
 
-**The key from another phone.** The new phone shows a QR code (Settings > Get messages from another phone), the
-other one scans it (Settings > Set up another phone, or any camera app) and sends the key once the user agrees. Both
-must use the same Google account.
+Not tried on a phone yet: Android's copy. Other things to know about a work profile: while it is paused, the app does not
+ring; after a restart it rings only once the work lock has been entered; do not install the app in both profiles, or both
+ring.
 
-- The new phone puts a public key into Drive. The code has the hash of that key and a secret that never gets to Drive.
-  The other phone encrypts the backup key for both. So neither Drive nor a picture of the code is enough to get it.
-- The code is valid for one answer. It ends after 5 minutes, or earlier when the user goes back. Its screen cannot be
-  captured.
-- From then on both phones use the same key. What the new phone had backed up before stays readable for both. A
-  phone that has already restored does not fetch it, though; it shows after the next sign-in.
-- The backup then deletes the passkey files of the replaced key, which would lead to only a part. Another phone that still
-  uses that key stops backing up. Its bar opens the screen with the code, where it can get the new key in both ways.
-- If somebody can write to the user's Drive and shows a code of their own, only the question before sending stops them.
-- Somebody who has a picture of the code and can also write to the user's Drive within the 5 minutes can answer first,
-  with a key of their own. They can then read what the new phone has backed up, and what it backs up from then on. Two
-  signs: the other phone says that the code is not valid, and no old messages appear.
-- The scanner is part of Google Play services, so the app needs no camera permission. The images stay on the phone.
-  Google does get [usage data](https://developers.google.com/ml-kit/android-data-disclosure): phone model, Android and
-  app version, an identifier, speed, errors, and how the scanner zoomed. The data safety form in the Play Console has
-  to say so.
-- The code is a link to `flarephone.app`, which opens the app once Android has checked the
-  [website](../web/README.md); before that, it opens a page that points to the scanner in the app. A camera app of
-  the personal profile opens that page, too, if Flarephone is in the work profile.
+### Messages from another phone
 
-Not tried on a phone yet: the passkey, and whether the password manager of a **work profile** has one with a secret.
-(Android's Block Store, used before, keeps no end-to-end encrypted copy for a work profile.) Other things to know
-about a work profile: while it is paused, the app does not ring; after a restart it rings only once the work lock has
-been entered; do not install the app in both profiles, or both ring.
+After the sign-in on a new phone a QR code comes up by itself if another phone of the user is signed in and there are no messages here
+yet; later it is in Settings > Get messages from another phone.
+
+1. Point the **camera app** of the phone that has the messages at the code. The link opens Flarephone there, which asks
+   whether to send, and then for the fingerprint, face or screen lock if the phone has one.
+2. Android's share window opens with one encrypted file. Choose the new phone with Quick Share. Any other way to bring the file over
+   is as good: nobody else can read it.
+3. On the new phone, still on the screen with the code, tap "Choose the file".
+
+- The code stays valid as long as its screen is there, and the file fits only this code. After going back, both are useless.
+- The file adds texts, pictures and calls. Nothing on the new phone is replaced by something older, and doing it again
+  changes nothing. If it stops halfway, what has come so far stays; choose the file again.
+- Texts that are still to be sent are not in it. They arrive when the other phone has sent them.
+- **How it is protected.** The code has the hash of the new phone's public key and a secret. The other phone gets that key
+  from the backend, which gives out only those of the user's own signed-in phones, and checks it against the hash. It
+  encrypts for the key and the secret together. So neither the backend, nor Quick Share, nor a picture of the code is
+  enough to read the file. The history never goes through the backend.
+- Somebody with a picture of the code who also knows the public key could make a file with invented messages. It would
+  still have to be chosen on the new phone.
+- The file stays in the cache of the sending phone for about a day, because Quick Share may read it late. On the new phone it
+  stays in Downloads until the user deletes it.
+- If the camera app does not open Flarephone, Settings > Send messages to another phone scans the code, too. That scanner is
+  part of Google Play services, so the app needs no camera permission. The images stay on the phone. Google does get
+  [usage data](https://developers.google.com/ml-kit/android-data-disclosure): phone model, Android and app version, an identifier, speed,
+  errors, and how the scanner zoomed. The data safety form in the Play Console has to say so.
+- The link opens the app once Android has checked the [website](../web/README.md), which it does after the installation.
+  Before that, and for the camera of the personal profile if Flarephone is only in the **work profile**, a page comes up that
+  points to the scanner in the app.
+- In a **work profile** the share window offers what the administrator allows. Without Quick Share or another way out
+  of the profile, the history stays where it is.
+
+Not tried with two phones yet.
 
 ### Mock
 
@@ -149,12 +156,12 @@ been entered; do not install the app in both profiles, or both ring.
 ./gradlew :app:installMockDebug
 ```
 
-The sign-in button needs no Google account here, and the passkey is made up and asks nothing. A folder of the app stands
-in for Drive. The first sign-in finds a backup there with some calls and texts. Signing out deletes this folder, too, so
-what you add does not come back.
+The sign-in button needs no Google account here, and brings some calls and texts. Signing out deletes them, and what you add
+does not come back.
 
-"Set up another phone" opens no camera here: the mock plays the new phone and answers with its code. "Get messages from
-another phone" shows a real code, but nothing can answer it, because two phones with the mock share no Drive.
+The mock also plays the other phone. "Send messages to another phone" opens no camera: it has always just scanned the code
+of a new phone. "Get messages from another phone" shows a real code, and a file for it is in Downloads at once, with one more
+conversation.
 
 Scripted numbers:
 
@@ -200,12 +207,6 @@ clients are registered in one Google Cloud project (Google Auth Platform > Clien
   that `./gradlew :app:signingReport` shows. With one missing, the
   sign-in screen says "[16] Account reauth failed".
 
-**Backup.** Enable the Google Drive API in the same project, and add the scope `drive.appdata` to its consent
-screen (Google Auth Platform > Data Access). The app asks for the permission during the sign-in, and does not sign in
-without it. Always keep this project: the folder in Drive belongs to it. Always keep `flarephone.app`, too: the
-passkeys belong to it, and its `assetlinks.json` has to name the application id and the signing key. A debug build is
-not in there, so it has no passkey and no backup.
-
 **Play Integrity.** If the backend asks for it, the sign-in works only in an app installed from Google Play. Link the
 project in the Play Console (App integrity). The app takes the project's number from the beginning
 of `GOOGLE_CLIENT_ID`.
@@ -224,7 +225,7 @@ npx @redocly/cli lint ../docs/backend-api.yaml
 ```
 
 The app's own network code against the backend on this computer (`npm run dev` in `../backend`), with an invented Google and
-media server: sign-in, texts, backup, tokens and calls, without the sound:
+media server: sign-in, texts, the history for another phone, tokens and calls, without the sound:
 
 ```sh
 LOCAL_BACKEND=http://localhost:8787 ./gradlew :app:testMockDebugUnitTest --rerun --tests '*.LocalBackendTest'
@@ -269,11 +270,12 @@ the domain flarephone.app. It can never change once the app is published. The id
 sign-in, Firebase, the Android OAuth clients and the website's `assetlinks.json`, which then need the new one.
 
 The store listing is in [`store/`](store), one folder per language: name, descriptions, icon and banner. The
-screenshots are taken in each run, on an emulator, of the mock flavor of the same commit: nobody can sign in with
-Google there. [`store/screenshots.py`](store/screenshots.py) names the screens. It then sends the backup key to a new
-phone that the mock plays. After that the bundle that is published is installed over the mock: it has to start and show
-the sign-in, which proves the shrunk build only up to there. The listing is published together with the app,
-and overwrites changes made in the Play Console. Category, tags and contact details can only be set there.
+screenshots are taken in each run, on an emulator, of the mock flavor of the same commit: nobody can sign in
+with Google there. [`store/screenshots.py`](store/screenshots.py) names the screens. It then goes
+through the history for and from another phone. After that the bundle that
+is published is installed over the mock: it has to start and show the sign-in, which proves the shrunk build
+only up to there. The listing is published together with the app, and overwrites changes made in the Play
+Console. Category, tags and contact details can only be set there.
 
 The workflow signs the bundle with the upload key in the secrets `UPLOAD_KEYSTORE` and
 `UPLOAD_KEYSTORE_PASSWORD`; if it is lost, Google can reset it. It signs in to Google Play without a stored

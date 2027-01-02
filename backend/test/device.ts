@@ -27,11 +27,6 @@ export class Device {
     this.privateKeys.push(pair.privateKey as CryptoKey)
   }
 
-  /** Restores the backup of [other]. */
-  takeKeys(other: Device) {
-    this.privateKeys.push(...other.privateKeys)
-  }
-
   async signIn(sub: string) {
     const response = await call('POST', '/auth/google', { idToken: await idToken(sub), deviceId: this.id, publicKey: this.publicKey })
     this.token = (await ok<{ token: string }>(response)).token

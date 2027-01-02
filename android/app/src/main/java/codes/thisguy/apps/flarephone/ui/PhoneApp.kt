@@ -1,12 +1,7 @@
 package codes.thisguy.apps.flarephone.ui
 
 import android.net.Uri
-import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
-import androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -38,7 +33,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -60,9 +54,6 @@ import androidx.navigation.navArgument
 import codes.thisguy.apps.flarephone.AppIntents
 import codes.thisguy.apps.flarephone.R
 import codes.thisguy.apps.flarephone.appContainer
-import codes.thisguy.apps.flarephone.backend.CodeScanner
-import codes.thisguy.apps.flarephone.data.BackupProblem
-import codes.thisguy.apps.flarephone.data.PasskeyTask
 import codes.thisguy.apps.flarephone.data.SessionState
 import codes.thisguy.apps.flarephone.telecom.CallPhase
 import codes.thisguy.apps.flarephone.telecom.CallUiState
@@ -79,15 +70,11 @@ import codes.thisguy.apps.flarephone.ui.messages.ConversationsScreen
 import codes.thisguy.apps.flarephone.ui.messages.ConversationsViewModel
 import codes.thisguy.apps.flarephone.ui.messages.NewMessageDialog
 import codes.thisguy.apps.flarephone.ui.messages.ThreadScreen
-import codes.thisguy.apps.flarephone.ui.pair.PasskeyDialog
-import codes.thisguy.apps.flarephone.ui.pair.PasskeyStep
-import codes.thisguy.apps.flarephone.ui.pair.PasskeyViewModel
-import codes.thisguy.apps.flarephone.ui.pair.ReceiveKeyScreen
-import codes.thisguy.apps.flarephone.ui.pair.SendKeyDialog
-import codes.thisguy.apps.flarephone.ui.pair.SendKeyViewModel
+import codes.thisguy.apps.flarephone.ui.pair.ReceiveHistoryScreen
+import codes.thisguy.apps.flarephone.ui.pair.SendHistoryDialog
+import codes.thisguy.apps.flarephone.ui.pair.sendHistoryViewModel
 import codes.thisguy.apps.flarephone.ui.recents.RecentsScreen
 import codes.thisguy.apps.flarephone.ui.settings.SettingsScreen
-import java.io.IOException
 import kotlinx.coroutines.launch
 
 private object Routes {
@@ -95,7 +82,7 @@ private object Routes {
     const val RECENTS = "recents"
     const val MESSAGES = "messages"
     const val SETTINGS = "settings"
-    const val RECEIVE_KEY = "receiveKey"
+    const val RECEIVE_HISTORY = "receive_history"
     const val ARG_CONVERSATION = "conversationId"
     const val ARG_DRAFT = "draft"
     const val THREAD = "thread/{$ARG_CONVERSATION}?$ARG_DRAFT={$ARG_DRAFT}"
@@ -120,45 +107,36 @@ fun PhoneApp(destination: IntentDestination?, onDestinationHandled: () -> Unit) 
 
     val login = loginViewModel()
     val loginState by login.state.collectAsStateWithLifecycle()
-    val activity = checkNotNull(LocalActivity.current)
-    val passkey = appViewModel {
-        PasskeyViewModel(
-            it.backupPasskey::protect,
-            locked = { it.backup.problem.value.let { problem -> problem == BackupProblem.NoPasskey(locked = true) || problem == BackupProblem.KeyReplaced } },
-        )
-    }
-    val passkeyStep by passkey.step.collectAsStateWithLifecycle()
-    // Not part of the sign-in: whatever comes of it, the user is signed in.
-    LaunchedEffect(loginState.signedIn) {
-        if (!loginState.signedIn) return@LaunchedEffect
-        passkey.start(activity, quiet = true)
-        login.onPasskeyAsked()
-    }
-
     val signInAgain = (session as? SessionState.LoggedIn)?.signInAgain == true
     var signingInAgain by rememberSaveable(signInAgain) { mutableStateOf(false) }
 
-    val open = session is SessionState.LoggedIn && !signingInAgain
-    // One question after the other.
-    RequestPermissions(enabled = open && !loginState.loading && !loginState.signedIn && passkeyStep != PasskeyStep.Working)
+    // Only who is signed in can answer the code of another phone.
+    val forCode = signInAgain && destination is IntentDestination.SendHistory
+
+    val open = session is SessionState.LoggedIn && !signingInAgain && !forCode
+    RequestPermissions(enabled = open && !loginState.loading)
     if (open) {
-        MainScaffold(mainViewModel, passkey, signInAgain, onSignIn = { signingInAgain = true }, destination, onDestinationHandled)
+        MainScaffold(mainViewModel, signInAgain, onSignIn = { signingInAgain = true }, destination, onDestinationHandled, loginState.otherPhone, login::otherPhoneShown)
     } else {
         // A pending destination survives the login screen and is routed once signed in. Not a call: nobody expects it by then.
         LaunchedEffect(destination) { if (destination is IntentDestination.Call) onDestinationHandled() }
         LoginScreen(login)
-        BackHandler(enabled = signingInAgain) { signingInAgain = false }
+        BackHandler(enabled = signInAgain) {
+            signingInAgain = false
+            if (forCode) onDestinationHandled()
+        }
     }
 }
 
 @Composable
 private fun MainScaffold(
     mainViewModel: MainViewModel,
-    passkey: PasskeyViewModel,
     signInAgain: Boolean,
     onSignIn: () -> Unit,
     destination: IntentDestination?,
     onDestinationHandled: () -> Unit,
+    otherPhone: Boolean,
+    onOtherPhoneShown: () -> Unit,
 ) {
     val context = LocalContext.current
     // Configuration-aware (unlike context.getString); read at event time inside the long-lived collector.
@@ -166,11 +144,8 @@ private fun MainScaffold(
     val navController = rememberNavController()
     var dialled by rememberSaveable { mutableStateOf("") }
     val conversationsViewModel = appViewModel { ConversationsViewModel(it.messages, it.contactNames) }
-    val sendKey = appViewModel { SendKeyViewModel(CodeScanner::scan, it.keyTransfer::send, it::checkBackup) }
+    val sendHistory = sendHistoryViewModel()
     val snackbar = remember { SnackbarHostState() }
-    val passkeyStep by passkey.step.collectAsStateWithLifecycle()
-    val problem by context.appContainer.backup.problem.collectAsStateWithLifecycle()
-    val backupProblem = problem.takeIf { passkeyStep != PasskeyStep.Working }
     val latestCall by mainViewModel.call.collectAsStateWithLifecycle(null)
     val conversations by conversationsViewModel.conversations.collectAsStateWithLifecycle()
     val unread = conversations.orEmpty().sumOf { it.item.unreadCount }
@@ -178,8 +153,6 @@ private fun MainScaffold(
     val currentRoute = backStackEntry?.destination?.route
     var newMessageDraft by rememberSaveable { mutableStateOf<String?>(null) }
     var showNewMessage by rememberSaveable { mutableStateOf(false) }
-
-    val onReceiveKey = { navController.navigate(Routes.RECEIVE_KEY) { launchSingleTop = true } }
 
     LaunchedEffect(mainViewModel, navController) {
         mainViewModel.events.collect { event ->
@@ -225,10 +198,15 @@ private fun MainScaffold(
             is IntentDestination.Conversation ->
                 navController.navigate(Routes.thread(destination.conversationId, null)) { launchSingleTop = true }
             IntentDestination.Recents -> navController.navigateToTab(Routes.RECENTS)
-            IntentDestination.GetKey -> onReceiveKey()
-            is IntentDestination.SendKey -> sendKey.ask(destination.link)
+            is IntentDestination.SendHistory -> sendHistory.ask(destination.link)
         }
         onDestinationHandled()
+    }
+
+    LaunchedEffect(otherPhone) {
+        if (!otherPhone) return@LaunchedEffect
+        navController.navigate(Routes.RECEIVE_HISTORY) { launchSingleTop = true }
+        onOtherPhoneShown()
     }
 
     Scaffold(
@@ -263,18 +241,13 @@ private fun MainScaffold(
                 ReturnToCallBar(call, onClick = { context.startActivity(AppIntents.callScreen(context)) })
             } else if (signInAgain) {
                 ProblemBar(stringResource(R.string.sign_in_again), stringResource(R.string.login_google), onSignIn)
-            } else {
-                backupProblem?.let {
-                    val activity = checkNotNull(LocalActivity.current)
-                    BackupBar(it, onPasskey = { passkey.start(activity) }, onReceiveKey, onError = { mainViewModel.notify(R.string.error_generic) })
-                }
             }
             AppNavHost(
                 navController = navController,
                 startDestination = Routes.KEYPAD,
                 modifier = Modifier.weight(1f).then(
                     // The banner already sits under the status bar; screens below must not pad for it again.
-                    if (call != null || signInAgain || backupProblem != null) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier,
+                    if (call != null || signInAgain) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier,
                 ),
             ) {
                 screen(Routes.KEYPAD) {
@@ -301,21 +274,13 @@ private fun MainScaffold(
                 }
                 screen(Routes.SETTINGS) {
                     SettingsScreen(
-                        onReceiveKey = onReceiveKey,
-                        onSendKey = { sendKey.scan(context) },
                         onNotice = mainViewModel::notify,
+                        onReceiveHistory = { navController.navigate(Routes.RECEIVE_HISTORY) { launchSingleTop = true } },
+                        onSendHistory = { sendHistory.scan(context) },
                     )
                 }
-                screen(Routes.RECEIVE_KEY) {
-                    val activity = checkNotNull(LocalActivity.current)
-                    ReceiveKeyScreen(
-                        onBack = { navController.popBackStack() },
-                        onPasskey = {
-                            // One way at a time: this makes the code useless.
-                            navController.popBackStack()
-                            passkey.start(activity, PasskeyTask.OPEN_OTHER)
-                        },
-                    )
+                screen(Routes.RECEIVE_HISTORY) {
+                    ReceiveHistoryScreen(onBack = { navController.popBackStack() })
                 }
                 screen(
                     route = Routes.THREAD,
@@ -340,8 +305,6 @@ private fun MainScaffold(
         }
     }
 
-    SendKeyDialog(sendKey)
-    PasskeyDialog(passkey, onReceiveKey)
     if (showNewMessage) {
         NewMessageDialog(
             onDismiss = { showNewMessage = false },
@@ -351,6 +314,8 @@ private fun MainScaffold(
             },
         )
     }
+    // Last, so that it is in front.
+    SendHistoryDialog(sendHistory)
 }
 
 internal fun NavHostController.navigateToTab(route: String) {
@@ -365,41 +330,6 @@ internal fun NavHostController.navigateToTab(route: String) {
 private fun ReturnToCallBar(call: CallUiState, onClick: () -> Unit) {
     val text = stringResource(R.string.call_return_banner, callerName(call.displayName, call.remoteNumber))
     Bar(text, R.drawable.ic_call, MaterialTheme.colorScheme.primary, stringResource(R.string.call_return), onClick)
-}
-
-@Composable
-private fun BackupBar(problem: BackupProblem, onPasskey: () -> Unit, onReceiveKey: () -> Unit, onError: () -> Unit) {
-    val context = LocalContext.current
-    val container = context.appContainer
-    val scope = rememberCoroutineScope()
-    val askForDrive = rememberLauncherForActivityResult(StartIntentSenderForResult()) { container.checkBackup() }
-
-    fun allowDrive() {
-        val account = (container.session.state.value as? SessionState.LoggedIn)?.account ?: return
-        scope.launch {
-            try {
-                val question = container.drive.permission(account.email)
-                if (question == null) container.checkBackup() else askForDrive.launch(IntentSenderRequest.Builder(question.intentSender).build())
-            } catch (e: IOException) {
-                onError()
-            }
-        }
-    }
-
-    val text = when (problem) {
-        is BackupProblem.NoPasskey -> stringResource(if (problem.locked) R.string.backup_locked else R.string.backup_no_passkey)
-        BackupProblem.KeyReplaced -> stringResource(R.string.backup_key_replaced)
-        BackupProblem.DriveNotAllowed -> stringResource(R.string.backup_drive_not_allowed)
-        is BackupProblem.Overdue -> stringResource(R.string.backup_overdue, DateUtils.formatDateTime(context, problem.since, DateUtils.FORMAT_SHOW_DATE))
-    }
-    ProblemBar(text, stringResource(R.string.backup_fix)) {
-        when (problem) {
-            is BackupProblem.NoPasskey -> onPasskey()
-            BackupProblem.KeyReplaced -> onReceiveKey()
-            BackupProblem.DriveNotAllowed -> allowDrive()
-            is BackupProblem.Overdue -> container.backUpNow()
-        }
-    }
 }
 
 @Composable

@@ -1,10 +1,8 @@
 package codes.thisguy.apps.flarephone.data
 
-import android.app.PendingIntent
 import codes.thisguy.apps.flarephone.AppNotifications
 import codes.thisguy.apps.flarephone.MessageNotice
 import codes.thisguy.apps.flarephone.Notice
-import codes.thisguy.apps.flarephone.backend.AdoptRequest
 import codes.thisguy.apps.flarephone.backend.BackendApi
 import codes.thisguy.apps.flarephone.backend.BackendException
 import codes.thisguy.apps.flarephone.backend.BackendJson
@@ -54,6 +52,7 @@ class FakeBackend(private val key: () -> String = { error("no key") }) : Backend
     var renewError: BackendException? = null
 
     val logins = mutableListOf<LoginRequest>()
+    var otherDevices = false
     /** Errors thrown by the next logins, one per login. */
     val loginErrors = ArrayDeque<BackendException>()
     var logouts = 0
@@ -78,11 +77,6 @@ class FakeBackend(private val key: () -> String = { error("no key") }) : Backend
     /** For the next confirmation. */
     var rotateDue = false
 
-    /** By device id, until they are adopted. */
-    val others = mutableMapOf<String, FakeBackend>()
-    val adopted = mutableListOf<String>()
-    var onAdopt: suspend () -> Unit = {}
-
     /** A new entry in the queue; the caller may push it. */
     fun put(item: QueueItem, publicKey: String = key()): QueueEntry {
         val sealed = Sealing.seal(publicKey, BackendJson.encodeToString(item).toByteArray(), Sealing.ENTRY)
@@ -104,7 +98,7 @@ class FakeBackend(private val key: () -> String = { error("no key") }) : Backend
     override suspend fun login(request: LoginRequest): LoginResponse {
         logins += request
         loginErrors.removeFirstOrNull()?.let { throw it }
-        return LoginResponse("person.1.first")
+        return LoginResponse("person.1.first", otherDevices)
     }
 
     override suspend fun renewToken(request: RenewRequest) {
@@ -116,6 +110,11 @@ class FakeBackend(private val key: () -> String = { error("no key") }) : Backend
         logouts++
         onLogout()
     }
+
+    /** Of the user's other phones. */
+    val otherKeys = mutableListOf<String>()
+
+    override suspend fun publicKeys(): List<String> = otherKeys
 
     override suspend fun placeCall(callId: String, request: PlaceCallRequest): SdpAnswer = unused()
     override suspend fun answerCall(callId: String, offer: SdpOffer): SdpAnswer = unused()
@@ -160,18 +159,6 @@ class FakeBackend(private val key: () -> String = { error("no key") }) : Backend
         return ConfirmReply(rotateDue.also { rotateDue = false })
     }
 
-    override suspend fun adoptQueues(request: AdoptRequest) {
-        adopted += request.deviceIds
-        for (id in request.deviceIds) {
-            val other = others.remove(id) ?: continue
-            for (entry in other.entries) {
-                val copy = append(entry.keyId, entry.payload)
-                other.files.filterKeys { it.first == entry.number }.forEach { (place, file) -> files[copy.number to place.second] = file }
-            }
-        }
-        onAdopt()
-    }
-
     private fun unused(): Nothing = throw UnsupportedOperationException("not used by these tests")
 
     companion object {
@@ -187,8 +174,8 @@ class FakeBackend(private val key: () -> String = { error("no key") }) : Backend
 class FakeSession(lines: List<Line> = FakeBackend.LINES) : SessionRepository {
     val loggedIn = SessionState.LoggedIn(Account("thisguy@example.com", "ThisGuy"), lines, null, signInAgain = false)
     override val state = MutableStateFlow<SessionState>(loggedIn)
-    var onLogin: suspend (askForDrive: suspend (PendingIntent) -> Unit) -> Unit = {}
-    override suspend fun login(idToken: String, askForDrive: suspend (PendingIntent) -> Unit) = onLogin(askForDrive)
+    var onLogin: suspend () -> Boolean = { false }
+    override suspend fun login(idToken: String) = onLogin()
     override suspend fun logout() = Unit
     override fun selectLine(lineId: String) = Unit
     override fun setAlwaysFlarephone(always: Boolean) = Unit

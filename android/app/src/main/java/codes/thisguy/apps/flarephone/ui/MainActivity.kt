@@ -9,6 +9,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.os.BundleCompat
+import androidx.lifecycle.DEFAULT_ARGS_KEY
+import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.viewmodel.MutableCreationExtras
 import codes.thisguy.apps.flarephone.appContainer
 import codes.thisguy.apps.flarephone.push.SyncWorker
 import codes.thisguy.apps.flarephone.ui.theme.FlarephoneTheme
@@ -16,6 +19,13 @@ import codes.thisguy.apps.flarephone.ui.theme.FlarephoneTheme
 /** Launcher activity; also the target of tel:/sms: intents, of a contact card, of the link in a pairing code and of notification deep links. */
 class MainActivity : ComponentActivity() {
     private var pendingDestination by mutableStateOf<IntentDestination?>(null)
+
+    /**
+     * Without the extras of the intent. They would be the first saved state of the view models, and any app can start this
+     * activity.
+     */
+    override val defaultViewModelCreationExtras: CreationExtras
+        get() = MutableCreationExtras(super.defaultViewModelCreationExtras).apply { set(DEFAULT_ARGS_KEY, Bundle()) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -28,6 +38,8 @@ class MainActivity : ComponentActivity() {
         } else {
             BundleCompat.getSerializable(savedInstanceState, KEY_PENDING_DESTINATION, IntentDestination::class.java)
         }
+        // Without a saved state, a code that was on the screen is gone. In the task of another app there never was one.
+        if (savedInstanceState == null && isTaskRoot) appContainer.stopExpectingHistory()
         setContent {
             FlarephoneTheme {
                 PhoneApp(destination = pendingDestination, onDestinationHandled = { pendingDestination = null })
@@ -38,7 +50,6 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         SyncWorker.enqueue(this)
-        appContainer.checkBackup()
     }
 
     override fun onResume() {

@@ -4,7 +4,6 @@ import android.telecom.DisconnectCause
 import codes.thisguy.apps.flarephone.AppNotifications
 import codes.thisguy.apps.flarephone.MessageNotice
 import codes.thisguy.apps.flarephone.Notice
-import codes.thisguy.apps.flarephone.backend.AdoptRequest
 import codes.thisguy.apps.flarephone.backend.BackendApi
 import codes.thisguy.apps.flarephone.backend.BackendException
 import codes.thisguy.apps.flarephone.backend.CallEndReason
@@ -104,11 +103,11 @@ class FakeBackend : BackendApi {
 
     override suspend fun login(request: LoginRequest): LoginResponse = error("unused")
     override suspend fun logout() = error("unused")
+    override suspend fun publicKeys() = error("unused")
     override suspend fun sendMessage(messageId: String, request: SendMessageRequest, files: List<MessageFile>) = error("unused")
     override suspend fun renewToken(request: RenewRequest) = error("unused")
     override suspend fun readQueue(request: QueueRequest): QueuePage = error("unused")
     override suspend fun confirmQueue(request: ConfirmRequest): ConfirmReply = error("unused")
-    override suspend fun adoptQueues(request: AdoptRequest) = error("unused")
     override suspend fun downloadFile(number: Long, position: Int): SealedFile = error("unused")
     override suspend fun markRead(request: ReadRequest): Receipt = error("unused")
 }

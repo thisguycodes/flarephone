@@ -1,9 +1,6 @@
 package codes.thisguy.apps.flarephone.ui.login
 
 import androidx.activity.compose.LocalActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
-import androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -52,13 +49,7 @@ fun LoginScreen(viewModel: LoginViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val signOut = signOutViewModel()
     val activity = checkNotNull(LocalActivity.current)
-    val askForDrive = rememberLauncherForActivityResult(StartIntentSenderForResult()) { viewModel.onDriveAnswered() }
     LaunchedEffect(Unit) { viewModel.onOpen(activity) }
-    LaunchedEffect(state.driveQuestion) {
-        val question = state.driveQuestion ?: return@LaunchedEffect
-        viewModel.onDriveAsked()
-        askForDrive.launch(IntentSenderRequest.Builder(question.intentSender).build())
-    }
     SignOutDialog(signOut, enabled = true)
 
     Surface(Modifier.fillMaxSize()) {

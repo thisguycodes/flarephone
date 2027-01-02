@@ -132,7 +132,7 @@ data class Attachment(
     /** With [Place.AT_SERVER]: the number of its queue entry. */
     val entry: Long? = null,
 ) {
-    enum class Place { HERE, AT_SERVER, IN_BACKUP, GONE }
+    enum class Place { HERE, AT_SERVER, GONE }
 }
 
 fun Context.messageFile(messageId: String, position: Int): File =
@@ -163,13 +163,17 @@ data class AppState(
     val selectedLineId: String? = null,
     /** The number of the newest queue entry stored here. */
     val last: Long = 0,
-    /** Up to here the backend knows that everything is in the backup. */
+    /** Up to here the backend knows that everything is stored here. */
     val confirmed: Long = 0,
-    val restored: Boolean,
-    /** When the last backup was complete; at first the sign-in. */
-    val lastBackup: Long,
+    /** The installation that [last] and [confirmed] belong to. See [AppDatabase.settle]. */
+    val deviceId: String?,
     /** Calls dialled in the phone's own Phone app start with Flarephone, without a question. */
     @ColumnInfo(defaultValue = "0") val alwaysFlarephone: Boolean = false,
+    /**
+     * The history of another phone is on its way here. The status or read mark of a message can now come before the message,
+     * and has no effect then. So nothing is confirmed, and afterwards the queue is read from its start once more.
+     */
+    @ColumnInfo(defaultValue = "0") val historyExpected: Boolean = false,
     @PrimaryKey val id: Int = 0,
 )
 

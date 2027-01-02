@@ -18,8 +18,10 @@ interface BackendApi {
     suspend fun login(request: LoginRequest): LoginResponse
     /** Replaces the token by one the app has made. Repeating it is safe. */
     suspend fun renewToken(request: RenewRequest)
-    /** Ends the token and the pushes to this device. Its queue stays. */
+    /** The backend forgets this device and its queue. */
     suspend fun logout()
+    /** Of the other devices that the user is signed in on. */
+    suspend fun publicKeys(): List<String>
 
     // Calls
     /** Creates the call under [callId], a new UUID. Repeating it returns the same answer. */
@@ -46,8 +48,6 @@ interface BackendApi {
     suspend fun readQueue(request: QueueRequest): QueuePage
     /** Deletes this device's entries up to a number, with their files. */
     suspend fun confirmQueue(request: ConfirmRequest): ConfirmReply
-    /** Copies what other devices of this person have not confirmed to the end of this one's queue. */
-    suspend fun adoptQueues(request: AdoptRequest)
     /** File [position] of the message in entry [number]. A 404 means that it will never come. */
     suspend fun downloadFile(number: Long, position: Int): SealedFile
 

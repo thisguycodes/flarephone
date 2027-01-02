@@ -12,6 +12,7 @@ import com.google.zxing.common.BitMatrix
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.google.zxing.qrcode.decoder.Decoder
+import java.util.Base64
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -25,7 +26,7 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE) // draws the logo
 class QArtTest {
     private val navy = Color.rgb(0x10, 0x1A, 0x2F)
-    private val digits = List(20) { PairingCode(ByteArray(1_216) { i -> (i * it).toByte() }).digits }
+    private val digits = List(20) { PairingCode(Base64.getEncoder().encodeToString(ByteArray(1_216) { i -> (i * it).toByte() })).digits }
 
     private fun picture(digits: String) = codePicture(RuntimeEnvironment.getApplication(), PairingCode.ADDRESS, digits)
 

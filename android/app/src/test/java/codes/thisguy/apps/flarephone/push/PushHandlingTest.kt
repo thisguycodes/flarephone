@@ -2,7 +2,6 @@ package codes.thisguy.apps.flarephone.push
 
 import codes.thisguy.apps.flarephone.backend.CallDirection
 import codes.thisguy.apps.flarephone.backend.CallEndReason
-import codes.thisguy.apps.flarephone.backend.MediaRef
 import codes.thisguy.apps.flarephone.backend.QueueItem
 import codes.thisguy.apps.flarephone.backend.SealingKey
 import codes.thisguy.apps.flarephone.data.SessionState
@@ -26,18 +25,20 @@ class PushHandlingTest {
     @After
     fun tearDown() = phone.db.close()
 
-    private fun message(id: String, vararg media: MediaRef) = backend.put(QueueItem.NewMessage(inbound(id, id, *media)))
+    private fun message(id: String) = backend.put(QueueItem.NewMessage(inbound(id)))
 
     @Test
-    fun `an entry in order is stored and announced, restarts the hour and needs no sync`() = runBlocking {
+    fun `an entry in order is stored and announced, restarts the hour and is confirmed by a sync`() = runBlocking {
         phone.push(message("m1"))
         phone.push(backend.put(started("c1")))
         phone.push(backend.put(ended("c1")))
         assertEquals(listOf("m1"), phone.notifications.shown.map { it.text })
         assertEquals(listOf("c1" to "ThisGuy"), phone.notifications.missed)
-        assertEquals(3, phone.upToDates)
-        assertEquals(0, phone.syncRequests)
-        assertTrue(backend.reads.isEmpty())
+        assertEquals(3 to 3, phone.upToDates to phone.syncRequests)
+        // The push itself uses no network.
+        assertTrue(backend.reads.isEmpty() && backend.confirmed.isEmpty())
+        phone.sync.run()
+        assertEquals(listOf(phone.last()), backend.confirmed.map { it.number })
     }
 
     @Test
@@ -45,8 +46,6 @@ class PushHandlingTest {
         val entry = message("m1")
         repeat(2) { phone.push(entry) }
         assertEquals(1, phone.notifications.shown.size)
-        assertEquals(0, phone.syncRequests)
-        assertEquals(2, phone.upToDates)
     }
 
     @Test
@@ -63,19 +62,13 @@ class PushHandlingTest {
     }
 
     @Test
-    fun `an entry without its content, for an unknown key, or with a picture needs a sync`() = runBlocking {
+    fun `an entry without its content or for an unknown key is left to the sync`() = runBlocking {
         val large = message("m1")
         phone.push(mapOf("deviceId" to phone.identity.deviceId, "number" to "${large.number}", "previous" to "0"))
         assertEquals(1 to 0, phone.syncRequests to phone.upToDates)
         phone.push(large)
-
-        phone.push(message("m2", MediaRef("image/png")))
-        assertEquals(2 to 2, phone.syncRequests to phone.upToDates)
-        assertEquals(2, phone.notifications.shown.size)
-        phone.sync.run()
-
-        phone.push(backend.put(QueueItem.NewMessage(inbound("m3")), SealingKey.generate().publicKey))
-        assertEquals(3, phone.syncRequests)
+        phone.push(backend.put(QueueItem.NewMessage(inbound("m2")), SealingKey.generate().publicKey))
+        assertEquals(3 to 1, phone.syncRequests to phone.upToDates)
         // The sync reports it, not the push.
         assertTrue(phone.notifications.notices.isEmpty())
     }
@@ -87,7 +80,6 @@ class PushHandlingTest {
         phone.push(backend.put(unknown))
         assertEquals(listOf(started("c1") to "ThisGuy", unknown to null), phone.rung)
         assertEquals(listOf("c1", "c2"), phone.db.callDao().all().map { it.callId })
-        assertEquals(0 to 2, phone.syncRequests to phone.upToDates)
     }
 
     @Test

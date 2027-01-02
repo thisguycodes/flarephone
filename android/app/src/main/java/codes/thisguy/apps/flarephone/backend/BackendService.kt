@@ -21,6 +21,9 @@ internal interface BackendService {
     @POST("auth/logout")
     suspend fun logout()
 
+    @GET("keys")
+    suspend fun publicKeys(): PublicKeys
+
     @PUT("calls/{callId}")
     suspend fun placeCall(@Path("callId") callId: String, @Body request: PlaceCallRequest): SdpAnswer
 
@@ -41,9 +44,6 @@ internal interface BackendService {
 
     @POST("queue/confirm")
     suspend fun confirmQueue(@Body request: ConfirmRequest): ConfirmReply
-
-    @POST("queue/adopt")
-    suspend fun adoptQueues(@Body request: AdoptRequest)
 
     @GET("queue/{number}/files/{position}")
     suspend fun downloadFile(@Path("number") number: Long, @Path("position") position: Int): Response<ResponseBody>

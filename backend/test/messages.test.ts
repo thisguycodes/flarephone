@@ -73,8 +73,24 @@ it('sends each attempt once and answers with the entry of the latest', async () 
 
   await phone.confirm(third.entry!.number)
   await evictDurableObject(personOf('thisguy'))
-  expect(await phone.text('Hello', { id, attempt: 3 })).toEqual({})
-  expect(await until(other, 2)).toHaveLength(2)
+  const repeated = await phone.text('Hello', { id, attempt: 3 })
+  expect(await phone.open(repeated.entry!)).toEqual({ type: 'status', messageId: id, attempt: 3, status: 'sent' })
+  expect(repeated.entry!.previous).toBe(third.entry!.number)
+  expect(await until(other, 3)).toHaveLength(3)
+  expect(sent).toEqual([1, 3])
+})
+
+it('tells a phone that signs in later what became of a text it has a copy of', async () => {
+  const old = await Device.signIn('thisguy')
+  const id = crypto.randomUUID()
+  const sent: string[] = []
+  await provider(async message => { sent.push(message.id) })
+  await old.text('Hello', { id })
+  await runInDurableObject(personOf('thisguy'), ({ messages }: Person) => messages.status(id, 1, 'failed'))
+  const copy = await Device.signIn('thisguy')
+  const { entry } = await copy.text('Hello', { id })
+  expect(await copy.open(entry!)).toEqual({ type: 'status', messageId: id, attempt: 1, status: 'failed' })
+  expect(sent).toEqual([id])
 })
 
 it('sends again, without a second entry, when it is not known that the provider has it', async () => {

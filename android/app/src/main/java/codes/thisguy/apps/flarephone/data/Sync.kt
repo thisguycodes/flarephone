@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import codes.thisguy.apps.flarephone.backend.BackendApi
 import codes.thisguy.apps.flarephone.backend.BackendException
+import codes.thisguy.apps.flarephone.backend.ConfirmRequest
 import codes.thisguy.apps.flarephone.backend.Identity
 import codes.thisguy.apps.flarephone.backend.MessageFile
 import codes.thisguy.apps.flarephone.backend.MessageStatus
@@ -24,8 +25,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * Reads the queue, then sends what is waiting here, then fetches files. The queue comes first, so that
- * news does not wait for an upload.
+ * Reads the queue, sends what is waiting here, fetches files, and has the backend delete what is then safely here. The queue
+ * comes first, so that news does not wait for an upload.
  */
 class Sync(
     private val context: Context,
@@ -35,7 +36,7 @@ class Sync(
     private val tokens: TokenRenewal,
     private val queue: QueueStore,
     /** Everything at the backend is known here. */
-    private val upToDate: suspend () -> Unit,
+    private val upToDate: () -> Unit,
 ) {
     private val messages = db.messageDao()
     private val state = db.stateDao()
@@ -78,7 +79,8 @@ class Sync(
     private suspend fun transfer(): Boolean {
         val sent = sendQueued()
         val reported = attempt { reportRead() }
-        return fetchFiles() && sent && reported
+        val fetched = fetchFiles()
+        return attempt { confirm() } && fetched && sent && reported
     }
 
     /**
@@ -92,8 +94,7 @@ class Sync(
             val files = message.attachments.mapIndexed { position, it ->
                 MessageFile(context.messageFile(message.id, position), it.contentType, it.fileName)
             }
-            val places = message.attachments.map { it.place }
-            if (Place.AT_SERVER in places || Place.IN_BACKUP in places) {
+            if (message.attachments.any { it.place == Place.AT_SERVER }) {
                 // A message of another phone, whose files are not here yet.
                 heldBack += message.conversationId
             } else if (files.any { !it.file.isFile }) {
@@ -143,13 +144,36 @@ class Sync(
     private suspend fun fetch(number: Long, messageId: String, position: Int): Place = try {
         val file = backend.downloadFile(number, position)
         val content = identity.key(file.keyId)?.open(file.bytes, Sealing.FILE, Sealing.fileContext(messageId, position))
-        content?.let { context.messageFile(messageId, position).writeBytes(it) }
+        if (content != null) {
+            context.messageFile(messageId, position).outputStream().use {
+                it.write(content)
+                // The backend deletes its copy next.
+                it.fd.sync()
+            }
+        }
         if (content == null) Place.GONE else Place.HERE
     } catch (e: GeneralSecurityException) {
         Place.GONE
     } catch (e: BackendException) {
         if (e.httpStatus != 404) throw e
         Place.GONE
+    }
+
+    private suspend fun confirm() {
+        val known = state.get() ?: return
+        if (known.historyExpected) return
+        // The backend is to keep a file until it has been fetched.
+        val missing = messages.withFiles(Place.AT_SERVER.name).flatMap { it.attachments }.filter { it.place == Place.AT_SERVER }
+        val number = minOf(known.last, (missing.mapNotNull { it.entry }.minOrNull() ?: Long.MAX_VALUE) - 1)
+        if (number <= known.confirmed) return
+        val reply = backend.confirmQueue(ConfirmRequest(number, identity.publicKey))
+        state.setConfirmed(number)
+        if (!reply.rotate || number < known.last) return
+        // What waits there may still need the key that is dropped now.
+        if (backend.readQueue(QueueRequest(number, identity.publicKey, identity.installationId)).entries.isNotEmpty()) return
+        identity.rotateKeys()
+        // That tells the backend: another phone looks the key up there.
+        gap = true
     }
 
     /** False if [step] failed and may work later. */

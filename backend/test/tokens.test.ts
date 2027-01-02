@@ -1,4 +1,4 @@
-import { evictDurableObject } from 'cloudflare:test'
+import { evictDurableObject, runInDurableObject } from 'cloudflare:test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Device, personOf, refused } from './device'
 import { fcm } from './fakes'
@@ -153,7 +153,7 @@ describe.each([['in one go', false], ['with a restart before every step', true]]
     await refused(await renew(after(first), after(after(first))), 401, 'unauthorized')
   })
 
-  it('ends token and push address at logout, but keeps the queue', async () => {
+  it('forgets the device at logout, with its queue and push address', async () => {
     await phone.read(0, 'fid-logout')
     await step()
     expect((await phone.request('POST', '/auth/logout')).status).toBe(204)
@@ -163,7 +163,10 @@ describe.each([['in one go', false], ['with a restart before every step', true]]
     const other = await Device.signIn('thisguy')
     await other.markRead('meanwhile')
     expect(fcm.pushes).toEqual([])
+    await runInDurableObject(personOf('thisguy'), (_, { storage: { sql } }) => {
+      expect(sql.exec('SELECT device FROM entry WHERE device = ?1 UNION SELECT id FROM device WHERE id = ?1', phone.id).toArray()).toEqual([])
+    })
     await phone.signIn('thisguy')
-    expect((await phone.items()).at(-1)).toMatchObject({ type: 'read', messageIds: ['meanwhile'] })
+    expect((await phone.items()).map(item => item.type)).toEqual(['lines'])
   })
 })

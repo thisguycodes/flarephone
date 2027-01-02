@@ -11,7 +11,6 @@ enum class Notice(@StringRes val title: Int, @StringRes val text: Int) {
     SIGN_IN_AGAIN(R.string.notice_sign_in, R.string.notice_sign_in_text),
     UNREADABLE_ENTRY(R.string.notice_unreadable_entry, R.string.notice_unreadable_entry_text),
     GAP(R.string.notice_gap, R.string.notice_gap_text),
-    OTHER_BACKUP(R.string.notice_other_backup, R.string.notice_other_backup_text),
 }
 
 /** Non-call notifications; implemented in the `push` package. */

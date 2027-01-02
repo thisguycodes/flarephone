@@ -31,6 +31,8 @@ class RetrofitBackendApi internal constructor(
 
     override suspend fun logout() = call { service.logout() }
 
+    override suspend fun publicKeys(): List<String> = call { service.publicKeys().publicKeys }
+
     override suspend fun placeCall(callId: String, request: PlaceCallRequest): SdpAnswer =
         call { service.placeCall(callId, request) }
 
@@ -47,8 +49,6 @@ class RetrofitBackendApi internal constructor(
     override suspend fun readQueue(request: QueueRequest): QueuePage = call { service.readQueue(request) }
 
     override suspend fun confirmQueue(request: ConfirmRequest): ConfirmReply = call { service.confirmQueue(request) }
-
-    override suspend fun adoptQueues(request: AdoptRequest) = call { service.adoptQueues(request) }
 
     override suspend fun downloadFile(number: Long, position: Int): SealedFile = call {
         val response = service.downloadFile(number, position)

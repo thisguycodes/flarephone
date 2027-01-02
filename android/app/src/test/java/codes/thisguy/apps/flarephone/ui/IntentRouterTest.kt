@@ -1,6 +1,7 @@
 package codes.thisguy.apps.flarephone.ui
 
 import android.content.Intent
+import android.net.Uri
 import codes.thisguy.apps.flarephone.AppIntents
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -83,7 +84,6 @@ class IntentRouterTest {
         )
         assertNull(parse(AppIntents.ACTION_OPEN_CONVERSATION))
         assertEquals(IntentDestination.Recents, parse(AppIntents.ACTION_OPEN_RECENTS))
-        assertEquals(IntentDestination.GetKey, parse(AppIntents.ACTION_GET_KEY))
     }
 
     @Test
@@ -104,9 +104,13 @@ class IntentRouterTest {
     @Test
     fun `the link of a pairing code is kept whole, but not in a log`() {
         for (link in listOf("https://flarephone.app/pair#0123", "https://flarephone.app/pair")) {
-            assertEquals(IntentDestination.SendKey(link), parse(VIEW, link))
+            assertEquals(IntentDestination.SendHistory(link), parse(VIEW, link))
         }
-        assertEquals("SendKey", IntentDestination.SendKey("https://flarephone.app/pair#0123").toString())
+        assertEquals("SendHistory", IntentDestination.SendHistory("https://flarephone.app/pair#0123").toString())
+        val scanned = Intent(VIEW, Uri.parse("https://flarephone.app/pair#0123"))
+        assertEquals(IntentDestination.SendHistory("https://flarephone.app/pair#0123"), IntentRouter.parse(scanned))
+        // Opened again from the recent apps.
+        assertNull(IntentRouter.parse(Intent(scanned).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)))
         assertNull(parse(SENDTO, "https://flarephone.app/pair#0123"))
         assertNull(parse(VIEW, "https://flarephone.app/other#0123"))
         assertNull(parse(VIEW, "https://example.com/pair#0123"))

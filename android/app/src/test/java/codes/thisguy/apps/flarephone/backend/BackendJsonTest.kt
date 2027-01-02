@@ -2,9 +2,7 @@ package codes.thisguy.apps.flarephone.backend
 
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
-import codes.thisguy.apps.flarephone.data.CallInfo
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class BackendJsonTest {
@@ -50,14 +48,8 @@ class BackendJsonTest {
 
     @Test
     fun `unknown keys are ignored and unknown optional enum values fall back`() {
-        val info = BackendJson.decodeFromString(
-            CallInfo.serializer(),
-            """{"callId":"c","direction":"outbound","lineId":"l","from":"+1","to":"+2",
-               "endReason":"abducted_by_aliens","startedAt":5,"recordingUrl":"https://x"}""",
-        )
-        assertEquals(CallDirection.OUTBOUND, info.direction)
-        assertNull(info.endReason)
-        assertNull(info.answeredAt)
+        val event = """{"type":"state","state":"ended","endReason":"abducted_by_aliens","recordingUrl":"https://x"}"""
+        assertEquals(CallEvent.State(CallState.ENDED, endReason = null), BackendJson.decodeFromString<CallEvent>(event))
         assertEquals(ApiError("line_busy"), BackendJson.decodeFromString(ApiError.serializer(), """{"code":"line_busy"}"""))
     }
 }

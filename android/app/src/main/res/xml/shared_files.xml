@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the encrypted history for another phone; each file is opened up by itself. See data/History.kt. -->
+<paths>
+    <cache-path name="history" path="history/" />
+</paths>

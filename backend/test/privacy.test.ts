@@ -25,7 +25,7 @@ it('stores nothing readable and logs nothing', async () => {
     return Object.fromEntries(tables.map(({ name }) => [name, sql.exec(`SELECT * FROM ${name}`).toArray()
       .flatMap(row => Object.values(row)).map(value => value instanceof ArrayBuffer ? latin.decode(value) : String(value)).join('\n')]))
   })
-  expect(Object.keys(stored).sort()).toEqual(['adopted', 'call', 'device', 'entry', 'message'])
+  expect(Object.keys(stored).sort()).toEqual(['call', 'device', 'entry', 'message'])
   expect(stored.call).toMatch(/connected[^]*ringing/)
   expect(stored.entry!.length).toBeGreaterThan(10_000)
   const all = Object.values(stored).join('\n')

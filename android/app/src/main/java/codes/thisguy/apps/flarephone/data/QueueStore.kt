@@ -35,28 +35,30 @@ class QueueStore(
         val last = db.stateDao().get()?.last ?: return false
         if (entry.number <= last) return true
         if (entry.previous != last || entry.payload.isEmpty() || identity.key(entry.keyId) == null) return false
-        apply(listOf(entry), after = last)
+        apply(listOf(entry))
+        true
     }
 
     /** Stores the [entries] that the backend returned as those after number [after]. */
-    suspend fun store(entries: List<QueueEntry>, after: Long) = lock.withLock {
-        val stored = apply(entries, after)
+    suspend fun store(entries: List<QueueEntry>, after: Long): Unit = lock.withLock {
+        // The queue was started over since [after] was read: what comes before them would be skipped.
+        if ((db.stateDao().get()?.last ?: return) < after) return
+        apply(entries)
         // Entries that this phone has never seen were deleted.
-        if (stored && after > 0 && entries.isNotEmpty() && entries.first().previous != after) notifications.showNotice(Notice.GAP)
+        if (after > 0 && entries.isNotEmpty() && entries.first().previous != after) notifications.showNotice(Notice.GAP)
     }
 
-    /**
-     * False, and nothing is stored, if [Restore] has started the queue over since [after] was read. Not
-     * cancellable: once the entries are stored, nothing would announce them later.
-     */
-    private suspend fun apply(entries: List<QueueEntry>, after: Long): Boolean = withContext(NonCancellable) {
+    /** The next run of [Sync] reads the queue from its start. False, and nothing changes, if no history was expected. */
+    suspend fun stopExpectingHistory(): Boolean = lock.withLock { db.stateDao().stopExpectingHistory() > 0 }
+
+    /** Not cancellable: once the entries are stored, nothing would announce them later. */
+    private suspend fun apply(entries: List<QueueEntry>) = withContext(NonCancellable) {
         val added = mutableListOf<String>()
         val read = mutableListOf<String>()
         val missed = mutableListOf<CallRecord>()
         val unreadable = mutableListOf<Long>()
-        val stored = db.withTransaction {
-            val state = db.stateDao().get()
-            if (state == null || state.last < after) return@withTransaction false
+        db.withTransaction {
+            val state = db.stateDao().get() ?: return@withTransaction
             var lines = state.lines
             val new = entries.filter { it.number > state.last }
             for (entry in new) {
@@ -77,7 +79,6 @@ class QueueStore(
                 }
             }
             if (new.isNotEmpty()) db.stateDao().save(state.copy(lines = lines, last = new.last().number))
-            true
         }
         // A read mark may have followed the message.
         announce(db.messageDao().byIds(added).filter { it.read == ReadState.UNREAD })
@@ -86,7 +87,6 @@ class QueueStore(
         missed.forEach { notifications.showMissedCall(it, contactNames.nameFor(it.remoteNumber)) }
         // The number of an entry is its time.
         unreadable.firstOrNull()?.let { notifications.showNotice(Notice.UNREADABLE_ENTRY, it) }
-        stored
     }
 
     /** True if the message is new. One that is known keeps its read mark and the files that are here. */
@@ -96,11 +96,9 @@ class QueueStore(
         db.messageDao().upsert(
             known?.advancedTo(message.attempt, message.status, message.sentAt)?.copy(
                 from = message.from,
-                // The backend has the files of every entry, but not every file got into the backup.
-                attachments = known.attachments.map {
-                    if (it.place == Place.HERE || it.place == Place.AT_SERVER) it else it.copy(place = Place.AT_SERVER, entry = number)
-                },
-            ) ?: message.toRecord(Place.AT_SERVER, number, read),
+                // The backend has the files of every entry.
+                attachments = known.attachments.map { if (it.place == Place.GONE) it.copy(place = Place.AT_SERVER, entry = number) else it },
+            ) ?: message.toRecord(message.media.map { Attachment(it.contentType, it.fileName, Place.AT_SERVER, number) }, read),
         )
         return known == null
     }
@@ -117,14 +115,11 @@ class QueueStore(
     }
 }
 
-/** [place] is where its files are. */
-internal fun Message.toRecord(place: Place, entry: Long?, read: ReadState) = MessageRecord(
-    id, Conversation.of(lineId, participants).id, direction, from, text,
-    attachments = media.map { Attachment(it.contentType, it.fileName, place, entry) },
-    status, sentAt, attempt, read,
+internal fun Message.toRecord(attachments: List<Attachment>, read: ReadState) = MessageRecord(
+    id, Conversation.of(lineId, participants).id, direction, from, text, attachments, status, sentAt, attempt, read,
 )
 
 internal fun QueueItem.CallStarted.toStart(telecomId: String?) =
     CallStart(callId, telecomId, lineId, direction, remoteNumber, startedAt)
 
-private fun QueueItem.CallEnded.toEnd() = CallEnd(callId, answeredAt, endedAt, endReason)
+internal fun QueueItem.CallEnded.toEnd() = CallEnd(callId, answeredAt, endedAt, endReason)

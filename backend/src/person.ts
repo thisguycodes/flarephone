@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import {
-  answer, Failure, ID, invalid, notSupported, readJson, text, texts, unauthorized, UUID, whole,
+  answer, Failure, ID, invalid, notSupported, readJson, text, texts, unauthorized, whole,
   type ConfirmReply, type HangupReason, type QueueEntry, type QueueItem, type QueuePage, type Receipt,
 } from './api'
 import { Calls } from './calls'
@@ -46,6 +46,8 @@ export class Person extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     this.sql.exec(`
+      -- Of an earlier version.
+      DROP TABLE IF EXISTS adopted;
       CREATE TABLE IF NOT EXISTS device (
         id TEXT PRIMARY KEY, public_key TEXT NOT NULL, key_since INTEGER NOT NULL,
         token TEXT, token_end INTEGER NOT NULL DEFAULT 0, previous TEXT, previous_end INTEGER NOT NULL DEFAULT 0,
@@ -59,10 +61,6 @@ export class Person extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS message (
         id TEXT PRIMARY KEY, attempt INTEGER NOT NULL, status TEXT NOT NULL, handed INTEGER NOT NULL, time INTEGER NOT NULL
       ) STRICT;
-      CREATE TABLE IF NOT EXISTS adopted (
-        device TEXT NOT NULL REFERENCES device ON DELETE CASCADE, other TEXT NOT NULL REFERENCES device ON DELETE CASCADE,
-        PRIMARY KEY (device, other)
-      ) STRICT, WITHOUT ROWID;
     `)
     this.calls.resume()
   }
@@ -85,7 +83,8 @@ export class Person extends DurableObject<Env> {
         tokens.start(this.sql, deviceId, parsed, now)
       })
       await this.schedule()
-      return Response.json({ token })
+      const others = this.sql.exec('SELECT 1 FROM device WHERE id <> ? AND token_end > ? LIMIT 1', deviceId, now).toArray()
+      return Response.json({ token, otherDevices: others.length > 0 })
     }))
   }
 
@@ -109,14 +108,16 @@ export class Person extends DurableObject<Env> {
       if (callId) return this.call(request, caller.id, callId, action)
       switch (`${request.method} ${path}`) {
         case 'POST /v1/auth/logout':
-          tokens.end(this.sql, caller.id)
-          this.sql.exec('UPDATE device SET fid = NULL WHERE id = ?', caller.id)
+          // With its queue. Not while something is being sealed for it.
+          await this.exclusive(async () => this.sql.exec('DELETE FROM device WHERE id = ?', caller.id))
           return new Response(null, { status: 204 })
+        case 'GET /v1/keys': {
+          const keys = this.sql.exec<{ public_key: string }>(
+            'SELECT public_key FROM device WHERE id <> ? AND token_end > ?', caller.id, Date.now())
+          return Response.json({ publicKeys: Array.from(keys, key => key.public_key) })
+        }
         case 'POST /v1/queue': return Response.json(await this.readQueue(caller, await readJson(request)))
         case 'POST /v1/queue/confirm': return Response.json(await this.confirm(caller.id, await readJson(request)))
-        case 'POST /v1/queue/adopt':
-          await this.adopt(caller.id, texts(await readJson(request), 'deviceIds', UUID))
-          return new Response(null, { status: 204 })
         case 'POST /v1/messages/read': {
           const messageIds = texts(await readJson(request), 'messageIds', ID, 1, 200)
           return Response.json(await this.exclusive(() => this.change([{ type: 'read', messageIds }], caller.id)))
@@ -204,10 +205,10 @@ export class Person extends DurableObject<Env> {
   }
 
   /** The entry of the latest attempt to send a message, if the device has not confirmed it. */
-  receipt(deviceId: string, messageId: string): Receipt {
+  receipt(deviceId: string, messageId: string): Receipt | undefined {
     const [entry] = this.sql.exec<Entry>(
       'SELECT * FROM entry WHERE device = ? AND message = ? ORDER BY number DESC LIMIT 1', deviceId, messageId)
-    return entry ? { entry: wire(entry) } : {}
+    return entry && { entry: wire(entry) }
   }
 
   private device(id: string): Device | undefined {
@@ -266,21 +267,6 @@ export class Person extends DurableObject<Env> {
       this.sql.exec('DELETE FROM entry WHERE device = ? AND number <= ?', deviceId, number)
       return { rotate: Date.now() - this.device(deviceId)!.key_since > KEY_AGE }
     })
-  }
-
-  private adopt(deviceId: string, others: string[]) {
-    return this.exclusive(async () => this.ctx.storage.transactionSync(() => {
-      for (const other of others) {
-        if (other === deviceId || !this.device(other)) continue
-        if (this.sql.exec('INSERT OR IGNORE INTO adopted VALUES (?, ?)', deviceId, other).rowsWritten === 0) continue
-        // Without what both have adopted from a third device: otherwise every new device could double the queues.
-        const missing = this.sql.exec<Entry>(`SELECT * FROM entry WHERE device = ? AND sealed NOT IN
-          (SELECT sealed FROM entry WHERE device = ?) ORDER BY number`, other, deviceId).toArray()
-        for (const entry of missing) {
-          this.append(deviceId, entry.kind, entry.message, { keyId: entry.key_id, bytes: new Uint8Array(entry.sealed) }, entry.arrival)
-        }
-      }
-    }))
   }
 
   private push(deviceId: string, entry: QueueEntry, item: QueueItem) {

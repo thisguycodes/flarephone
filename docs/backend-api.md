@@ -219,7 +219,7 @@ The mapping is **[inferred]**; the reasons are **[CF-doc]**
 ### 3.4 Messages and the queue
 
 Nothing the app stores is kept readable at the backend. Each change is sealed for every device of the user
-and waits in that device's queue until its backup holds it.
+and waits in that device's queue until the device has stored it.
 
 ```mermaid
 sequenceDiagram
@@ -228,7 +228,6 @@ sequenceDiagram
     participant BE as Backend
     participant FCM
     participant App
-    participant Drive as Google Drive of the user
 
     Prov->>BE: webhook: message received
     Note over BE: verify, seal once per device, store sealed, number it
@@ -236,13 +235,12 @@ sequenceDiagram
     BE->>FCM: entry push with the same sealed entry
     FCM->>App: {number, previous, entry}
     alt previous is the last number the app has
-        Note over App: open, store, announce, no request
+        Note over App: open, store, announce
     else something is missing
         App->>BE: POST /queue {after}
         BE-->>App: entries
     end
-    Note over App: later, typically at night while charging
-    App->>Drive: encrypted backup
+    Note over App: download the files, if there are any
     App->>BE: POST /queue/confirm {number}
     Note over BE: delete the entries up to number
 ```
@@ -252,15 +250,15 @@ sequenceDiagram
   the missing ones. Until then the backend keeps the address of each file only encrypted.
 - **Outbound**: `PUT /messages/{messageId}` seals the message for every device and hands it to the provider
   within the request. The sending device gets its entry in the reply, the others by push. Each status report
-  of the provider becomes a `status` entry with its attempt.
+  of the provider becomes a `status` entry with its attempt. So does a repeated request of a device that has no entry
+  of the message, for example because Android has copied the waiting text to a new phone.
 - **Calls** become an entry when they start and another one when they end. Only the first has the number, so the
   backend keeps no copy of it: the number goes to the provider within the request, and a repeated `placeCall`
   carries it again. **Read marks** become an entry when a device reports them, **lines** when they
   change, a queue is new, or a device reads from 0.
-- **New phone**: it restores the backup, and with it the private keys, of the user's other devices, and calls
-  `adoptQueues` for those. So it also gets what has arrived since a lost phone was last seen, and the
-  messages that still wait for their files, once these are released. This is why
-  `logout` keeps the queue and the public key of the device.
+- **New phone**: its queue starts with the sign-in. The backend has no history to give; that comes from another
+  phone of the user, in an encrypted file that the backend never sees. `login` says whether there is such a phone, and
+  `publicKeys` has the key to encrypt for.
 - Number and entry are written in one step for each device, so that entries appear in the order of their
   numbers.
 - Telnyx posts JSON with `event_type` `message.received` and `payload.media[]` (`url`, `content_type`), and
@@ -279,10 +277,10 @@ sequenceDiagram
 | File of an outgoing message, for the provider | no; the one-time key is only in the address given to the provider | the final status, 2 hours at most |
 | Call: id, line, state, times, the device that has it, ids at the SFU, SHA-256 of the app's media answer. No number | yes | 1 hour after its end, for a late `callEvents` |
 | SDP that Cloudflare made for a call | yes | the call ends |
-| Device: id, hashes of its tokens, public key, push address, last number | yes | 30 days after its last contact |
+| Device: id, hashes of its tokens, public key, push address, last number | yes | it signs out, 30 days after its last contact at most |
 | User and lines | yes | the user is removed |
 
-- What can be restored has not been deleted. Cloudflare can take the database of a person back to any point of the
+- Cloudflare can take the database of a person back to any point of the
   past 30 days **[CF-doc]** <https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/>. So a
   deleted entry, still sealed, can exist for up to 60 days after its arrival.
 - The provider keeps its own records of messages and calls, which the sealing does not change.
@@ -307,8 +305,8 @@ One-time setup, outside the app-facing API **[CF-doc]**:
 
 | App-facing operation | Backend action at Cloudflare / provider | Status |
 |---|---|---|
-| `login`, `renewToken`, `logout` | None. Google's public keys verify the ID token of `login`, and Google Play decodes its integrity token; the rest is the backend's own user and device store. | n/a |
-| `readQueue`, `confirmQueue`, `adoptQueues`, `downloadFile`, `markRead` | None. The backend's own store of sealed entries. | n/a |
+| `login`, `renewToken`, `logout`, `publicKeys` | None. Google's public keys verify the ID token of `login`, and Google Play decodes its integrity token; the rest is the backend's own user and device store. | n/a |
+| `readQueue`, `confirmQueue`, `downloadFile`, `markRead` | None. The backend's own store of sealed entries. | n/a |
 | Push of an inbound `call_started` | Triggered by webhook `sip.incoming_call`; `GET /sip/calls/{callId}` for `sipFrom` / `sipTo`; map `sipTo` or `destination` to a user and line. | **[CF-doc]** for the calls, **[inferred]** for the push |
 | `placeCall` and `answerCall`, first step | Create an SFU session and publish the app's offer as a local audio track; keep `sessionId` and `trackName`. The receive-a-call page says to publish the mic as a local track and save both; the exact request is in the general SFU API reference. | **[CF-doc]** |
 | `answerCall`, second step | `POST /sip/calls/{callId}/accept` with `{initialMixConfig:{inputs:[{sessionId, trackName}]}}`. A conflicting earlier decision returns `409`, which maps to `409 call_gone`. | **[CF-doc]** |
@@ -393,8 +391,7 @@ Consequences for the contract:
   Google Play would sign phones out in their sleep. The backend does not ask for it yet: until then the list of
   allowed users is the gate.
 - **Sealing**: the backend holds only public keys, so its store cannot be read with what is in it. Every
-  device has its own key pair and makes a new one after 7 days, once the private half is in its backup. The
-  backend never needs a key of the backup and does not know it. A Worker can seal with npm `hpke` 1.1.10 and the
+  device has its own key pair and makes a new one after 7 days. A Worker can seal with npm `hpke` 1.1.10 and the
   compatibility flag `webcrypto_modern_algorithms`; `sealing-vector.json` was made that way in the
   local Workers runtime. Not tested in a deployed Worker.
 - **Phone numbers** are in request bodies and in sealed entries, which are also pushed, because the app must

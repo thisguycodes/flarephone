@@ -70,6 +70,13 @@ interface MessageDao {
     @Query("SELECT * FROM messages ORDER BY sentAt, id")
     suspend fun all(): List<MessageRecord>
 
+    @Query("SELECT COUNT(*) FROM messages")
+    suspend fun count(): Int
+
+    /** All of them in parts: start after "", then after the last id of the part before. */
+    @Query("SELECT * FROM messages WHERE id > :after ORDER BY id LIMIT :limit")
+    suspend fun page(after: String, limit: Int): List<MessageRecord>
+
     @Query("SELECT * FROM messages WHERE id IN (:ids)")
     suspend fun byIds(ids: List<String>): List<MessageRecord>
 
@@ -96,6 +103,10 @@ interface MessageDao {
     /** What became of a queued message, unless the queue has already told. */
     @Query("UPDATE messages SET status = :status WHERE id = :id AND attempt = :attempt AND status = 'QUEUED'")
     suspend fun settle(id: String, attempt: Int, status: MessageStatus)
+
+    /** "Not sent", in the attempt before: what the backend says about the real one wins, and trying again repeats it. */
+    @Query("UPDATE messages SET status = 'FAILED', attempt = attempt - 1 WHERE status = 'QUEUED' AND sentAt < :before")
+    suspend fun giveUpQueued(before: Long)
 
     @Query("UPDATE messages SET status = 'QUEUED', attempt = attempt + 1, sentAt = :now WHERE id = :id AND status = 'FAILED'")
     suspend fun queueAgain(id: String, now: Long)
@@ -136,17 +147,13 @@ interface StateDao {
     @Query("UPDATE state SET email = :email, name = :name")
     suspend fun rename(email: String, name: String)
 
-    /** The queue is read again from the start. */
-    @Query("UPDATE state SET restored = 1, last = 0")
-    suspend fun setRestored()
-
-    /** There is more to fetch from the backups. */
-    @Query("UPDATE state SET restored = 0")
-    suspend fun setNotRestored()
-
-    @Query("UPDATE state SET lastBackup = :time")
-    suspend fun setLastBackup(time: Long)
-
     @Query("UPDATE state SET confirmed = :number")
     suspend fun setConfirmed(number: Long)
+
+    @Query("UPDATE state SET historyExpected = 1")
+    suspend fun expectHistory()
+
+    /** Only for [QueueStore.stopExpectingHistory]. Returns 0 if none was expected. */
+    @Query("UPDATE state SET historyExpected = 0, last = 0 WHERE historyExpected")
+    suspend fun stopExpectingHistory(): Int
 }

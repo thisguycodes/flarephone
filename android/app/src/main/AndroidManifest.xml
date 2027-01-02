@@ -15,12 +15,15 @@
     <!-- Only to hand emergency numbers over to the phone's own dialer, and calls back to the SIM. -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- For the question for the screen lock before the messages go to another phone. Android does not ask about it. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Deliberately no SMS permissions: texting is relayed by the backend over REST + FCM. -->
 
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.software.telecom" android:required="true" />
     <uses-feature android:name="android.hardware.microphone" android:required="true" />
 
+    <!-- allowBackup: nothing goes into the cloud. For a copy to a new phone Android 17 does not look at it, only at the rules. -->
     <application
         android:name=".PhoneApplication"
         android:allowBackup="false"
@@ -30,6 +33,11 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.Flarephone">
+
+        <!-- While Android copies the files, nothing of the app may run that opens them. -->
+        <property
+            android:name="android.app.backup.PROPERTY_USE_RESTRICTED_BACKUP_MODE"
+            android:value="true" />
 
         <activity
             android:name=".ui.MainActivity"
@@ -65,7 +73,7 @@
                 <data android:scheme="sms" />
                 <data android:scheme="smsto" />
             </intent-filter>
-            <!-- The code of another phone that asks for the backup key, scanned with a camera app. -->
+            <!-- The code of another phone that asks for the messages, scanned with a camera app. -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -107,6 +115,17 @@
             <property
                 android:name="android.content.PeopleDirectory"
                 android:value="true" />
+        </provider>
+
+        <!-- Gives the encrypted history to the app that the user chooses in Android's share window. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/shared_files" />
         </provider>
 
         <activity

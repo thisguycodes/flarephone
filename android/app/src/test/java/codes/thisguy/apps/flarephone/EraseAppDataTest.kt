@@ -6,7 +6,7 @@ import android.content.Context
 import android.os.Process
 import androidx.core.app.NotificationCompat
 import androidx.work.WorkInfo
-import codes.thisguy.apps.flarephone.push.BackupWorker
+import codes.thisguy.apps.flarephone.push.SyncWorker
 import codes.thisguy.apps.flarephone.push.runningWorkManager
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -41,14 +41,14 @@ class EraseAppDataTest {
     @Test
     fun `everything is stopped and deleted, then the process ends`() = runBlocking {
         val workManager = runningWorkManager(app)
-        BackupWorker.enqueue(app)
+        SyncWorker.enqueue(app)
         val notifications = app.getSystemService(NotificationManager::class.java)
         notifications.notify(1, NotificationCompat.Builder(app, "c").setSmallIcon(1).build())
 
         eraseAppData(app)
         assertTrue(ShadowProcess.wasKilled(Process.myPid()))
         assertTrue(shadowOf(notifications).allNotifications.isEmpty())
-        assertEquals(WorkInfo.State.CANCELLED, workManager.getWorkInfosForUniqueWork("backup").get().single().state)
+        assertEquals(WorkInfo.State.CANCELLED, workManager.getWorkInfosForUniqueWork("sync").get().single().state)
         assertEquals(emptyList<File>(), files.filter { "work" !in it.name })
         assertTrue(marker.exists())
     }

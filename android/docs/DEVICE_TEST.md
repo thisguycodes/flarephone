@@ -5,20 +5,20 @@ routing, Bluetooth, FCM wake-up and lock-screen behaviour can only be checked on
 
 ### First run of the published app
 
-With the app from Google Play and an invited Google account, on a phone with a screen lock, which passkeys need. It talks to the backend, in
+With the app from Google Play and an invited Google account, on a phone with a screen lock. It talks to the backend, in
 which a demo plays the other party.
 
 | | Steps | Expected |
 |---|---|---|
-| 1 | Update from version 0.1.27 or earlier and open the app; no need to sign out before | The sign-in screen. Nothing of the invented calls and texts is left. If "Write to Drive" was used in one of the versions 0.1.20 to 0.1.23: first delete its files (Google Drive on the web > Settings > Manage apps > Flarephone > Delete hidden app data), or a notification reports a backup that cannot be opened |
+| 1 | Update from version 0.1.27 or earlier and open the app; no need to sign out before | The sign-in screen. Nothing of the invented calls and texts is left |
 | 2 | Sign in with Google | Google's account picker. An account that is not invited: a message that says so, or Google itself refuses it |
-| 3 | Allow Google Drive | Asked once. Then a passkey (rows 10.22 to 10.25), then microphone, notifications, phone; Settings shows two lines, "Personal" and "Work" |
+| 3 | After it | Nothing is asked about Google Drive or a passkey, only microphone, notifications, phone; Settings shows two lines, "Personal" and "Work" |
 | 4 | Call any number, **phone at the ear**, not on the loudspeaker | Answered after 3 s; you hear your own voice, a little late. A key on the keypad: "Keypad tones don't work in this call" |
 | 5 | Text any number | Delivered after 2 s, an answer after 5 s |
 | 6 | Text `call me`, **lock the phone** | It rings over the lock screen about 12 s later; answer without unlocking; you hear yourself |
 | 7 | 6 again, with the app swiped away from the recent apps | The same |
 | 8 | Send a picture | "Not sent", with the hint that pictures can't be sent yet |
-| 9 | Second phone, same account: sign in; Settings > Get messages from another phone, scan the code with the first one, or use the passkey instead | The calls and texts of the first phone appear (rows 10.29 to 10.31) |
+| 9 | Second phone, same account: sign in | A QR code comes up by itself. Follow it: the first phone's camera, Quick Share, "Choose the file". All earlier calls and texts are there; what comes from now on is on both |
 | 10 | 6 again with both phones | Both ring; answered on one, the other stops |
 
 If the sign-in does nothing: `adb logcat -s GoogleAccount Login` has the reason. If the phone does not ring:
@@ -84,7 +84,7 @@ Result legend: P pass, F fail (link an issue), N/A.
 | 1.11 | prod: sign out, open the app, sign in | The picker offers every account again |
 | 1.12 | prod: sign in on a phone without a Google account | Record what Google offers |
 | 1.13 | The sign-in screen in light and dark mode | The button matches the mode and is readable |
-| 1.14 | **prod: sign in for the first time** | After the account Google asks once for the access to the app's own data in Drive. Refused: no sign-in, and a message that says why. Allowed: signed in, and never asked again, also not by the backup of the next days |
+| 1.14 | Update from version 0.1.31 while signed in, with texts, pictures and calls | Still signed in, everything is there, no bar at the top, and texts go on arriving. Only pictures that were still to be fetched from the backup are missing |
 | 1.15 | prod, backend asks for Play Integrity: sign in (a) with an install from Google Play, (b) with a build installed by cable, (c) after the login screen was open for a day | (a) and (c) Signed in. (b) "Install Flarephone from Google Play" |
 
 ## 2. Mock flavor walkthrough
@@ -115,7 +115,7 @@ If the service is still refused, record it and check those rows with prod and a 
 
 | # | Steps | Expected |
 |---|---|---|
-| 2.1 | Sign in | Two lines (Personal `+12025550100`, Work `+12025550199`); recents and three conversations are pre-filled |
+| 2.1 | Sign in | Without another tap: two lines (Personal `+12025550100`, Work `+12025550199`), recents, and three conversations |
 | 2.2 | Dial `+12025550142` | Call screen and ongoing-call notification; ringback; after about 3 s the call is active, the timer runs, and loopback audio is heard |
 | 2.3 | During 2.2: mute, unmute, speaker on and off | The screen follows; audio follows |
 | 2.4 | During 2.2: keypad digits, then hold and resume | Local key tones; hold stops the audio and resume brings it back |
@@ -149,6 +149,7 @@ If the service is still refused, record it and check those rows with prod and a 
 | 2.33 | **Mute for a minute, unmute; hold for a minute, resume** | Loopback audio returns each time. The mock cannot show whether silence is sent meanwhile; that is row 6.7 |
 | 2.35 | Send two messages in one conversation, the first with airplane mode on, then off | They arrive in order. A message that fails does not hold up the next one |
 | 2.36 | During a call, send the adb call | Nothing rings; one missed-call notification, which comes as a queue entry |
+| 2.37 | Settings > Send messages to another phone, Send; then Settings > Get messages from another phone, "Choose the file" | With a screen lock, Android asks for it. The share window opens with "Flarephone messages" (the new phone is made up, so it need not go anywhere). The file picker has a file of the same name, which adds one conversation |
 
 The mock sends no call push while a call is up; that case is row 4.10.
 
@@ -251,8 +252,8 @@ communication device.
 | 8.6 | Wi-Fi to mobile data during a call | Audio continues after at most a short gap, with no new request to the backend. If the call ends after about 20 s, the SFU did not accept the new address |
 | 8.7 | Airplane mode for 15 s during a call | As 8.6 |
 | 8.8 | **Sign out, then call the number** | The app closes and is gone from the recent apps. This device does not ring; no notification of the app is left. Opened again, the app shows the login. Its permissions are still given |
-| 8.14 | prod: **sign out; close Android's passkey screen. Try again and use the passkey** | First a warning that the passkey did not open the backup, and nothing is deleted. Then it signs out. The same warning after deleting the passkey in the password manager (use an account without messages that matter) |
-| 8.12 | Sign out in airplane mode | "Not everything is backed up", with the choice to try again or to sign out anyway (the mock needs no network and signs out) |
+| 8.14 | Settings > Sign out | The question says that the messages are deleted here, and that those that are not on another phone as well are lost. Cancel changes nothing |
+| 8.12 | prod: sign out in airplane mode | After 3 s at most as 8.8 |
 | 8.13 | After 8.8: `adb shell run-as codes.thisguy.apps.flarephone.mock find . -type f` | No database, preferences or messages |
 | 8.9 | Open Settings during a call, and while a call rings; also with the sign-out question already open when the call comes in | Sign out is disabled until the call is over, in both places |
 | 8.11 | prod: revoke the token at the backend, (a) with the app open, (b) in the background, (c) during a call | (a) and (b) A notification and a bar in the app ask for a new sign-in; the messages stay, and nothing can be called or sent. (c) The call ends here after about 15 s, and for the other party within about 90 s. After signing in again, texts that were waiting are sent |
@@ -332,49 +333,52 @@ No SMS permission is requested and the system SMS app is not involved in any of 
 | 10.17 | both | Send a text, then `adb shell dumpsys jobscheduler codes.thisguy.apps.flarephone.mock` (or the prod id) | The job of `hourly-sync` is due an hour after the last sync or push; opening the app and receiving a text move it |
 | 10.18 | prod | Block FCM (its hosts), receive a text and miss a call, then wait an hour, or open the app | Each is announced once, as if it had been pushed |
 
-### Backup (prod)
-
-Look at the files with `adb logcat -s Backup Restore` and at the requests the backend gets. To run the nightly job
-at once: `adb shell cmd jobscheduler run -f <application id> <job id>`; the ids are in
-`adb shell dumpsys jobscheduler <application id>`.
+### Where messages are kept (prod)
 
 | # | Steps | Expected |
 |---|---|---|
-| 10.20 | **Sign in, receive texts and a picture, leave the phone on the charger overnight** | The backend gets `POST /queue/confirm` once, and its queue for this device is empty |
-| 10.21 | **Sign out, sign in again on the same phone, use the passkey** | One question for the passkey, no new one. All texts, pictures and calls come back, nothing is announced; texts that arrived in between come, too, and are announced once |
-| 10.22 | **First sign-in with an account that has no backup** | Android offers to create a passkey for `flarephone.app` with the e-mail address and the time, then asks for it once more. No bar at the top. Without `get_login_creds` in the published `assetlinks.json` it fails |
-| 10.23 | **Sign in on a second phone with the same Google account, use the passkey** | As 10.21 |
-| 10.24 | **10.22, 10.21 and 10.23 in a work profile**, also with the passkey from the personal profile (Android's "another device") | Record which password managers are offered, and which yield the secret ("This passkey can't protect a backup" if not) |
-| 10.25 | Close Android's screen: when creating, when it asks the second time, and when unlocking | Signed in all the same, and the questions for microphone and notifications come after it. A bar says that there is no passkey, or that the messages are locked. Tap it and close Android's screen again: a dialog with the reason. After closing the second question there is an unused passkey in the password manager |
-| 10.40 | In the dialog on a phone without the key: Get messages from another phone; on another one Start a new backup | The code of row 10.29; a new passkey, no history, and one notification that an earlier backup could not be opened |
-| 10.44 | After starting over in 10.40, with the old passkey still there: tap the notification, or Settings > Get messages from another phone; then Use a passkey instead | Android offers only the passkey of the old backup. The old messages appear beside the new ones, and are all there after 10.21 |
-| 10.45 | In 10.40, close Android's screen after Start a new backup, then tap Try again | Android offers to create a passkey again. No question for microphone and notifications comes up a second time |
-| 10.41 | Create the passkey in another password manager | Works, or "This passkey can't protect a backup" and the bar stays |
-| 10.42 | Update from version 0.1.31 while signed in | A bar asks for a passkey. Tap it: all that is on the phone is backed up |
-| 10.43 | Turn the phone while Android asks for the passkey | It goes on, or the dialog offers to try again |
-| 10.26 | Take the access to Drive away in the Google account, open the app | A bar asks for it, one tap opens Google's question. Texts arrive meanwhile |
-| 10.27 | The day after the sign-in, with the app closed: does the backup job get an access token without a question? | Yes |
+| 10.20 | **Receive a text and a picture, with the app closed** | The backend gets `POST /queue/confirm` within seconds, for the picture after its download, and its queue for this device is empty |
+| 10.21 | 10.20 with the second phone of the account switched off for some days | It gets everything once it is on again |
 | 10.28 | Pause the work profile for a weekend | Missed calls and texts appear by themselves after it; no new sign-in |
 
-### The backup key from another phone (prod)
+### Android's copy to a new phone
 
-Two phones with the same Google account, A with the messages, B signed in without the passkey. Release build: nothing else shows that
-the shrunk scanner works.
+The script `test_d2d.sh` from [Android's guide](https://developer.android.com/identity/data/testingbackup) plays it on
+one phone: it copies, uninstalls, installs again and copies back. **It deletes the app's data**, so use an account
+without messages that matter. `adb logcat -s BackupManagerService PFTBT BackupXmlParserLogging` shows what happens.
 
 | # | Steps | Expected |
 |---|---|---|
-| 10.29 | **B: Settings > Get messages from another phone. A: Settings > Set up another phone, scan, Send** | A asks before it sends, then says "Key sent"; within a few seconds B says that it has the key, the bar at the top goes, and the messages, pictures and calls of A appear. B's own are still there |
-| 10.46 | Three phones, A and C with one passkey, B started over. Send the key of B to A, then run the backups of A and C | C: "Messages are not backed up. Get the new key from your other phone." Tap it and scan the code with A or B, or use B's passkey: C backs up again |
-| 10.30 | 10.29 with brightness low, dark mode, and with several phones as A | The code is read at arm's length. B is at full brightness while it shows the code, and back to normal after it |
-| 10.31 | **10.29 with the camera app of A instead** | The link opens Flarephone with the question. `adb shell pm get-app-links codes.thisguy.apps.flarephone.internal` shows `flarephone.app: verified`. Record camera apps that lose the part after `#` ("not a Flarephone code") |
-| 10.32 | Screenshot, screen recording and recent apps while B shows the code | No code in any of them. B does not turn its screen off |
-| 10.33 | Turn B while it shows the code; go to another app and come back; leave the screen and open it again | The same code; the same code; a new one, and the old one is "not valid" |
-| 10.34 | Wait 5 minutes; then scan the old code | "This code has expired" on B, "not valid" on A. Record whether it is the same with B on its home screen for these 5 minutes |
-| 10.35 | Close the scanner without scanning; scan some other QR code; choose Cancel in the question | Nothing; "not a Flarephone code"; nothing is sent, and the code can still be used |
-| 10.36 | Different Google accounts on A and B | "Not valid" on A |
-| 10.37 | Airplane mode on A, then on B, before and while the code is shown | A message and Try again. B goes on once it is connected again |
-| 10.38 | First scan ever on A, with Google Play services just installed or without a network | Record whether the scanner opens |
-| 10.39 | 10.29 and 10.31 with the app in a work profile, also with its camera switched off by the administrator | Record what works. The personal camera app opens the website |
+| 10.22 | **mock, then prod: `test_d2d.sh <application id>`, open the app** | All texts, pictures and calls are there and can be read. The bar at the top asks for the sign-in; no text can be sent before it |
+| 10.23 | **10.22 (prod), sign in with the same account** | Calls and texts work. Nothing is announced a second time, and no notification says that something is missing |
+| 10.24 | Before the script: send a text in airplane mode, and read one. Airplane mode off only after it, then sign in | The text goes out once. On another phone of the account the other one is read |
+| 10.25 | 10.22, then sign in with another account | Refused: the phone holds the messages of the first one |
+| 10.26 | **Set up a new phone (reset, if need be) from the old one with a cable or over Wi-Fi, and have it copy the apps. Keep both** | As 10.22 and 10.23. Both phones are signed in, and both ring. A text that waited on the old phone goes out once. What came between the copy and the sign-in is only on the old phone, until “Get messages from another phone” brings it. Do the same with a Samsung phone and its Smart Switch, and record the result |
+| 10.27 | `adb shell bmgr backupnow <application id>` with the usual transport, then uninstall, install, open | The app is refused or nothing is stored; it opens with the sign-in and no messages |
+| 10.29 | 10.26 with the app in a work profile of the old phone | The new one starts without messages |
+
+### Messages from another phone (prod, two phones)
+
+O has the messages, N is new. Before 10.30 check on O that Android has accepted the link:
+`adb shell pm get-app-links codes.thisguy.apps.flarephone.internal` says `flarephone.app: verified`.
+
+| # | Steps | Expected |
+|---|---|---|
+| 10.30 | **Sign in on N. Point O's camera app at the code, app on O not running; tap the link** | N: the code by itself after the sign-in. O: Flarephone at once with "Send your messages to this phone?"; no chooser, no browser, no other screen of the app for longer than a blink |
+| 10.31 | **Go on: Send, unlock, choose N with Quick Share, accept on N, "Choose the file" on N** | The share window says "Choose your new phone with Quick Share." N's file picker shows "Flarephone messages" under the newest. Then all texts, pictures, calls and read marks are on N; nothing is announced |
+| 10.32 | 10.30 with O (a) in a conversation with the keyboard open, (b) with the new-message dialog open, (c) in a call, (d) locked, with the camera opened from the lock screen | The question is in front each time. (c) The call goes on. (d) Only after unlocking |
+| 10.33 | 10.30, then Back or Cancel on the question | The camera app is in front again. Flarephone is where it was before. Opened from the recent apps, it does not ask |
+| 10.34 | O signed out; then O with the bar "Sign in again". Scan, sign in | The question comes right after the sign-in, and the code on N is still good |
+| 10.35 | Camera apps and scanners of other makers, Google Lens, the tile in the quick settings | The same as 10.30. Record those that only show the text or open the page inside themselves |
+| 10.36 | O without a fingerprint, with a PIN only; with nothing; a wrong finger five times; cancel | PIN; no question for a lock; Android offers the PIN; the question of 10.30 stays and nothing is sent |
+| 10.37 | Turn O at every step, also with the lock question and the share window in front. The same on N, also in the file picker | Nothing is lost or asked twice; the code on N stays the same |
+| 10.38 | As 10.37, with "Don't keep activities", and with `adb shell am kill` while the share window or the file picker is in front | O: the question or "Share again" is there. N: the same code, and the file fits |
+| 10.39 | A history with 1 GB of pictures. N's and O's screens are left alone | Both screens stay on and show how far it is. Record how long it takes, and whether Quick Share still gets the file if it is accepted only after minutes |
+| 10.40 | During 10.39 go back on N, or force-stop it. Scan again, send again | What had come is there; then everything, once |
+| 10.41 | Choose another file; a file for an earlier code; N and O with different Google accounts | "not for this code" twice; O says that the code is not from a phone of this account |
+| 10.42 | Read a text on O and get one delivered while the file is on its way | Read and delivered on N, too, soon after "Done" |
+| 10.43 | **Flarephone in the work profile of O, or of N, or of both; camera of the personal profile, then of the work profile** | Personal camera: the page flarephone.app/pair, which leads to the scanner in Settings. Work camera: as 10.30. Record what the share window offers, and whether N's picker reaches the file |
+| 10.44 | Set an app lock or a maker's second space, if there is one | Record |
 
 ## 11. Build variants
 

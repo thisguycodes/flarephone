@@ -75,10 +75,10 @@ class RetrofitBackendApiTest {
 
     @Test
     fun `login sends the ID token without a bearer token`() = runBlocking {
-        server.enqueue(json("""{"token":"token-2"}"""))
+        server.enqueue(json("""{"token":"token-2","otherDevices":true}"""))
 
         val login = LoginRequest("id-token", "device-1", "public")
-        assertEquals(LoginResponse("token-2"), api.login(login))
+        assertEquals(LoginResponse("token-2", otherDevices = true), api.login(login))
 
         val request = take()
         assertEquals("/v1/auth/google", request.url.encodedPath)
@@ -108,12 +108,14 @@ class RetrofitBackendApiTest {
     fun `paths and empty responses`() = runBlocking {
         repeat(4) { server.enqueue(noContent()) }
         server.enqueue(json("""{"sdpAnswer":"v=0"}"""))
+        server.enqueue(json("""{"publicKeys":["one","two"]}"""))
 
         api.hangupCall("call 1", HangupRequest())
         api.hangupCall("call-1", HangupRequest(HangupReason.BUSY))
         api.answerMedia("call-1", SdpAnswer("v=1"))
         api.logout()
         assertEquals("v=0", api.answerCall("call-1", SdpOffer("offer")).sdpAnswer)
+        assertEquals(listOf("one", "two"), api.publicKeys())
 
         val hangup = take()
         assertEquals("/v1/calls/call%201/hangup", hangup.url.encodedPath)
@@ -128,12 +130,13 @@ class RetrofitBackendApiTest {
         val answer = take()
         assertEquals("/v1/calls/call-1/answer", answer.url.encodedPath)
         assertEquals("""{"sdpOffer":"offer"}""", answer.text())
+        take().run { assertEquals("GET /v1/keys", "$method ${url.encodedPath}") }
     }
 
     @Test
     fun `sign-in answers a challenge`() = runBlocking {
         server.enqueue(json("""{"code":"integrity_required","challenge":"hash"}""", code = 403))
-        server.enqueue(json("""{"token":"token-2"}"""))
+        server.enqueue(json("""{"token":"token-2","otherDevices":true}"""))
         val login = LoginRequest("id-token", "device-1", "public")
 
         assertEquals("hash", expectError(403, BackendException.INTEGRITY_REQUIRED) { api.login(login) }.challenge)
@@ -156,27 +159,24 @@ class RetrofitBackendApiTest {
     }
 
     @Test
-    fun `the queue is read, confirmed and adopted`() = runBlocking {
+    fun `the queue is read and confirmed`() = runBlocking {
         server.enqueue(json("""{"entries":[{"number":7,"previous":5,"keyId":"k1","payload":"c2VhbGVk"}],"more":true,"renew":false}"""))
         server.enqueue(json("""{"entries":[],"more":false,"renew":true}"""))
         server.enqueue(json("""{"rotate":true}"""))
-        server.enqueue(noContent())
         server.enqueue(json("{}"))
 
         val page = api.readQueue(QueueRequest(5, "public", "fid-1"))
         assertEquals(QueuePage(listOf(QueueEntry(7, 5, "k1", "c2VhbGVk")), more = true, renew = false), page)
         assertTrue(api.readQueue(QueueRequest(7, "public")).renew)
         assertTrue(api.confirmQueue(ConfirmRequest(7, "public")).rotate)
-        api.adoptQueues(AdoptRequest(listOf("device-0")))
         assertNull(api.markRead(ReadRequest(listOf("m1", "m2"))).entry)
 
-        val sent = List(5) { take().let { "${it.method} ${it.url.encodedPath} ${it.text()}" } }
+        val sent = List(4) { take().let { "${it.method} ${it.url.encodedPath} ${it.text()}" } }
         assertEquals(
             listOf(
                 """POST /v1/queue {"after":5,"publicKey":"public","installationId":"fid-1"}""",
                 """POST /v1/queue {"after":7,"publicKey":"public"}""",
                 """POST /v1/queue/confirm {"number":7,"publicKey":"public"}""",
-                """POST /v1/queue/adopt {"deviceIds":["device-0"]}""",
                 """POST /v1/messages/read {"messageIds":["m1","m2"]}""",
             ),
             sent,

@@ -28,15 +28,12 @@ const val OTHER = "line1:$REMOTE,+12025550142"
 
 /**
  * The parts that store and exchange data, signed in at a [FakeBackend]. Phones with a different [name] do
- * not share files. [drive] and [passkeys] belong to the user, so phones can share them. A [key] has a passkey.
+ * not share files.
  */
-class TestPhone(
-    upToDate: () -> Unit = {}, name: String = "phone", restored: Boolean = true,
-    val drive: FakeDrive = FakeDrive(),
-    val passkeys: FakePasskeyProvider = FakePasskeyProvider(), key: ByteArray? = newKey(),
-) {
+class TestPhone(upToDate: () -> Unit = {}, name: String = "phone") {
     val context: Context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
         override fun getFilesDir() = File(super.getFilesDir(), name).apply { mkdirs() }
+        override fun getCacheDir() = File(super.getCacheDir(), name).apply { mkdirs() }
         override fun getNoBackupFilesDir() = File(super.getNoBackupFilesDir(), name).apply { mkdirs() }
     }
     val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
@@ -50,19 +47,13 @@ class TestPhone(
     val rung = mutableListOf<Pair<QueueItem.CallStarted, String?>>()
     private var now = 5_000_000L
 
-    /** Of the backup. */
-    var time = 1_000L
-
-    /** Since the phone was started. */
-    var uptime = 0L
-    var restoreRequests = 0
-
     private val onUpToDate = {
         upToDates++
         upToDate()
     }
     val queue = QueueStore(db, identity, notifications, names)
     val sync = Sync(context, db, backend, identity, TokenRenewal(identity, backend), queue, onUpToDate)
+    val history = History(context, db, backend, identity, sync, queue, requestSync = { syncRequests++ })
     val messages = MessageRepository(
         context, db, notifications, CoroutineScope(SupervisorJob()), requestSync = { syncRequests++ }, clock = { now++ },
     )
@@ -71,24 +62,11 @@ class TestPhone(
         onUpToDate, requestSync = { syncRequests++ },
     )
 
-    val backup = Backup(context, db, identity, backend, drive, clock = { time })
-    val restore = Restore(context, db, identity, backend, drive, backup, notifications, requestSync = { syncRequests++ })
-    val keyTransfer = KeyTransfer(identity, drive, backup, restore, requestRestore = { restoreRequests++ }, clock = { uptime })
-    val backupPasskey = BackupPasskey(db, identity, drive, passkeys, backup, restore, requestRestore = { restoreRequests++ })
-
-    val key get() = identity.backupKey
-
     init {
-        if (key != null) {
-            identity.backupKey = key
-            if (drive.passkeyFiles.none { PasskeyFile.isFor(it, BackupCipher(key).id) }) passkeys.protect(key, drive)
-        }
-        runBlocking { db.stateDao().save(AppState("1", "thisguy@example.com", "ThisGuy", restored = restored, lastBackup = 0)) }
+        runBlocking { db.stateDao().save(AppState("1", "thisguy@example.com", "ThisGuy", deviceId = identity.deviceId)) }
     }
 
     suspend fun state() = db.stateDao().get()!!
-
-    fun cipher() = BackupCipher(key!!)
 
     suspend fun push(entry: QueueEntry, deviceId: String = identity.deviceId) = push(
         mapOf(

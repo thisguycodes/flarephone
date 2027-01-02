@@ -48,7 +48,7 @@ class FirstStartTest {
             signedIn("mock.1.token")
         }
         AppDatabase.create(app).run {
-            stateDao().save(AppState("1", "thisguy@example.com", "ThisGuy", restored = true, lastBackup = 0))
+            stateDao().save(AppState("1", "thisguy@example.com", "ThisGuy", deviceId = null))
             close()
         }
         File(app.filesDir, "mock-server.json").writeText("{}")

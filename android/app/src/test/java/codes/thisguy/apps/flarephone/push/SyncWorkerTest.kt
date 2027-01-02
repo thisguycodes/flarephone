@@ -1,6 +1,5 @@
 package codes.thisguy.apps.flarephone.push
 
-import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import codes.thisguy.apps.flarephone.backend.QueueItem
 import codes.thisguy.apps.flarephone.data.FakeBackend
@@ -30,22 +29,6 @@ class SyncWorkerTest {
         val second = workManager.getWorkInfosForUniqueWork("sync").get().single { !it.state.isFinished }
         assertTrue(first.id != second.id)
         assertEquals(NetworkType.CONNECTED, second.constraints.requiredNetworkType)
-    }
-
-    @Test
-    fun `the backup waits for the charger, the restore does not, and each is one job`() {
-        repeat(2) {
-            BackupWorker.enqueue(context)
-            RestoreWorker.enqueue(context)
-        }
-        fun constraints(name: String) = workManager.getWorkInfosForUniqueWork(name).get().single().constraints
-        assertTrue(constraints("backup").requiresCharging())
-        assertFalse(constraints("restore").requiresCharging())
-        assertEquals(List(2) { NetworkType.CONNECTED }, listOf("backup", "restore").map { constraints(it).requiredNetworkType })
-
-        val waiting = workManager.getWorkInfosForUniqueWork("restore").get().single().id
-        RestoreWorker.enqueue(context, ExistingWorkPolicy.REPLACE)
-        assertTrue(workManager.getWorkInfosForUniqueWork("restore").get().single { !it.state.isFinished }.id != waiting)
     }
 
     @Test

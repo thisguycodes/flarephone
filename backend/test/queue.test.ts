@@ -13,8 +13,6 @@ afterEach(() => { vi.useRealTimers() })
 const later = (ms: number) => vi.setSystemTime(Date.now() + ms)
 const types = async (device: Device) => (await device.items()).map(item => item.type)
 const reads = async (device: Device, after = 0) => (await device.items(after)).flatMap(item => item.type === 'read' ? item.messageIds : [])
-const adopt = async (device: Device, ...others: string[]) =>
-  expect((await device.request('POST', '/queue/adopt', { deviceIds: others })).status).toBe(204)
 
 it('starts with the lines, and has them again for whoever starts at 0', async () => {
   const phone = await Device.signIn('thisguy')
@@ -145,54 +143,13 @@ it('refuses a damaged key, so that it cannot block the queues', async () => {
   await phone.markRead('a')
 })
 
-it('adopts what waits for other devices, once', async () => {
-  const lost = await Device.signIn('thisguy')
-  const { number } = await lost.markRead('confirmed')
-  await lost.markRead('waiting')
-  await lost.confirm(number)
-
+it('keeps an entry for 30 days from its arrival', async () => {
   const phone = await Device.signIn('thisguy')
-  phone.takeKeys(lost)
-  await adopt(phone, lost.id, lost.id, phone.id, crypto.randomUUID())
-  await adopt(phone, lost.id)
-  const entries = await phone.read()
-  expect(await reads(phone)).toEqual(['waiting'])
-  expect(entries.map(entry => entry.previous)).toEqual([0, entries[0]!.number])
-  const [original] = await lost.read(number)
-  expect(entries[1]).toMatchObject({ keyId: original!.keyId, payload: original!.payload })
-
-  await lost.markRead('later')
-  expect(await reads(phone)).toEqual(['waiting', 'later'])
-  await refused(await phone.request('POST', '/queue/adopt', { deviceIds: ['x'] }), 400, 'invalid_request')
-})
-
-it('does not adopt again what it has from a third device', async () => {
-  const first = await Device.signIn('thisguy')
-  await first.markRead('a')
-  const second = await Device.signIn('thisguy')
-  await adopt(second, first.id)
-  await second.markRead('b')
-  const third = await Device.signIn('thisguy')
-  await adopt(third, first.id, second.id)
-  await adopt(first, second.id, third.id)
-  third.takeKeys(first)
-  third.takeKeys(second)
-  // One of each device's own entries: its lines, "a" for the first, "b" for the first and the second.
-  expect((await types(third)).sort()).toEqual(['lines', 'lines', 'lines', 'read', 'read', 'read'])
-  expect(await first.read()).toHaveLength(6)
-})
-
-it('keeps an entry for 30 days from its arrival, also an adopted one', async () => {
-  const old = await Device.signIn('thisguy')
-  await old.markRead('a')
+  await phone.markRead('a')
   const person = personOf('thisguy')
   later(20 * DAY)
-  await old.read()
-  const phone = await Device.signIn('thisguy')
-  phone.takeKeys(old)
-  await adopt(phone, old.id)
-  await old.request('POST', '/auth/renew', { nextToken: old.token.replace('.1.', '.2.') })
-  old.token = old.token.replace('.1.', '.2.')
+  await phone.request('POST', '/auth/renew', { nextToken: phone.token.replace('.1.', '.2.') })
+  phone.token = phone.token.replace('.1.', '.2.')
   later(10 * DAY - 1)
   await evictDurableObject(person)
   await runDurableObjectAlarm(person)
@@ -201,14 +158,12 @@ it('keeps an entry for 30 days from its arrival, also an adopted one', async () 
   later(1)
   await runDurableObjectAlarm(person)
   expect(await reads(phone, 1)).toEqual([])
-  expect(await reads(old, 1)).toEqual([])
 })
 
 it('deletes a device 30 days after its last contact; the same id then starts a new queue', async () => {
   const person = personOf('somebody')
   const phone = await Device.signIn('somebody')
-  const other = await Device.signIn('somebody')
-  await adopt(other, phone.id)
+  await Device.signIn('somebody')
   const { number } = await phone.markRead('a')
   later(DAY)
   await phone.read()
@@ -219,7 +174,7 @@ it('deletes a device 30 days after its last contact; the same id then starts a n
   later(1)
   await runDurableObjectAlarm(person)
   await runInDurableObject(person, async (_, { storage }) => {
-    for (const table of ['device', 'entry', 'message', 'adopted']) expect(storage.sql.exec(`SELECT * FROM ${table}`).toArray()).toEqual([])
+    for (const table of ['device', 'entry', 'message']) expect(storage.sql.exec(`SELECT * FROM ${table}`).toArray()).toEqual([])
     expect(await storage.getAlarm()).toBe(null)
   })
   await phone.signIn('somebody')

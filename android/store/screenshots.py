@@ -5,8 +5,8 @@
     screenshots.py <package> <output folder> --sign-in   prod, installed over it: only checks that it starts
 
 Only the screens named in main() are taken; the Settings tab with its developer tools is none of
-them. The run goes on with a real call and with the backup key for another phone, so it also shows that the
-shrunk build works. Last, calls from the phone's own Phone app, and the app in a work profile.
+them. The run goes on with a real call and with the messages for and from another phone, so it also shows that
+the shrunk build works. Last, calls from the phone's own Phone app, and the app in a work profile.
 """
 import pathlib
 import re
@@ -133,21 +133,42 @@ def main():
     photograph("5")
     tap("Hang up")
 
-    # The mock's scanner plays the new phone; the encryption is real. Nothing of this is photographed.
     shell("wm dismiss-keyguard")
-    launch()
-    tap("Settings")
-    wait_for("Account")
-    shell("input swipe 540 1400 540 400 500")
-    tap("Set up another phone")
-    tap("Send")
-    wait_for(r"Key sent\..*")
-    tap("OK")
-    shell(f"am start -p {PACKAGE} -a android.intent.action.VIEW -d 'https://flarephone.app/pair#0'")
-    wait_for(r"That is not a Flarephone code\.")
 
+    with_another_phone()
     from_phone_app()
     in_work_profile()
+
+
+def with_another_phone():
+    """The mock plays the other phone each time; the encryption is real. Nothing of this is photographed."""
+    # As a camera app opens the link: without naming the app, so that a chooser or a browser would show. In the shop
+    # Android checks the website for this; the key of this build is not there.
+    shell(f"pm set-app-links --package {PACKAGE} STATE_APPROVED flarephone.app")
+    link = "https://flarephone.app/pair#" + 78 * "1"
+    shell(f"am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '{link}'")
+    wait_for(r"Send your messages to this phone\?")
+    tap("Cancel")
+
+    launch()
+    tap("Settings")
+    tap("Send messages to another phone")
+    tap("Send")
+    end = time.monotonic() + 40
+    while not re.search(r"topResumedActivity=.*ChooserActivity", shell("dumpsys activity activities")):
+        if time.monotonic() > end:
+            fail("Android's share window did not open")
+        time.sleep(0.5)
+    shell("input keyevent KEYCODE_BACK")
+    tap("Done")
+
+    tap("Get messages from another phone")
+    wait_for("Code for your other phone")
+    shell("input swipe 540 1400 540 400 500")
+    tap("Choose the file")
+    tap("Flarephone messages.*")
+    wait_for(r"Your messages are on this phone now\..*")
+    tap("Done")
 
 
 def in_work_profile():
@@ -164,6 +185,8 @@ def in_work_profile():
     tap("Recents")
     wait_for(re.escape(NUMBER_SHOWN))  # Contacts of the personal profile are not visible here.
     tap("Settings")
+    wait_for("Account")
+    shell("input swipe 540 1400 540 400 500")
     wait_for(r"Only possible in the personal profile\.")
 
     shell("input keyevent KEYCODE_SLEEP")

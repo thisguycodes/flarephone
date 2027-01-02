@@ -11,27 +11,26 @@ import codes.thisguy.apps.flarephone.backend.CallEndReason
 import codes.thisguy.apps.flarephone.backend.Identity
 import codes.thisguy.apps.flarephone.backend.Line
 import codes.thisguy.apps.flarephone.backend.MessageStatus
+import codes.thisguy.apps.flarephone.backend.QueueEntry
 import codes.thisguy.apps.flarephone.backend.QueueRequest
 import codes.thisguy.apps.flarephone.backend.RetrofitBackendApi
 import codes.thisguy.apps.flarephone.backend.TokenRenewal
 import codes.thisguy.apps.flarephone.backend.backendClient
 import codes.thisguy.apps.flarephone.data.AppDatabase
-import codes.thisguy.apps.flarephone.data.Backup
 import codes.thisguy.apps.flarephone.data.Conversation
 import codes.thisguy.apps.flarephone.data.DefaultSessionRepository
 import codes.thisguy.apps.flarephone.data.FakeContactNames
-import codes.thisguy.apps.flarephone.data.FakeDrive
-import codes.thisguy.apps.flarephone.data.FakePasskeyProvider
+import codes.thisguy.apps.flarephone.data.History
 import codes.thisguy.apps.flarephone.data.MessageRecord
 import codes.thisguy.apps.flarephone.data.MessageRepository
 import codes.thisguy.apps.flarephone.data.OutgoingAttachment
+import codes.thisguy.apps.flarephone.data.PairingCode
 import codes.thisguy.apps.flarephone.data.QueueStore
 import codes.thisguy.apps.flarephone.data.ReadState
+import codes.thisguy.apps.flarephone.data.Received
 import codes.thisguy.apps.flarephone.data.RecordingNotifications
-import codes.thisguy.apps.flarephone.data.Restore
 import codes.thisguy.apps.flarephone.data.SessionState
 import codes.thisguy.apps.flarephone.data.Sync
-import codes.thisguy.apps.flarephone.data.newKey
 import codes.thisguy.apps.flarephone.push.PushHandler
 import codes.thisguy.apps.flarephone.telecom.CallManager
 import codes.thisguy.apps.flarephone.telecom.CallPhase
@@ -55,6 +54,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -94,29 +94,29 @@ class LocalBackendTest {
         }
     }
 
-    /** An installation of the app. Those of one user share [drive] and [key]. */
-    private inner class Phone(val drive: FakeDrive = FakeDrive(), val key: ByteArray = newKey(), registers: Boolean = true) {
+    /** An installation of the app. */
+    private inner class Phone {
         private val name = UUID.randomUUID().toString()
         private val context: Context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
             override fun getFilesDir() = File(super.getFilesDir(), name).apply { mkdirs() }
+            override fun getCacheDir() = File(super.getCacheDir(), name).apply { mkdirs() }
         }
         private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
         private val scope = CoroutineScope(SupervisorJob() + main)
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
         val identityFile = File(context.filesDir, "identity.json")
-        val identity = Identity(identityFile).apply { if (registers) installationId = name }
+        val identity = Identity(identityFile).apply { installationId = name }
         val api: RetrofitBackendApi = RetrofitBackendApi.create("$server/v1/", backendClient(identity) { tokens.tokenAfter(it) })
         val tokens: TokenRenewal = TokenRenewal(identity, api)
         val notifications = RecordingNotifications()
         private val names = FakeContactNames(mapOf(NUMBER to "ThisGuy"))
         val session = DefaultSessionRepository(
-            db, api, identity, scope, drive, integrityToken = { error("not asked for") }, forgetGoogleAccount = {}, eraseAppData = {},
+            db, api, identity, scope, integrityToken = { error("not asked for") }, forgetGoogleAccount = {}, eraseAppData = {},
         )
         val queue = QueueStore(db, identity, notifications, names)
         val sync = Sync(context, db, api, identity, tokens, queue, upToDate = {})
+        val history = History(context, db, api, identity, sync, queue, requestSync = {})
         val messages = MessageRepository(context, db, notifications, scope, requestSync = {})
-        val backup = Backup(context, db, identity, api, drive)
-        val restore = Restore(context, db, identity, api, drive, backup, notifications, requestSync = {})
         val media = mutableListOf<FakeMedia>()
         private val calls = CallManager(
             scope, api, { FakeMedia().also(media::add) }, db.callDao(), notifications, FakeCallHost(),
@@ -128,17 +128,16 @@ class LocalBackendTest {
 
         init {
             phones += this
-            identity.backupKey = key
-            FakePasskeyProvider().protect(key, drive)
         }
 
         val call get() = calls.current.value?.state?.value
         val lines get() = (session.state.value as SessionState.LoggedIn).lines
 
-        suspend fun signIn(sub: String = "thisguy") {
-            session.login(get("id-token?sub=$sub")) { error("Drive is allowed") }
+        suspend fun signIn(sub: String = "thisguy"): Boolean {
+            val otherPhone = session.login(get("id-token?sub=$sub"))
             assertTrue(sync.run())
             session.state.first { (it as SessionState.LoggedIn).lines.isNotEmpty() }
+            return otherPhone
         }
 
         suspend fun text(text: String?, to: String = NUMBER, vararg pictures: OutgoingAttachment): String {
@@ -171,8 +170,7 @@ class LocalBackendTest {
     @After
     fun tearDown() = phones.forEach { it.close() }
 
-    private suspend fun signedIn(sub: String = "thisguy", drive: FakeDrive = FakeDrive(), key: ByteArray = newKey()) =
-        Phone(drive, key).also { it.signIn(sub) }
+    private suspend fun signedIn(sub: String = "thisguy") = Phone().also { it.signIn(sub) }
 
     private suspend fun expectRefusal(status: Int, code: String, request: suspend () -> Unit) {
         val refusal = runCatching { request() }.exceptionOrNull() as? BackendException
@@ -197,7 +195,6 @@ class LocalBackendTest {
         assertEquals("+12025550100", phone.message(id)!!.from)
         assertEquals(MessageStatus.SENT, phone.message(id)!!.status)
         until("the reply") { phones.all { it.message(id)?.status == MessageStatus.DELIVERED && it.reply("You said: \"Hello\"") != null } }
-        assertEquals(phone.db.stateDao().get()!!.last, phone.api.readQueue(QueueRequest(0, phone.identity.publicKey)).entries.last().number)
         assertEquals("ThisGuy", phone.notifications.shown.single().name)
 
         val reply = phone.reply("You said: \"Hello\"")!!.id
@@ -227,26 +224,44 @@ class LocalBackendTest {
     }
 
     @Test
-    fun `the backup confirms the queue, and a new phone takes over the rest`() = runBlocking {
-        val old = signedIn()
-        assertTrue(old.restore.run())
-        val id = old.text("In the backup")
-        until("the reply") { old.reply("You said: \"In the backup\"") != null }
-        assertEquals(Backup.Result.COMPLETE, old.backup.run())
-        // Only a new `lines` entry.
-        assertEquals(1, old.api.readQueue(QueueRequest(0, old.identity.publicKey)).entries.size)
-        val state = old.db.stateDao().get()!!
+    fun `what is stored is deleted at the backend, and a sign-in tells of other phones until they sign out`() = runBlocking {
+        // The backend keeps its data from one run to the next.
+        val user = UUID.randomUUID().toString()
+        val first = Phone()
+        assertFalse(first.signIn(user))
+        first.text("Hello")
+        until("the reply") { first.reply("You said: \"Hello\"") != null }
+        assertTrue(first.sync.run())
+        val state = first.db.stateDao().get()!!
         assertEquals(state.last, state.confirmed)
-        val later = old.text("After the backup")
-        until("the second reply") { old.reply("You said: \"After the backup\"") != null }
+        assertEquals(emptyList<QueueEntry>(), first.api.readQueue(QueueRequest(state.last, first.identity.publicKey)).entries)
 
-        val new = signedIn(drive = old.drive, key = old.key)
-        assertNull(new.message(later))
-        assertTrue(new.restore.run())
+        val second = Phone()
+        assertTrue(second.signIn(user))
+        first.api.logout()
+        second.api.logout()
+        assertFalse(Phone().signIn(user))
+    }
+
+    @Test
+    fun `a new phone gets the history from the other one`() = runBlocking {
+        val old = signedIn("history")
+        old.text("Hello")
+        until("the reply") { old.reply("You said: \"Hello\"") != null }
+
+        val new = signedIn("history")
+        assertEquals(0, new.all().size)
+        val code = new.history.newCode()!!
+        val file = old.history.write(PairingCode.parse(PairingCode.ADDRESS + code.digits)!!) {}!!
+        assertEquals(Received.ALL, new.history.read(code, Uri.fromFile(file)) {})
         assertTrue(new.sync.run())
-        assertEquals(old.all().map { it.id to it.text }, new.all().map { it.id to it.text })
-        assertTrue(new.all().map { it.id }.containsAll(listOf(id, later)))
-        assertEquals(emptyList<Notice>(), new.notifications.notices)
+        assertEquals(old.all(), new.all())
+        assertEquals(2, new.all().size)
+
+        // A phone of somebody else, and one that has signed out.
+        assertNull(signedIn("nobody").history.write(code) {})
+        new.api.logout()
+        assertNull(old.history.write(code) {})
     }
 
     @Test

@@ -18,7 +18,6 @@ class Identity(file: File) {
     private data class Stored(
         val deviceId: String,
         val activeKeyId: String,
-        /** Newest last. */
         val keys: List<SealingKey>,
         val token: String? = null,
         /** Made here and perhaps already known to the backend. */
@@ -26,7 +25,6 @@ class Identity(file: File) {
         val installationId: String? = null,
         /** The user's id at Google. */
         val ownerId: String? = null,
-        val backupKey: String? = null,
     )
 
     private val file = AtomicFile(file)
@@ -53,35 +51,15 @@ class Identity(file: File) {
         @Synchronized get() = stored.installationId
         @Synchronized set(value) = save(stored.copy(installationId = value))
 
-    /**
-     * The key of the backup; null until a passkey, or another phone, has brought it. It goes into Drive, sealed for
-     * the user's passkey, and to a phone that the user pairs.
-     */
-    var backupKey: ByteArray?
-        @Synchronized get() = stored.backupKey?.let(Base64.getDecoder()::decode)
-        @Synchronized set(value) = save(stored.copy(backupKey = value?.let(Base64.getEncoder()::encodeToString)))
-
-    /** Newest last. They go into the backup, and nowhere else. */
-    val keys: List<SealingKey>
-        @Synchronized get() = stored.keys
-
     @Synchronized
     fun key(id: String): SealingKey? = stored.keys.firstOrNull { it.id == id }
 
-    /** Adds the keys of earlier installations, for what still waits for them. */
+    /** A new pair takes over. The one before stays, for what the backend seals until it knows the new one; older ones go. */
     @Synchronized
-    fun addOlderKeys(older: List<SealingKey>) {
-        val own = stored.keys.map { it.id }.toSet()
-        save(stored.copy(keys = older.distinctBy { it.id }.filter { it.id !in own } + stored.keys))
+    fun rotateKeys() {
+        val new = SealingKey.generate()
+        save(stored.copy(activeKeyId = new.id, keys = listOf(checkNotNull(key(stored.activeKeyId)), new)))
     }
-
-    /** Makes a new pair and drops all but it and the active one. The backend learns of it after [activateNewestKey]. */
-    @Synchronized
-    fun rotateKeys() = save(stored.copy(keys = listOf(checkNotNull(key(stored.activeKeyId)), SealingKey.generate())))
-
-    /** Once it is in the backup. */
-    @Synchronized
-    fun activateNewestKey() = save(stored.copy(activeKeyId = stored.keys.last().id))
 
     /**
      * To be called before the backend hears of this device, which it then ties to [ownerId]. For somebody

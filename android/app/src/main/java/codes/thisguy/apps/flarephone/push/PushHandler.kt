@@ -7,7 +7,6 @@ import codes.thisguy.apps.flarephone.backend.QueueItem
 import codes.thisguy.apps.flarephone.backend.Sealing
 import codes.thisguy.apps.flarephone.backend.open
 import codes.thisguy.apps.flarephone.data.AppDatabase
-import codes.thisguy.apps.flarephone.data.Attachment.Place
 import codes.thisguy.apps.flarephone.data.ContactNames
 import codes.thisguy.apps.flarephone.data.QueueStore
 import codes.thisguy.apps.flarephone.data.SessionRepository
@@ -23,7 +22,7 @@ class PushHandler(
     /** Gets the call and the contact name of the caller. Only a push makes the phone ring, never the queue. */
     private val ring: suspend (QueueItem.CallStarted, String?) -> Unit,
     /** Everything at the backend is known here. */
-    private val upToDate: suspend () -> Unit,
+    private val upToDate: () -> Unit,
     private val requestSync: () -> Unit,
 ) {
     /** [data] as in [Push.parse]. */
@@ -36,7 +35,8 @@ class PushHandler(
         if (item is QueueItem.CallStarted && rings(item)) ring(item, contactNames.nameFor(item.remoteNumber))
         val inOrder = queue.accept(push.entry)
         if (inOrder) upToDate()
-        if (!inOrder || db.messageDao().withFiles(Place.AT_SERVER.name).isNotEmpty()) requestSync()
+        // Fetches what is missing and confirms what is here.
+        requestSync()
     }
 
     /** FCM may deliver twice, or after the end has come another way. Without a token nobody can answer here. */

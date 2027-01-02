@@ -89,7 +89,7 @@ class CallActivityTest {
     fun ring() {
         shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
         installInertWorkManager(app) // signing in requests a sync
-        runBlocking { app.container.session.login(GoogleAccount.idToken(app)) {} }
+        runBlocking { app.container.session.login(GoogleAccount.idToken(app)) }
         SilentTelecomShadow.requests.clear()
         val call = QueueItem.CallStarted("c1", "line-1", CallDirection.INBOUND, "+12025550101", startedAt = 0)
         runBlocking { calls.onIncomingCall(call, null) }

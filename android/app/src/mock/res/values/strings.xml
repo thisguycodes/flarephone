@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_logout_confirm">This demo has no real backup. Signing out deletes your messages and closes the app. Signing in again brings back only the samples.</string>
+    <string name="settings_logout_confirm">This deletes your messages and closes the app. Signing in again brings back only the samples.</string>
 </resources>

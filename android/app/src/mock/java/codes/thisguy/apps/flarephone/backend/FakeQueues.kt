@@ -25,7 +25,6 @@ class FakeQueues(
         val id: String, var publicKey: String, var keySince: Long, var token: String, var tokenSince: Long, var last: Long = 0,
     ) {
         @Transient val entries = ArrayList<Waiting>()
-        @Transient val adopted = HashSet<String>()
     }
 
     /** [item] is only there to answer repeated requests. */
@@ -52,6 +51,7 @@ class FakeQueues(
 
     @Synchronized
     fun signOut() {
+        current?.let { devices -= it.id }
         current = null
         file.delete()
     }
@@ -84,16 +84,6 @@ class FakeQueues(
         device.entries.removeAll { it.entry.number <= request.number }
         save()
         return ConfirmReply(rotate = now() - device.keySince > ROTATE_AFTER_MS)
-    }
-
-    @Synchronized
-    fun adopt(deviceIds: List<String>) {
-        val device = signedIn()
-        for (other in deviceIds.mapNotNull(devices::get)) {
-            if (other === device || !device.adopted.add(other.id)) continue
-            for (waiting in other.entries) append(device, waiting.entry.keyId, waiting.entry.payload, waiting.item, waiting.files)
-        }
-        save()
     }
 
     @Synchronized
@@ -140,13 +130,12 @@ class FakeQueues(
         val sealedFiles = files.mapIndexed { position, bytes ->
             Sealing.seal(device.publicKey, bytes, Sealing.FILE, Sealing.fileContext(id!!, position))
         }
-        return append(device, Sealing.keyId(device.publicKey), Base64.getEncoder().encodeToString(payload), item, sealedFiles)
-    }
-
-    private fun append(device: Device, keyId: String, payload: String, item: QueueItem, files: List<ByteArray>): QueueEntry {
-        val entry = QueueEntry(number = maxOf(now(), device.last + 1), previous = device.last, keyId, payload)
+        val entry = QueueEntry(
+            number = maxOf(now(), device.last + 1), previous = device.last,
+            Sealing.keyId(device.publicKey), Base64.getEncoder().encodeToString(payload),
+        )
         device.last = entry.number
-        device.entries += Waiting(entry, item, files)
+        device.entries += Waiting(entry, item, sealedFiles)
         return entry
     }
 

@@ -107,7 +107,7 @@ class CallRedirectionTest {
         network = "us"
         shadowOf(app).grantPermissions(*permissions)
         role.addHeldRole(RoleManager.ROLE_CALL_REDIRECTION)
-        session.login(GoogleAccount.idToken(app)) {}
+        session.login(GoogleAccount.idToken(app))
         assertTrue(app.container.sync.run())
         await { it.line != null }
     }

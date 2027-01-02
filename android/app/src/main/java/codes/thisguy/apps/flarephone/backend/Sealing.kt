@@ -23,7 +23,7 @@ object Sealing {
     /** Ties a file to its place, so that files cannot be swapped. */
     fun fileContext(messageId: String, position: Int) = "$messageId/$position"
 
-    /** The backend's part. In the app only the mock backend and the tests use it. */
+    /** The backend's part; in the app for the history that goes to another phone. */
     fun seal(publicKey: String, content: ByteArray, purpose: String, context: String = ""): ByteArray {
         val key = KeyFactory.getInstance(KEM).generatePublic(XdhKeySpec(Base64.getDecoder().decode(publicKey)))
         val sealed = Hpke.getInstance(SUITE).seal(key, purpose.toByteArray(), content, context.toByteArray())

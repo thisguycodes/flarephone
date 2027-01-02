@@ -14,7 +14,12 @@ export class Messages implements MessageEvents {
   async send(deviceId: string, id: string, body: Record<string, unknown>): Promise<Receipt> {
     const message = this.outgoing(id, body)
     const receipt = await this.person.exclusive(async () => {
-      if (message.attempt <= (this.sent(id)?.attempt ?? 0)) return this.person.receipt(deviceId, id)
+      const sent = this.sent(id)
+      if (sent && message.attempt <= sent.attempt) {
+        // Without the entry, the device may have signed in after it, with a copy of the text that another one has sent.
+        return this.person.receipt(deviceId, id) ??
+          this.person.change([{ type: 'status', messageId: id, attempt: sent.attempt, status: sent.status }], deviceId)
+      }
       return this.person.change([{ type: 'message', message }], deviceId, () => this.person.sql.exec(
         'INSERT OR REPLACE INTO message VALUES (?, ?, ?, 0, ?)', id, message.attempt, message.status, message.sentAt))
     })

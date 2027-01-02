@@ -59,8 +59,8 @@ info:
     learn of a change, and no change without an entry.
 
     The backend seals an entry once for each device (`x-sealing`) and keeps it until that device
-    confirms that it is in the device's own backup (`confirmQueue`), 30 days at most from its arrival.
-    It keeps no other history. Readable content exists at the backend only within a request, apart
+    confirms that it has stored it (`confirmQueue`), 30 days at most from its arrival.
+    It keeps no other history: a new device gets none from it, only whether there are others (`login`). Readable content exists at the backend only within a request, apart
     from files the provider has to fetch (`sendMessage`). That goes for the number of a live call too.
 
     The same sealed entry reaches the device by push (`x-fcm-messages`), as the reply to its own
@@ -109,7 +109,9 @@ paths:
 
         `deviceId` is a UUID the app has made before its first sign-in. Signing in with a known one ends
         its earlier tokens and keeps its queue. A new one starts a new queue, whose first entry is a
-        `lines` entry with `previous` 0. `publicKey` is stored as in `readQueue`.
+        `lines` entry with `previous` 0. `publicKey` is stored as in `readQueue`. What was there before the
+        new device does not come: if `otherDevices` is true, the user can get it from one of them
+        (`publicKeys`).
 
         **Integrity.** The backend may leave this check out. Then it ignores `integrityToken` and never
         answers with the two codes. Otherwise, for a user who may use the service, a request without it is
@@ -206,15 +208,14 @@ paths:
     post:
       tags: [auth]
       operationId: logout
-      summary: End this device's token and its push address.
+      summary: Forget this device.
       description: |
-        No request body. Other devices of the user stay signed in. The device, its key and its queue
-        stay, and new entries keep coming in, until 30 days after its last contact: a later sign-in,
-        which is a new device, takes them over with `adoptQueues`. The app calls it once, waits a few
-        seconds at most, and then erases its data whatever the answer is.
+        No request body. Deletes the device with its token, key, push address and queue. Other devices of
+        the user stay signed in. The app calls it once, waits a few seconds at most, and then erases its
+        data whatever the answer is.
       responses:
         '204':
-          description: Token ended; no more pushes go to the device.
+          description: The device is deleted; no more pushes go to it.
         '401':
           $ref: '#/components/responses/Unauthorized'
         default:
@@ -231,7 +232,7 @@ paths:
         again with that number while `more` is true. Reading deletes nothing.
 
         Every new queue starts with a `lines` entry (`login`). If `after` is 0 and none waits any more, the
-        backend adds one before it answers: a device that has restored its backup starts at 0. This is
+        backend adds one before it answers. This is
         how the app learns the user's lines; there can be none, one or several. Without a line it places
         no calls and sends no messages.
 
@@ -245,7 +246,7 @@ paths:
         forgotten at `logout` and when FCM answers `UNREGISTERED`.
 
         When the app calls it: after sign-in, when it is opened, after a push that did not bring
-        everything or left a gap, when it sends, when FCM reports deleted messages, and one hour after
+        everything, left a gap or is to be confirmed, when it sends, when FCM reports deleted messages, and one hour after
         the last completed read or the last push without a gap. Nothing may depend on it coming sooner.
 
         Any request with a valid token counts as contact. A device without contact for 30 days is
@@ -282,11 +283,12 @@ paths:
     post:
       tags: [queue]
       operationId: confirmQueue
-      summary: Everything up to a number is in the device's backup.
+      summary: Everything up to a number is stored on the device.
       description: |
         Deletes this device's entries up to and including `number`, with their files. The queues of
-        other devices are not touched. The app sends it only after its backup is complete, typically
-        once a night. Repeating it is safe. `publicKey` is stored as in `readQueue`.
+        other devices are not touched. The app sends it as soon as the entries are in its database and
+        their files are downloaded: an entry whose file is still missing holds back itself and all after
+        it. Repeating it is safe. `publicKey` is stored as in `readQueue`.
       requestBody:
         required: true
         content:
@@ -305,31 +307,22 @@ paths:
         default:
           $ref: '#/components/responses/Error'
 
-  /queue/adopt:
-    post:
-      tags: [queue]
-      operationId: adoptQueues
-      summary: Copy what waits for other devices of this user to the end of this device's queue.
+  /keys:
+    get:
+      tags: [auth]
+      operationId: publicKeys
+      summary: The public keys of the user's other devices.
       description: |
-        For a device that has restored the backup, and with it the private keys, of those devices. The
-        backend copies all their unconfirmed entries with the files, unchanged: same `payload`, same
-        `keyId`, same date of arrival for the 30 days. Only `number` and `previous` are new. The
-        originals stay. No pushes are sent; the app reads the queue afterwards.
-
-        This includes messages of those devices that still wait for their files (`QueueItemMessage`):
-        when they are released, they go to the end of the caller's queue as well, and are pushed.
-
-        Unknown ids, ids of other users and the caller's own are ignored. For each pair of devices it
-        happens once: a repeat copies nothing.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AdoptRequest'
+        For the history that one phone of the user gives another, in a file that never reaches the backend. The
+        new phone shows a code with the hash of its key and a secret, and the other one seals the file for
+        the key that fits. So a wrong answer here only means that no file is made.
       responses:
-        '204':
-          description: Copied, now or before.
+        '200':
+          description: One for each other device with a valid token, as it was last sent; none if there is no other.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicKeys'
         '401':
           $ref: '#/components/responses/Unauthorized'
         default:
@@ -677,8 +670,10 @@ paths:
         - Otherwise nothing changes, and nothing is sent. The one exception: if an earlier request for the
           latest attempt broke off before the provider had the message, the repeat hands it over.
 
-        Either way the reply holds this device's `message` entry of the latest attempt, unless it is
-        confirmed already. The other devices get theirs by push. Every later report of the provider
+        Either way the reply holds this device's `message` entry of the latest attempt. If there is none in its
+        queue (any more), a repeat puts a `status` entry with the latest attempt and its status into every queue, and
+        the reply holds that: the device may have signed in only after another one had sent the message.
+        The other devices get theirs by push. Every later report of the provider
         about the latest attempt becomes a `status` entry. A provider that refuses the message for good is
         such a report too: the answer is `200`, and `status` `failed` follows.
 
@@ -891,10 +886,21 @@ components:
     LoginResponse:
       type: object
       description: The app takes the user's name and e-mail address from the ID token.
-      required: [token]
+      required: [token, otherDevices]
       properties:
         token:
           $ref: '#/components/schemas/Token'
+        otherDevices:
+          type: boolean
+          description: Another device of the user has a valid token.
+    PublicKeys:
+      type: object
+      required: [publicKeys]
+      properties:
+        publicKeys:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicKey'
     RenewRequest:
       type: object
       required: [nextToken]
@@ -911,7 +917,7 @@ components:
           type: integer
           format: int64
           minimum: 0
-          description: The last number the app has stored; 0 if it has none or has restored its backup.
+          description: The last number the app has stored; 0 if it has none.
         publicKey:
           $ref: '#/components/schemas/PublicKey'
         installationId:
@@ -986,8 +992,7 @@ components:
         Kotlin `QueueItem.NewMessage`. A message was received, or an attempt to send one was accepted.
 
         A received message with files is sealed at once, but gets its number and goes into the queue only
-        when all files are copied from the provider, or after one hour without those that are missing. If
-        the queue is adopted meanwhile (`adoptQueues`), it goes to the adopting device as well.
+        when all files are copied from the provider, or after one hour without those that are missing.
       required: [type, message]
       properties:
         type:
@@ -998,7 +1003,8 @@ components:
     QueueItemStatus:
       type: object
       description: |
-        Kotlin `QueueItem.NewStatus`. The provider reports on the latest attempt. The app ignores a report
+        Kotlin `QueueItem.NewStatus`. The provider reports on the latest attempt, or a
+        device has repeated `sendMessage` and no longer has its `message` entry. The app ignores a report
         about an earlier attempt than the one it knows, and one that would lower the status.
       required: [type, messageId, attempt, status]
       properties:
@@ -1106,23 +1112,15 @@ components:
           type: boolean
           description: |
             The key of the device is over 7 days old, and no message for the device waits for its files:
-            it may be sealed for a key that the app drops now. The app makes a new pair, and sends its
-            public half once the private half is in the backup.
-    AdoptRequest:
-      type: object
-      required: [deviceIds]
-      properties:
-        deviceIds:
-          type: array
-          items:
-            type: string
-            format: uuid
+            it may be sealed for a key that the app drops now. Once nothing waits for it, the app makes a new
+            pair, and sends its public half with the next request that has a `publicKey`. It keeps the pair
+            before, for what is on its way.
     Receipt:
       type: object
       description: |
         The reply to a request that changes something. `entry` is what it has put into this device's own
         queue, so that the app's own change does not look like a gap. That entry is not pushed to this
-        device. Omitted if it no longer waits.
+        device. Omitted only if the device has signed out in the meantime.
       properties:
         entry:
           $ref: '#/components/schemas/QueueEntry'
@@ -1394,6 +1392,8 @@ x-sealing:
 
     `sealing-vector.json` has a key pair made only for tests and one sealed example of each kind. The app
     and the backend must both open them.
+
+    The app seals one thing itself, with an `info` of its own: the history for another phone (`publicKeys`).
   entry: {info: flarephone/entry/1, aad: '', content: '#/components/schemas/QueueItem'}
   file: {info: flarephone/file/1, aad: '<message id>/<position>', content: the bytes of the file}
 

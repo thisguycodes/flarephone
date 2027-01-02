@@ -1,4 +1,4 @@
-import { listDurableObjectIds } from 'cloudflare:test'
+import { listDurableObjectIds, runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { generateKeyPair } from 'jose'
 import { expect, it, vi } from 'vitest'
@@ -72,6 +72,48 @@ it('knows a device again: the old token ends, the queue stays', async () => {
   expect(await device.read()).toEqual(before)
 })
 
+it('tells whether another device is signed in', async () => {
+  const signIn = async (deviceId: string, sub = 'two-phones') =>
+    (await ok<{ otherDevices: boolean }>(await login(await idToken(sub), { deviceId }))).otherDevices
+  expect(await signIn(phone.id)).toBe(false)
+  expect(await signIn(phone.id)).toBe(false)
+  expect(await signIn(crypto.randomUUID(), 'somebody')).toBe(false)
+
+  const other = await Device.signIn('two-phones')
+  expect(await signIn(phone.id)).toBe(true)
+  await other.request('POST', '/auth/logout')
+  expect(await signIn(phone.id)).toBe(false)
+
+  // A device whose token has run out.
+  await Device.signIn('two-phones')
+  await runInDurableObject(personOf('two-phones'), (_, { storage: { sql } }) => {
+    sql.exec('UPDATE device SET token_end = ? WHERE id <> ?', Date.now(), phone.id)
+  })
+  expect(await signIn(phone.id)).toBe(false)
+})
+
+it('tells the keys of the other signed-in devices of the same person', async () => {
+  const [one, two, somebody] = [await Device.signIn('with-keys'), await Device.signIn('with-keys'), await Device.signIn('with-one-phone')]
+  const keys = async (device: Device) => (await ok<{ publicKeys: string[] }>(await device.request('GET', '/keys'))).publicKeys
+  expect(await keys(one)).toEqual([two.publicKey])
+  expect(await keys(somebody)).toEqual([])
+
+  await two.newKey()
+  await two.read()
+  expect(await keys(one)).toEqual([two.publicKey])
+  expect(await keys(two)).toEqual([one.publicKey])
+  await refused(await call('GET', '/keys'), 401, 'unauthorized')
+
+  await two.request('POST', '/auth/logout')
+  expect(await keys(one)).toEqual([])
+  // A device whose token has run out.
+  const three = await Device.signIn('with-keys')
+  await runInDurableObject(personOf('with-keys'), (_, { storage: { sql } }) => {
+    sql.exec('UPDATE device SET token_end = ? WHERE id = ?', Date.now(), three.id)
+  })
+  expect(await keys(one)).toEqual([])
+})
+
 it('knows nobody without a token', async () => {
   const device = await Device.signIn('thisguy')
   const [person, , secret] = device.token.split('.')
@@ -88,7 +130,5 @@ it('keeps people apart', async () => {
   const mine = await Device.signIn('thisguy')
   const other = await Device.signIn('somebody')
   await mine.markRead('only-mine')
-  expect((await other.items()).map(item => item.type)).toEqual(['lines'])
-  expect((await other.request('POST', '/queue/adopt', { deviceIds: [mine.id] })).status).toBe(204)
   expect((await other.items()).map(item => item.type)).toEqual(['lines'])
 })

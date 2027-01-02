@@ -9,12 +9,13 @@ This is an early version: it is not connected to the phone network yet. Whatever
 • Two sample numbers side by side
 • If you like, it offers itself when you dial in your phone's own Phone app
 • Names come from your contacts, if you allow it
-• Your messages are backed up, encrypted, to your own Google Drive
-• Use it on several phones with the same account
+• Your messages stay on your phone. The server deletes them once your phone has them
+• Use it on several phones with the same account. A new phone can get your messages from the old one, encrypted from phone to phone
 • Follows your phone's colors, in light and dark
 
 Good to know
 
 • Flarephone cannot call emergency numbers. It hands them to your phone's own app.
+• There is no backup: if you lose all your phones, you lose your messages.
 • You sign in with Google, and only by invitation for now.
 • Pictures and keypad tones cannot be sent yet.

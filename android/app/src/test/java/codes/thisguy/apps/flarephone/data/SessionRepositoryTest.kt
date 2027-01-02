@@ -2,11 +2,10 @@ package codes.thisguy.apps.flarephone.data
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
-import android.app.PendingIntent
-import android.content.Intent
 import codes.thisguy.apps.flarephone.backend.BackendException
-import codes.thisguy.apps.flarephone.backend.DriveNotAllowedException
 import codes.thisguy.apps.flarephone.backend.Identity
+import codes.thisguy.apps.flarephone.backend.MessageStatus
+import codes.thisguy.apps.flarephone.data.Attachment.Place
 import java.io.File
 import java.util.Base64
 import kotlinx.coroutines.CoroutineScope
@@ -19,6 +18,7 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -35,7 +35,6 @@ class SessionRepositoryTest {
     private val databases = mutableListOf<AppDatabase>()
     private val running = SupervisorJob()
     private lateinit var identity: Identity
-    private val drive = FakeDrive()
     private var answers = 0
     private var cleared = 0
     private var forgotten = 0
@@ -46,7 +45,7 @@ class SessionRepositoryTest {
         identity = Identity(File(context.noBackupFilesDir, "identity.json"))
         val scope = CoroutineScope(SupervisorJob(running) + Dispatchers.Default)
         return DefaultSessionRepository(
-            db, backend, identity, scope, drive, integrityToken = { "answer ${++answers} to $it" }, { forgotten++ }, { cleared++ },
+            db, backend, identity, scope, integrityToken = { "answer ${++answers} to $it" }, { forgotten++ }, { cleared++ },
         )
     }
 
@@ -108,40 +107,20 @@ class SessionRepositoryTest {
         assertEquals(first.deviceId to first.publicKey, again.deviceId to again.publicKey)
         assertNotEquals(first.deviceId, other.deviceId)
         assertNotEquals(first.publicKey, other.publicKey)
-        assertEquals(other.deviceId to listOf(other.publicKey), identity.deviceId to identity.keys.map { it.publicKey })
-    }
-
-    private suspend fun SessionRepository.login(idToken: String) = login(idToken) { error("Drive is allowed") }
-
-    @Test
-    fun `a new sign-in waits for the backup`() = runBlocking {
-        repository().login(idToken)
-        assertEquals(false, databases.last().stateDao().get()!!.restored)
+        assertEquals(other.deviceId to listOf(other.publicKey), identity.deviceId to listOf(identity.publicKey))
     }
 
     @Test
-    fun `without Drive there is no sign-in, and the next try is the same device`() = runBlocking {
-        val question = PendingIntent.getActivity(context, 0, Intent(), PendingIntent.FLAG_IMMUTABLE)
-        drive.question = question
+    fun `another phone is told of only where there is no history yet`() = runBlocking {
         val repository = repository()
-        val asked = mutableListOf<PendingIntent>()
-        assertThrows(DriveNotAllowedException::class.java) { runBlocking { repository.login(idToken) { asked += it } } }
-        assertEquals(listOf(question), asked)
-        assertNull(identity.token.value)
-        assertEquals(SessionState.LoggedOut, repository.state.value)
-
-        repository.login(idToken) { drive.question = null }
-        assertEquals("person.1.first", identity.token.value)
-        assertEquals(1, backend.logins.map { it.deviceId }.distinct().size)
+        backend.otherDevices = true
+        assertTrue(repository.login(idToken))
+        identity.replace("person.1.first", null)
+        assertFalse(repository.login(idToken))
     }
 
     @Test
-    fun `somebody who may not use the service is not asked for Drive`() {
-        drive.question = PendingIntent.getActivity(context, 0, Intent(), PendingIntent.FLAG_IMMUTABLE)
-        backend.loginErrors += BackendException(403, BackendException.NOT_ALLOWED, "")
-        val refused = assertThrows(BackendException::class.java) { runBlocking { repository().login(idToken) } }
-        assertEquals(BackendException.NOT_ALLOWED, refused.code)
-    }
+    fun `without another phone nothing is told`() = runBlocking { assertFalse(repository().login(idToken)) }
 
     @Test
     fun `the challenge is answered, each try with a new answer, three times at most`() = runBlocking {
@@ -182,9 +161,9 @@ class SessionRepositoryTest {
         assertTrue(second.loggedIn.alwaysFlarephone)
     }
 
-    @Test
-    fun `an update from version 4 of the database keeps who is signed in`() {
-        val schema = JSONObject(File("schemas/${AppDatabase::class.java.name}/4.json").readText()).getJSONObject("database")
+    /** The database as [version] had it. */
+    private fun oldDatabase(version: Int, fill: (SQLiteDatabase) -> Unit) {
+        val schema = JSONObject(File("schemas/${AppDatabase::class.java.name}/$version.json").readText()).getJSONObject("database")
         val file = context.getDatabasePath("flarephone.db").apply { parentFile!!.mkdirs() }
         SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
             val tables = schema.getJSONArray("entities")
@@ -198,15 +177,49 @@ class SessionRepositoryTest {
             }
             val setup = schema.getJSONArray("setupQueries")
             for (i in 0 until setup.length()) db.execSQL(setup.getString(i))
-            db.execSQL(
+            fill(db)
+            db.version = version
+        }
+    }
+
+    @Test
+    fun `an update from version 4 of the database keeps who is signed in`() {
+        oldDatabase(4) {
+            it.execSQL(
                 "INSERT INTO state (ownerId, email, name, lines, last, confirmed, restored, lastBackup, id) " +
                     "VALUES ('1', 'thisguy@example.com', 'ThisGuy', '[]', 7, 7, 1, 1000, 0)",
             )
-            db.version = 4
         }
         val updated = repository().loggedIn
         assertEquals("thisguy@example.com", updated.account.email)
         assertEquals(false, updated.alwaysFlarephone)
+    }
+
+    @Test
+    fun `an update from version 5 keeps messages and calls and goes on with the queue`() = runBlocking {
+        oldDatabase(5) {
+            it.execSQL(
+                "INSERT INTO state (ownerId, email, name, lines, selectedLineId, last, confirmed, restored, lastBackup, alwaysFlarephone, id) " +
+                    "VALUES ('1', 'thisguy@example.com', 'ThisGuy', '[]', 'line2', 9, 7, 0, 1000, 1, 0)",
+            )
+            val files = """[{"contentType":"image/png","fileName":"a","place":"IN_BACKUP"},{"contentType":"image/png","fileName":"b","place":"AT_SERVER","entry":8}]"""
+            it.execSQL(
+                "INSERT INTO messages (id, conversationId, direction, sender, text, attachments, status, sentAt, attempt, read) VALUES " +
+                    "('m1', '$THREAD', 'INBOUND', '$REMOTE', 'look', '$files', 'RECEIVED', 10, 1, 'UNREAD'), " +
+                    "('m2', '$THREAD', 'OUTBOUND', NULL, 'hello', '[]', 'QUEUED', 20, 1, 'READ')",
+            )
+            it.execSQL("INSERT INTO calls (callId, lineId, direction, remoteNumber, startedAt) VALUES ('c1', 'line1', 'INBOUND', '$REMOTE', 100)")
+            it.execSQL("INSERT INTO call_ends (callId, endedAt, endReason) VALUES ('c1', 120, 'TIMEOUT')")
+        }
+        assertTrue(repository().loggedIn.alwaysFlarephone)
+        val db = databases.last()
+        val state = db.stateDao().get()!!
+        assertEquals(listOf(9L, 7L, identity.deviceId, "line2"), listOf(state.last, state.confirmed, state.deviceId, state.selectedLineId))
+        val (received, queued) = db.messageDao().all()
+        assertEquals(listOf(Place.GONE to null, Place.AT_SERVER to 8L), received.attachments.map { it.place to it.entry })
+        assertEquals("look" to ReadState.UNREAD, received.text to received.read)
+        assertEquals(MessageStatus.QUEUED to 1, queued.status to queued.attempt)
+        assertTrue(db.callDao().all().single().missed)
     }
 
     @Test
@@ -255,6 +268,19 @@ class SessionRepositoryTest {
         databases.last().stateDao().selectLine("line2")
         Thread.sleep(200)
         assertEquals(SessionState.LoggedOut, repository.state.value)
+    }
+
+    @Test
+    fun `what is written is on the disk before the backend hears of it`() {
+        repository()
+        databases.last().openHelper.writableDatabase.run {
+            beginTransaction()
+            query("PRAGMA synchronous").use {
+                it.moveToFirst()
+                assertEquals("FULL", listOf("OFF", "NORMAL", "FULL")[it.getInt(0)])
+            }
+            endTransaction()
+        }
     }
 
     @Test

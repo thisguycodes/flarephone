@@ -7,7 +7,9 @@ import codes.thisguy.apps.flarephone.backend.MediaRef
 import codes.thisguy.apps.flarephone.backend.MessageDirection
 import codes.thisguy.apps.flarephone.backend.MessageStatus
 import codes.thisguy.apps.flarephone.backend.QueueItem
+import codes.thisguy.apps.flarephone.backend.Sealing
 import codes.thisguy.apps.flarephone.backend.SealingKey
+import codes.thisguy.apps.flarephone.backend.open
 import codes.thisguy.apps.flarephone.data.Attachment.Place
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
@@ -22,6 +24,8 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -147,8 +151,6 @@ class SyncTest {
 
         phone.push(backend.put(QueueItem.NewStatus(message.id, 1, MessageStatus.DELIVERED)))
         assertEquals(listOf(MessageStatus.DELIVERED), statuses())
-        // Only the sending itself asked for one.
-        assertEquals(1, phone.syncRequests)
     }
 
     @Test
@@ -159,7 +161,18 @@ class SyncTest {
         assertEquals(2, backend.reads.size)
         assertEquals(setOf("hello", "m1"), phone.thread().map { it.text }.toSet())
         assertEquals(MessageStatus.SENT, phone.thread().single { it.text == "hello" }.status)
-        assertEquals(backend.entries.last().number, phone.last())
+        assertTrue(backend.entries.isEmpty())
+    }
+
+    @Test
+    fun `a text that another phone has sent already gets the status it has there`() = runBlocking {
+        phone.messages.send(THREAD, "hello", emptyList())
+        val id = phone.thread().single().id
+        backend.receipts = false
+        backend.onSend = { phone.queue.accept(backend.put(QueueItem.NewStatus(id, 1, MessageStatus.FAILED))) }
+        assertTrue(sync.run())
+        assertEquals(listOf(MessageStatus.FAILED), statuses())
+        assertEquals(1, backend.sendCalls.size)
     }
 
     @Test
@@ -279,7 +292,7 @@ class SyncTest {
         assertTrue(sync.run())
         assertEquals(listOf(setOf("m1", "m2", "m3")), backend.readMarks.map { it.toSet() })
         assertEquals(List(3) { ReadState.READ }, phone.thread().map { it.read })
-        assertEquals(backend.entries.last().number, phone.last())
+        assertTrue(backend.entries.isEmpty())
     }
 
     @Test
@@ -312,5 +325,84 @@ class SyncTest {
         assertEquals(listOf(Place.HERE, Place.GONE, Place.GONE, Place.GONE), phone.thread().single().attachments.map { it.place })
         assertEquals("picture", phone.context.messageFile("m1", 0).readText())
         assertTrue(Notice.GAP !in phone.notifications.notices)
+    }
+
+    // ---- Confirming -------------------------------------------------------------------------------
+
+    private suspend fun receive(id: String, vararg media: MediaRef) =
+        backend.put(QueueItem.NewMessage(inbound(id, id, *media))).also { assertTrue(phone.queue.accept(it)) }
+
+    @Test
+    fun `what is stored is confirmed by the same run, once`() = runBlocking {
+        backend.put(QueueItem.NewMessage(inbound("m1")))
+        phone.messages.send(THREAD, "hello", emptyList())
+        repeat(2) { assertTrue(sync.run()) }
+        // The own text, too.
+        assertEquals(listOf(phone.last()), backend.confirmed.map { it.number })
+        assertTrue(backend.entries.isEmpty())
+        assertEquals(phone.last(), phone.state().confirmed)
+    }
+
+    @Test
+    fun `a text whose picture is not here is not confirmed, and none after it`() = runBlocking {
+        receive("m1")
+        val second = receive("m2", MediaRef("image/png"))
+        receive("m3")
+        backend.putFile(second, 0, "m2/0", "picture")
+        backend.downloadError = FakeBackend.networkError()
+        assertFalse(sync.run())
+        assertEquals(second.number - 1, backend.confirmed.single().number)
+        assertEquals(listOf("m2", "m3"), backend.entries.map { (phone.identity.open<QueueItem>(it.keyId, it.payload, Sealing.ENTRY) as QueueItem.NewMessage).message.id })
+
+        backend.downloadError = null
+        assertTrue(sync.run())
+        assertEquals("picture", phone.context.messageFile("m2", 0).readText())
+        assertEquals(phone.last(), backend.confirmed.last().number)
+    }
+
+    @Test
+    fun `a confirmation that fails comes with the next run`() = runBlocking {
+        receive("m1")
+        backend.onConfirm = { throw FakeBackend.networkError() }
+        assertFalse(sync.run())
+        assertEquals(0, phone.state().confirmed)
+        backend.onConfirm = {}
+        assertTrue(sync.run())
+        assertEquals(phone.last(), phone.state().confirmed)
+    }
+
+    @Test
+    fun `a new key takes over when the backend asks for it, and the last one stays for what is on its way`() = runBlocking {
+        val first = phone.identity.publicKey
+        receive("m1")
+        backend.rotateDue = true
+        assertTrue(sync.run())
+        val second = phone.identity.publicKey
+        assertNotEquals(first, second)
+        assertTrue(sync.run())
+        assertEquals(second, backend.reads.last().publicKey)
+        assertTrue(phone.queue.accept(backend.put(QueueItem.NewMessage(inbound("m2")), first)))
+
+        backend.rotateDue = true
+        assertTrue(sync.run())
+        assertNull(phone.identity.key(Sealing.keyId(first)))
+        assertNotNull(phone.identity.key(Sealing.keyId(second)))
+        assertEquals(listOf("m1", "m2"), phone.thread().map { it.id })
+    }
+
+    @Test
+    fun `keys do not change while something waits that may need them`() = runBlocking {
+        val key = phone.identity.publicKey
+        receive("m1")
+        backend.rotateDue = true
+        backend.onConfirm = { backend.put(QueueItem.NewMessage(inbound("m2"))) }
+        assertTrue(sync.run())
+        assertEquals(key, phone.identity.publicKey)
+
+        backend.onConfirm = {}
+        backend.rotateDue = true
+        assertTrue(sync.run())
+        assertNotEquals(key, phone.identity.publicKey)
+        assertTrue(phone.notifications.notices.isEmpty())
     }
 }

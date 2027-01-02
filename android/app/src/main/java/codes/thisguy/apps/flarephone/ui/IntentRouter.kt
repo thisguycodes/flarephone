@@ -30,11 +30,9 @@ sealed interface IntentDestination : java.io.Serializable {
     }
     data class Conversation(val conversationId: String) : IntentDestination
     data object Recents : IntentDestination
-    /** The code for the backup key of another phone. */
-    data object GetKey : IntentDestination
     /** The [link] in the code of another phone, scanned in some other app. Never log it. */
-    data class SendKey(val link: String) : IntentDestination {
-        override fun toString() = "SendKey"
+    data class SendHistory(val link: String) : IntentDestination {
+        override fun toString() = "SendHistory"
     }
 }
 
@@ -44,9 +42,10 @@ object IntentRouter {
     fun parse(intent: Intent): IntentDestination? {
         // Android puts the name here that the activity was started by, and has checked who may use that name.
         val name = intent.component?.className
+        // Opened again from the recent apps, the activity gets the same intent. That must not call or ask again.
+        val again = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         if (name == AppIntents.PEOPLE_INTERACTION || name == AppIntents.PLACE_CALL) {
-            // Opened again from the recent apps, the activity gets the same intent. That must not call again.
-            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+            if (again) return null
             if (name == AppIntents.PEOPLE_INTERACTION) return peopleInteraction(intent)
             return intent.data?.schemeSpecificPart?.let(IntentDestination::Call)
         }
@@ -56,7 +55,7 @@ object IntentRouter {
             conversationId = intent.getStringExtra(AppIntents.EXTRA_CONVERSATION_ID),
             bodyExtra = intent.getStringExtra("sms_body") ?: intent.getStringExtra(Intent.EXTRA_TEXT),
             telecomId = intent.getStringExtra(TelecomManager.EXTRA_UUID),
-        )
+        ).takeUnless { again && it is IntentDestination.SendHistory }
     }
 
     /** From a contact card, with one query of one number. */
@@ -90,7 +89,6 @@ object IntentRouter {
                 conversationId?.takeIf { it.isNotBlank() }?.let(IntentDestination::Conversation)
             TelecomManager.ACTION_CALL_BACK -> telecomId?.let(IntentDestination::CallBack) ?: IntentDestination.Dial("")
             AppIntents.ACTION_OPEN_RECENTS -> IntentDestination.Recents
-            AppIntents.ACTION_GET_KEY -> IntentDestination.GetKey
             Intent.ACTION_DIAL -> when (scheme) {
                 null, "" -> IntentDestination.Dial("")
                 "tel" -> IntentDestination.Dial(telNumber(rest))
@@ -99,7 +97,7 @@ object IntentRouter {
             Intent.ACTION_VIEW, Intent.ACTION_SENDTO -> when (scheme) {
                 "tel" -> if (action == Intent.ACTION_VIEW) IntentDestination.Dial(telNumber(rest)) else null
                 in SMS_SCHEMES -> compose(rest, bodyExtra)
-                "https" -> if (action == Intent.ACTION_VIEW && data.substringBefore('#') + "#" == PairingCode.ADDRESS) IntentDestination.SendKey(data) else null
+                "https" -> if (action == Intent.ACTION_VIEW && data.substringBefore('#') + "#" == PairingCode.ADDRESS) IntentDestination.SendHistory(data) else null
                 else -> null
             }
             else -> null

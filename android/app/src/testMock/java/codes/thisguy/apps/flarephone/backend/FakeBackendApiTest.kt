@@ -88,7 +88,7 @@ class FakeBackendApiTest {
         assertEquals(listOf(lines), backend.read().entries)
         assertEquals(emptyList<QueueEntry>(), backend.read(lines.number).entries)
         backend.confirmQueue(ConfirmRequest(lines.number, key.publicKey))
-        // After a restore the app starts at 0 again.
+        // For whoever starts at 0 again.
         val again = backend.read().entries.single()
         assertEquals(lines.number, again.previous)
         assertTrue(again.open() is QueueItem.Lines)
@@ -216,20 +216,17 @@ class FakeBackendApiTest {
     }
 
     @Test
-    fun `a new sign-in adopts what waits for the earlier device, once`() = runTest {
+    fun `signing out ends the token and the queue`() = runTest {
         val backend = backend(backgroundScope)
-        backend.signIn("d1")
-        val waiting = backend.send("m1", 1, files = arrayOf(picture())).entry!!
+        backend.signIn()
+        val waiting = backend.markRead(ReadRequest(listOf("m1"))).entry!!
         backend.logout()
         expectError(401) { backend.read() }
-
-        backend.signIn("d2")
-        val own = backend.read().entries.single().number
-        repeat(2) { backend.adoptQueues(AdoptRequest(listOf("d1", "d2", "unknown"))) }
-        val adopted = backend.read(own).entries.single()
-        assertEquals(own, adopted.previous)
-        assertEquals(waiting.payload, adopted.payload)
-        assertEquals("picture", key.open(backend.downloadFile(adopted.number, 0).bytes, Sealing.FILE, "m1/0").decodeToString())
+        now += 1_000
+        backend.login(LoginRequest("id-token", "d1", key.publicKey))
+        val first = backend.read().entries.single()
+        assertEquals(0L, first.previous)
+        assertTrue(first.number > waiting.number)
     }
 
     @Test

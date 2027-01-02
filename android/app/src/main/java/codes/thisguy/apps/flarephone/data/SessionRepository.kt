@@ -1,15 +1,14 @@
 package codes.thisguy.apps.flarephone.data
 
-import android.app.PendingIntent
 import android.util.Log
 import codes.thisguy.apps.flarephone.backend.BackendApi
 import codes.thisguy.apps.flarephone.backend.BackendException
-import codes.thisguy.apps.flarephone.backend.DriveFiles
-import codes.thisguy.apps.flarephone.backend.DriveNotAllowedException
 import codes.thisguy.apps.flarephone.backend.IdTokenClaims
 import codes.thisguy.apps.flarephone.backend.Identity
 import codes.thisguy.apps.flarephone.backend.Line
 import codes.thisguy.apps.flarephone.backend.LoginRequest
+import codes.thisguy.apps.flarephone.backend.LoginResponse
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
@@ -52,13 +51,12 @@ interface SessionRepository {
     val state: StateFlow<SessionState>
 
     /**
-     * With an ID token from Google. [askForDrive] shows Google's question whether the app may keep its backup
-     * in the user's Drive, and returns once it is answered. Throws [OtherAccountException],
-     * [DriveNotAllowedException], [BackendException] or [java.io.IOException].
+     * With an ID token from Google. True if there is no history here, but the user is signed in on another phone, which
+     * may have it. Throws [OtherAccountException], [BackendException] or [java.io.IOException].
      */
-    suspend fun login(idToken: String, askForDrive: suspend (PendingIntent) -> Unit)
+    suspend fun login(idToken: String): Boolean
 
-    /** Erases the app's data, which closes the app. The backup stays, and the passkey opens it. */
+    /** Erases the app's data, which closes the app. */
     suspend fun logout()
     fun selectLine(lineId: String)
     fun setAlwaysFlarephone(always: Boolean)
@@ -69,7 +67,6 @@ class DefaultSessionRepository(
     private val backend: BackendApi,
     private val identity: Identity,
     private val scope: CoroutineScope,
-    private val drive: DriveFiles,
     /** Google Play's answer to a challenge of the backend. Throws [java.io.IOException]. */
     private val integrityToken: suspend (challenge: String) -> String,
     /** Never throws. */
@@ -88,39 +85,43 @@ class DefaultSessionRepository(
         }
     }
 
-    // Read before anything else happens: a push may have started the app.
-    private val _state = MutableStateFlow(runBlocking { stored.first() })
+    // Before anything else happens: a push may have started the app.
+    private val _state = MutableStateFlow(
+        runBlocking {
+            db.settle(identity.deviceId)
+            stored.first()
+        },
+    )
     override val state: StateFlow<SessionState> = _state.asStateFlow()
     private val updates = scope.launch { stored.collect { _state.value = it } }
 
-    override suspend fun login(idToken: String, askForDrive: suspend (PendingIntent) -> Unit) {
+    override suspend fun login(idToken: String): Boolean {
         val user = IdTokenClaims.of(idToken)
         val name = user.name ?: user.email
         val owner = db.stateDao().get()
         if (owner != null && owner.ownerId != user.sub) throw OtherAccountException(owner.email)
         identity.claim(user.sub)
-        val token = newToken(LoginRequest(idToken, identity.deviceId, identity.publicKey))
-        // Only now: somebody who may not use the service is not asked.
-        drive.permission(user.email)?.let { question ->
-            askForDrive(question)
-            if (drive.permission(user.email) != null) throw DriveNotAllowedException()
-        }
-        identity.signedIn(token)
+        val reply = loginReply(LoginRequest(idToken, identity.deviceId, identity.publicKey))
+        // Texts that are still to be sent go out now. If Android has copied them from another phone, that one may have sent
+        // them, too. The backend knows them by their ids, but not for longer than this.
+        db.messageDao().giveUpQueued(before = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(30))
+        identity.signedIn(reply.token)
         if (owner == null) {
-            db.stateDao().save(AppState(user.sub, user.email, name, restored = false, lastBackup = System.currentTimeMillis()))
+            db.stateDao().save(AppState(user.sub, user.email, name, deviceId = identity.deviceId))
         } else {
             db.stateDao().rename(user.email, name)
         }
         state.first { it is SessionState.LoggedIn && !it.signInAgain }
+        return owner == null && reply.otherDevices
     }
 
     /** Every try has a new answer to the challenge: Google empties the verdict of one that is read twice. */
-    private suspend fun newToken(request: LoginRequest): String {
+    private suspend fun loginReply(request: LoginRequest): LoginResponse {
         var challenge: String? = null
         var tries = 1
         while (true) {
             try {
-                return backend.login(request.copy(integrityToken = challenge?.let { integrityToken(it) })).token
+                return backend.login(request.copy(integrityToken = challenge?.let { integrityToken(it) }))
             } catch (e: BackendException) {
                 if (e.code == BackendException.INTEGRITY_REQUIRED && challenge == null && e.challenge != null) {
                     challenge = e.challenge

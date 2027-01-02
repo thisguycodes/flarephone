@@ -36,7 +36,7 @@ class MainActivityTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertNull(shadowOf(activity.get()).lastRequestedPermission)
 
-        runBlocking { app.container.session.login(GoogleAccount.idToken(app)) {} }
+        runBlocking { app.container.session.login(GoogleAccount.idToken(app)) }
         // The new state reaches the main thread from another one.
         val end = System.currentTimeMillis() + 5_000
         while (shadowOf(activity.get()).lastRequestedPermission == null && System.currentTimeMillis() < end) {

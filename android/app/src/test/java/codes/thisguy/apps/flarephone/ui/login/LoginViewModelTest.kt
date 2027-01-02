@@ -1,11 +1,8 @@
 package codes.thisguy.apps.flarephone.ui.login
 
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import codes.thisguy.apps.flarephone.R
 import codes.thisguy.apps.flarephone.backend.BackendException
-import codes.thisguy.apps.flarephone.backend.DriveNotAllowedException
 import codes.thisguy.apps.flarephone.backend.IntegrityUnavailableException
 import codes.thisguy.apps.flarephone.backend.NotSignedInByGoogleException
 import codes.thisguy.apps.flarephone.data.FakeSession
@@ -31,7 +28,7 @@ class LoginViewModelTest {
 
     @Test
     fun `says why Google gave no token, and does not ask the backend`() {
-        session.onLogin = { logins++ }
+        session.onLogin = { ++logins > 1 }
         assertEquals(
             LoginUiState(error = R.string.login_error_google, detail = "[16] reason"),
             signIn { throw NotSignedInByGoogleException("[16] reason") },
@@ -54,28 +51,16 @@ class LoginViewModelTest {
         assertEquals(LoginUiState(error = R.string.login_error_google_unavailable), signIn { "id-token" })
         session.onLogin = { throw IntegrityUnavailableException(IOException()) }
         assertEquals(LoginUiState(error = R.string.login_error_google_unavailable), signIn { "id-token" })
-        session.onLogin = { throw DriveNotAllowedException() }
-        assertEquals(LoginUiState(error = R.string.login_error_drive), signIn { "id-token" })
 
         session.onLogin = { throw OtherAccountException("thisguy@example.com") }
         assertEquals(LoginUiState(error = R.string.login_error_other_account, detail = "thisguy@example.com"), signIn { "id-token" })
     }
 
     @Test
-    fun `the sign-in waits for the answer about Drive, which is asked for once`() {
-        val question = PendingIntent.getActivity(context, 0, Intent(), PendingIntent.FLAG_IMMUTABLE)
-        session.onLogin = { ask ->
-            ask(question)
-            logins++
+    fun `a sign-in says whether another phone may have the history`() {
+        for (other in listOf(true, false)) {
+            session.onLogin = { other }
+            assertEquals(LoginUiState(otherPhone = other), signIn { "id-token" })
         }
-        val viewModel = LoginViewModel(session, { "id-token" }) {}
-        viewModel.signIn(context)
-        assertEquals(LoginUiState(loading = true, driveQuestion = question), viewModel.state.value)
-        viewModel.onDriveAsked()
-        assertEquals(LoginUiState(loading = true) to 0, viewModel.state.value to logins)
-        viewModel.onDriveAnswered()
-        assertEquals(LoginUiState(signedIn = true) to 1, viewModel.state.value to logins)
-        viewModel.onPasskeyAsked()
-        assertEquals(LoginUiState(), viewModel.state.value)
     }
 }
