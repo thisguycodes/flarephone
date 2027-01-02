@@ -6,7 +6,7 @@
 
 Only the screens named in main() are taken; the Settings tab with its developer tools is none of
 them. The run goes on with a real call and with the messages for and from another phone, so it also shows that
-the shrunk build works. Then calls from the phone's own Phone app, a locked phone, and the app in a work profile. Android's
+the shrunk build works. Then calls from the phone's own Phone app, a locked phone, the app in a work profile, and Do Not Disturb. Android's
 Keystore and SQLCipher are not in the unit tests: that they work, and that nothing readable is on the disk, shows only here.
 """
 import json
@@ -148,6 +148,7 @@ def main():
     from_phone_app()
     locked()
     in_work_profile()
+    do_not_disturb()
     data_of_an_earlier_version()
 
 
@@ -223,10 +224,10 @@ def in_work_profile():
     wait_for("Marzipan")
 
 
-def incoming(user=0, text=None):
+def incoming(user=0, text=None, number=NUMBER):
     """A call, or a text. The allowance is what a real push brings."""
     shell(f"cmd deviceidle tempwhitelist -u {user} -d 10000 {PACKAGE}")
-    shell(f"am broadcast --user {user} -n {PACKAGE}/codes.thisguy.apps.flarephone.backend.IncomingCallReceiver --es number {NUMBER}"
+    shell(f"am broadcast --user {user} -n {PACKAGE}/codes.thisguy.apps.flarephone.backend.IncomingCallReceiver --es number {number}"
           + (f" --es text {text}" if text else ""))
 
 
@@ -259,14 +260,45 @@ def files_with(text, user=0):
     return shell(f"su 0 grep -rlF '{text}' /data/user/{user}/{PACKAGE} || true").strip()
 
 
+def records(user=0):
+    """The app's notifications, as Android lists them."""
+    every = shell("dumpsys notification --noredact").split("NotificationRecord(")
+    return [record for record in every if f"pkg={PACKAGE} user=UserHandle{{{user}}}" in record]
+
+
+def do_not_disturb():
+    """Its default lets calls and texts through only from starred contacts. Android decides, by what the notification says."""
+    shell("content update --uri content://com.android.contacts/contacts --bind starred:i:1")
+    shell("cmd notification set_dnd priority")
+    stranger = "+12025550177"
+
+    def check(mark, silenced):
+        until(lambda: any(mark in record for record in records()), f"No notification with {mark}")
+        # The contact may be looked up after the notification was posted.
+        time.sleep(3)
+        if not all(f"mIntercept={str(silenced).lower()}" in record for record in records() if mark in record):
+            fail(f"Do Not Disturb: {mark} should {'' if silenced else 'not '}be silenced")
+
+    incoming(text="Lakritz")
+    check(f":{NUMBER}", silenced=False)
+    incoming(text="Lakritz", number=stranger)
+    check(f":{stranger}", silenced=True)
+
+    for number, silenced in ((NUMBER, False), (stranger, True)):
+        incoming(number=number)
+        check("category=call", silenced)
+        # The button over another app is not in what uiautomator sees.
+        shell("cmd statusbar expand-notifications")
+        tap("Decline")
+        until(lambda: not any("category=call" in record for record in records()), "The call did not end")
+        shell("cmd statusbar collapse")
+    shell("cmd notification set_dnd off")
+
+
 def announced_without(text, user=0):
     """The notification of a text that came while the phone was locked, and what is stored of it."""
-    def records():
-        every = shell("dumpsys notification --noredact").split("NotificationRecord(")
-        return [record for record in every if f"pkg={PACKAGE} user=UserHandle{{{user}}}" in record]
-
-    until(lambda: any("New message" in record for record in records()), "The text was not announced")
-    if text in "".join(records()):
+    until(lambda: any("New message" in record for record in records(user)), "The text was not announced")
+    if text in "".join(records(user)):
         fail("The notification shows the text")
     if files := files_with(text, user):
         fail(f"The text can be read in {files}")

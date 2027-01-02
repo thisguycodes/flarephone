@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.Person
 import androidx.core.app.NotificationCompat.MessagingStyle
 import codes.thisguy.apps.flarephone.MessageNotice
 import codes.thisguy.apps.flarephone.Notice
@@ -55,6 +56,22 @@ class DefaultAppNotificationsTest {
         notifications.cancelMessage("a")
         show("four")
         assertEquals(listOf("four"), style("a")!!.messages.map { it.text.toString() })
+    }
+
+    /** What Do Not Disturb compares with the contacts: ValidateNotificationPeople reads nothing else. */
+    @Test
+    fun `Android can look up who a text is from, also on a locked phone`() {
+        fun people() = system.activeNotifications.single().notification.run {
+            assertEquals(Notification.CATEGORY_MESSAGE, category)
+            extras.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST, Person::class.java)!!.map { it.uri }
+        }
+        show("one", "two", name = null)
+        assertEquals(listOf("tel:%2B12025550123"), people())
+        notifications.cancelMessage("a")
+        message("m1", null)
+        assertEquals(listOf("tel:%2B12025550123"), people())
+        message("m1", "one", announced = true)
+        assertEquals(listOf("tel:%2B12025550123"), people())
     }
 
     private fun message(id: String, text: String?, announced: Boolean = false) =

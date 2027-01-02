@@ -303,7 +303,9 @@ the call screen. On a locked phone, the Answer button of the notification asks f
 on the call screen does not.
 
 **Ringtone.** The system rings, not the app: the notification channel for incoming calls has the default
-ringtone and a vibration, so silent mode, Do Not Disturb and the user's channel settings apply. The ringing
+ringtone and a vibration, so silent mode, Do Not Disturb and the user's channel settings apply. Calls and texts carry the
+number, by which Android finds the contact: with its usual settings, starred contacts get through Do Not Disturb. It looks only in the
+contacts of the profile that the app is in. The ringing
 notification is posted exactly once, because a second post can stop the ring. Two known limits:
 
 - The power key does not silence the ring; a volume key does.

@@ -194,7 +194,7 @@ Call the provider number from a second phone. Run 4.1 to 4.3 with the app (a) in
 | 4.13 | Two devices, permissions missing on one | Record whether that device's decline also stops the other |
 | 4.14 | Withheld caller ID | Shown as unknown caller |
 | 4.15 | Do Not Disturb with calls allowed and not allowed; battery saver | No ringing when Do Not Disturb filters calls. Record the rest |
-| 4.16 | Do Not Disturb with calls allowed from starred contacts only: a call from a starred contact, then one from an unknown number | The first rings, the second does not |
+| 4.16 | Do Not Disturb with calls and messages allowed from starred contacts only: a call and a text from a starred contact, then from an unknown number. Once more with the app in the work profile | The first ring and sound, the second do not. Work profile: only contacts starred there count |
 | 4.17 | Two devices on one account, the event stream blocked on the second. Answer on the first, then on the second while it still rings | The second shows the call as ended; the first stays connected |
 | 4.18 | A call from a number in the contacts, and one from a number that is not | The first shows the contact's name in the notification, on the call screen and in recents |
 | 4.19 | A push that arrives after the caller hung up | Rings for a moment at most, until the event stream reports the end |

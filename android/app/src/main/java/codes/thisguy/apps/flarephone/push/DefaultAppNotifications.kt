@@ -3,6 +3,7 @@ package codes.thisguy.apps.flarephone.push
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Context
+import android.net.Uri
 import android.os.Bundle
 import android.text.format.DateUtils
 import androidx.core.app.NotificationChannelCompat
@@ -75,7 +76,8 @@ class DefaultAppNotifications(context: Context) : AppNotifications {
         }
         for (message in new) {
             val name = message.name ?: PhoneNumbers.format(message.from)
-            val sender = Person.Builder().setKey(message.from).setName(name).build()
+            // Do Not Disturb looks the sender up by the address, for its contact exceptions.
+            val sender = Person.Builder().setKey(message.from).setName(name).setUri(Uri.fromParts("tel", message.from, null).toString()).build()
             style.addMessage(message.text ?: context.getString(R.string.notification_new_message), message.sentAt, sender)
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
@@ -88,6 +90,8 @@ class DefaultAppNotifications(context: Context) : AppNotifications {
             .setContentIntent(
                 activity(conversationId.hashCode(), AppIntents.openConversation(context, conversationId)),
             )
+            // Android does not take them from the style.
+            .apply { style.messages.mapNotNull { it.person }.distinctBy { it.key }.forEach(::addPerson) }
             .build()
         post(conversationId, ID_MESSAGE, notification)
     }

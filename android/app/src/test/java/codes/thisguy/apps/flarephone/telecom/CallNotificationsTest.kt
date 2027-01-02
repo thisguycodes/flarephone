@@ -58,8 +58,11 @@ class CallNotificationsTest {
 
     @Test
     fun `the caller is named by number, so that Do Not Disturb can match contacts`() {
-        fun callerUri(number: String) = build(CallPhase.RINGING, number = number).extras
-            .getParcelable(Notification.EXTRA_CALL_PERSON, Person::class.java)!!.uri
+        // ValidateNotificationPeople reads this list, and not the person of the style.
+        fun callerUri(number: String) = build(CallPhase.RINGING, number = number).run {
+            assertEquals(Notification.CATEGORY_CALL, category)
+            extras.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST, Person::class.java)!!.single().uri
+        }
         assertEquals("tel:%2B12025550101", callerUri("+12025550101"))
         assertNull(callerUri(""))
     }
