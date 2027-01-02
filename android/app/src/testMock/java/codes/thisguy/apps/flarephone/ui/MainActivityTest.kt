@@ -7,7 +7,9 @@ import codes.thisguy.apps.flarephone.TestApplication
 import codes.thisguy.apps.flarephone.TestEncryption
 import codes.thisguy.apps.flarephone.backend.GoogleAccount
 import codes.thisguy.apps.flarephone.push.installInertWorkManager
+import java.time.Duration
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -61,7 +63,7 @@ class MainActivityTest {
         assertNull(shadowOf(activity.get()).lastRequestedPermission)
     }
 
-    /** As in a new work profile. */
+    /** As in a new work profile. The Keystore may hear of the unlocking only after the app is on the screen again. */
     @Test
     fun `a sign-in waits while Android refuses the key, says so, and goes on after unlocking`() = runBlocking {
         val app = RuntimeEnvironment.getApplication() as PhoneApplication
@@ -73,10 +75,16 @@ class MainActivityTest {
             withTimeout(5_000) { app.container.vault.keyRefused.first { it } }
             assertFalse(login.isCompleted)
 
-            activity.pause().stop()
+            activity.pause().stop().start().resume()
+            shadowOf(Looper.getMainLooper()).idle()
             TestEncryption.keystoreLocked = false
-            activity.start().resume()
-            withTimeout(5_000) { login.join() }
+            // The pause between two attempts is on the main thread.
+            withTimeout(5_000) {
+                while (!login.isCompleted) {
+                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+                    delay(10)
+                }
+            }
             assertFalse(app.container.vault.keyRefused.value)
         } finally {
             TestEncryption.keystoreLocked = false

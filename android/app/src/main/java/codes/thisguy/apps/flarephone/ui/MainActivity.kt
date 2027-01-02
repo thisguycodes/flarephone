@@ -10,11 +10,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.os.BundleCompat
 import androidx.lifecycle.DEFAULT_ARGS_KEY
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.MutableCreationExtras
 import codes.thisguy.apps.flarephone.appContainer
 import codes.thisguy.apps.flarephone.push.SyncWorker
 import codes.thisguy.apps.flarephone.ui.theme.FlarephoneTheme
+import kotlinx.coroutines.launch
 
 /** Launcher activity; also the target of tel:/sms: intents, of a contact card, of the link in a pairing code and of notification deep links. */
 class MainActivity : ComponentActivity() {
@@ -42,6 +46,7 @@ class MainActivity : ComponentActivity() {
         }
         // Without a saved state, a code that was on the screen is gone. In the task of another app there never was one.
         if (savedInstanceState == null && isTaskRoot) appContainer.stopExpectingHistory()
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { appContainer.settleOnceUnlocked() } }
         setContent {
             FlarephoneTheme {
                 PhoneApp(destination = pendingDestination, onDestinationHandled = { pendingDestination = null })
@@ -51,7 +56,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        appContainer.settle()
         SyncWorker.enqueue(this)
     }
 

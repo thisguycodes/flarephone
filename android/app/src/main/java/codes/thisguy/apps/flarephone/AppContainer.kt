@@ -34,11 +34,13 @@ import codes.thisguy.apps.flarephone.telecom.AndroidCallHost
 import codes.thisguy.apps.flarephone.telecom.CallManager
 import codes.thisguy.apps.flarephone.telecom.CallingSetup
 import java.io.File
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
@@ -93,6 +95,12 @@ class AppContainer(val app: Application, encryption: Encryption) {
 
     /** To be called when the phone may have been unlocked. Android tells nobody of it reliably. */
     fun settle(): Job = appScope.launch { queue.settle() }
+
+    /** For as long as the app is on the screen. The screen can be there before Android's Keystore knows that the phone is unlocked. */
+    suspend fun settleOnceUnlocked() {
+        while (vault.open() == null) delay(1.seconds)
+        queue.settle()
+    }
 
     /** See [History.stopExpecting]. It goes on when the screen is gone. */
     fun stopExpectingHistory() {
