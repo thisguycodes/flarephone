@@ -386,7 +386,7 @@ O has the messages, N is new. Before 10.30 check on O that Android has accepted 
 | # | Steps | Expected |
 |---|---|---|
 | 10.30 | **Sign in on N. Point O's camera app at the code, app on O not running; tap the link** | N: the code by itself after the sign-in. O: Flarephone at once with "Send your messages to this phone?"; no chooser, no browser, no other screen of the app for longer than a blink |
-| 10.31 | **Go on: Send, unlock, choose N with Quick Share, accept on N, "Choose the file" on N** | The share window says "Choose your new phone with Quick Share." N's file picker shows "Flarephone messages" under the newest. Then all texts, pictures, calls and read marks are on N; nothing is announced |
+| 10.31 | **Go on: Send, unlock, choose N with Quick Share, accept on N, "Choose the file" on N** | The share window says "Choose your new phone with Quick Share." N's file picker opens in the folder Quick Share and shows "Flarephone messages". Then all texts, pictures, calls and read marks are on N; nothing is announced |
 | 10.32 | 10.30 with O (a) in a conversation with the keyboard open, (b) with the new-message dialog open, (c) in a call, (d) locked, with the camera opened from the lock screen | The question is in front each time. (c) The call goes on. (d) Only after unlocking |
 | 10.33 | 10.30, then Back or Cancel on the question | The camera app is in front again. Flarephone is where it was before. Opened from the recent apps, it does not ask |
 | 10.34 | O signed out; then O with the bar "Sign in again". Scan, sign in | The question comes right after the sign-in, and the code on N is still good |

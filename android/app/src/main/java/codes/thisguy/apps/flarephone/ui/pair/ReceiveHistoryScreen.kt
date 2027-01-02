@@ -1,7 +1,11 @@
 package codes.thisguy.apps.flarephone.ui.pair
 
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Environment
+import android.provider.DocumentsContract
 import android.view.WindowManager.LayoutParams
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -125,6 +129,15 @@ class ReceiveHistoryViewModel(
     }
 }
 
+/** Android's file picker, where Quick Share has put the file. It is not among the recent files, with which the picker would open. */
+private object OpenReceivedFile : ActivityResultContracts.OpenDocument() {
+    private val folder =
+        DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:${Environment.DIRECTORY_DOWNLOADS}/Quick Share")
+
+    override fun createIntent(context: Context, input: Array<String>): Intent =
+        super.createIntent(context, input).putExtra(DocumentsContract.EXTRA_INITIAL_URI, folder)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReceiveHistoryScreen(onBack: () -> Unit) {
@@ -139,7 +152,7 @@ fun ReceiveHistoryScreen(onBack: () -> Unit) {
         )
     }
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(viewModel::open) }
+    val picker = rememberLauncherForActivityResult(OpenReceivedFile) { it?.let(viewModel::open) }
 
     Scaffold(
         topBar = {

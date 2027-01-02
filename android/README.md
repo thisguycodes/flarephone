@@ -189,7 +189,7 @@ yet; later it is in Settings > Get messages from another phone.
 - Somebody with a picture of the code who also knows the public key could make a file with invented messages. It would
   still have to be chosen on the new phone.
 - The file stays in the cache of the sending phone for about a day, because Quick Share may read it late. On the new phone it
-  stays in Downloads until the user deletes it.
+  stays in Downloads > Quick Share, where the file picker opens, until the user deletes it.
 - If the camera app does not open Flarephone, Settings > Send messages to another phone scans the code, too. That scanner is
   part of Google Play services, so the app needs no camera permission. The images stay on the phone. Google does get
   [usage data](https://developers.google.com/ml-kit/android-data-disclosure): phone model, Android and app version, an identifier, speed,
@@ -212,7 +212,7 @@ The sign-in button needs no Google account here, and brings some calls and texts
 does not come back.
 
 The mock also plays the other phone. "Send messages to another phone" opens no camera: it has always just scanned the code
-of a new phone. "Get messages from another phone" shows a real code, and a file for it is in Downloads at once, with one more
+of a new phone. "Get messages from another phone" shows a real code, and a file for it is in Downloads > Quick Share at once, with one more
 conversation.
 
 Scripted numbers:
